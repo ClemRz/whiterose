@@ -10,12 +10,14 @@
 //
 // Interaction, shared by every chart: hovering shows the same instant on all
 // charts; dragging selects a range and zooms all charts to it (a navigation,
-// so Back undoes it); double-click zooms out.
+// so Back undoes it); a click on a bar opens that device's domains for that
+// bar; double-click zooms out.
 
 import {navigate, follow} from './navigate.js';
 
 const PAD = {l: 34, r: 4, t: 4, b: 16};
 const MIN_DRAG_PX = 4;
+const CLICK_DELAY = 250;   // wait this long for a second click (zoom out) before picking a bar
 const SEGMENTS = [
   {key: 'blocked', label: 'blocked', color: '--blocked'},
   {key: 'allowed', label: 'allowed', color: '--series-1'},
@@ -28,6 +30,7 @@ const shared = {
   drag: null,           // {chart, x0, t0, t1, moved}
   sharedScale: false,
   frame: 0,
+  pickTimer: 0,
 };
 
 const viewData = () => {
@@ -38,7 +41,8 @@ const viewData = () => {
   try { ticks = JSON.parse(d.ticks || '[]'); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
   return {
     from: Number(d.from), to: Number(d.to), bucket: Number(d.bucket),
-    zone: d.zone, ticks, zoomBase: d.zoomBase || '?',
+    zone: d.zone, ticks, zoomBase: d.zoomBase || '?', pickBase: d.pickBase || '?',
+    selFrom: d.selFrom ? Number(d.selFrom) : null, selTo: d.selTo ? Number(d.selTo) : null,
     coveredFrom: d.coveredFrom ? Number(d.coveredFrom) : null,
     coveredUntil: d.coveredUntil ? Number(d.coveredUntil) : null,
   };
@@ -159,6 +163,13 @@ class WrChart extends HTMLElement {
       }
     }
 
+    // The bar whose domains are listed, on every chart.
+    if (view.selFrom !== null && view.selTo > view.from && view.selFrom < view.to) {
+      const a = Math.max(PAD.l, x(view.selFrom)), b = Math.min(PAD.l + pw, x(view.selTo));
+      g.fillStyle = css('--select');
+      g.fillRect(a - 1, PAD.t, Math.max(2, b - a + 2), ph);
+    }
+
     g.font = '10px system-ui, -apple-system, sans-serif';
     g.fillStyle = css('--text-muted'); g.strokeStyle = css('--grid'); g.lineWidth = 1;
     g.textAlign = 'right'; g.textBaseline = 'middle';
@@ -252,14 +263,14 @@ class WrChart extends HTMLElement {
         .filter(s => this.series[s.key][i])
         .map(s => `<br><i class="swatch ${s.key}"></i> ${fmtNum(this.series[s.key][i])} ${s.label}`)
         .join('') : '';
-      showTip(e, `${fmtWhen(view.zone, view.from + i * view.bucket, view.bucket)}<br><b>${fmtNum(v)}</b> request${v === 1 ? '' : 's'}${rows}`);
+      showTip(e, `${fmtWhen(view.zone, view.from + i * view.bucket, view.bucket)}<br><b>${fmtNum(v)}</b> request${v === 1 ? '' : 's'}${rows}<br><span class="tip-hint">Click for its domains</span>`);
       redrawAll();
     });
     cv.addEventListener('pointerup', () => {
       const d = shared.drag;
       if (!d || d.chart !== this) return;
       shared.drag = null;
-      if (!d.moved) { redrawAll(); return; }
+      if (!d.moved) { redrawAll(); this.pickLater(d.x0); return; }
       const {view} = this.geom;
       const f = Math.floor(Math.min(d.t0, d.t1) / view.bucket) * view.bucket;
       const t = Math.ceil(Math.max(d.t0, d.t1) / view.bucket) * view.bucket;
@@ -268,10 +279,28 @@ class WrChart extends HTMLElement {
     });
     cv.addEventListener('pointercancel', () => { shared.drag = null; redrawAll(); });
     cv.addEventListener('pointerleave', () => { if (!shared.drag) this.leave(); });
-    cv.addEventListener('dblclick', e => { e.preventDefault(); follow('a[title^="Zoom out"]'); });
+    cv.addEventListener('dblclick', e => {
+      e.preventDefault();
+      clearTimeout(shared.pickTimer);
+      follow('a[title^="Zoom out"]');
+    });
   }
 
   leave() { shared.hover = null; hideTip(); redrawAll(); }
+
+  /** Open this device's domains for the bar at plot x `px`, unless a double-click follows. */
+  pickLater(px) {
+    const key = this.getAttribute('data-device');
+    if (!key || !this.geom) return;
+    const {pw, n, view} = this.geom;
+    const i = Math.min(n - 1, Math.max(0, Math.floor(((px - PAD.l) / pw) * n)));
+    const f = view.from + i * view.bucket, t = Math.min(view.to, f + view.bucket);
+    clearTimeout(shared.pickTimer);
+    shared.pickTimer = setTimeout(() => {
+      hideTip();
+      navigate(`${view.pickBase}open=${encodeURIComponent(key)}&sel=${f}-${t}`);
+    }, CLICK_DELAY);
+  }
 }
 
 export function install() {

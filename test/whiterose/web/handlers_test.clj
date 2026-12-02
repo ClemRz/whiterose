@@ -95,6 +95,19 @@
       (is (str/includes? open "Home devices it looked up"))
       (is (str/includes? open "Unknown device<span class=\"ip\"> 192.168.68.123</span>")))))
 
+(deftest a-picked-bar-lists-only-its-domains
+  (seed!)
+  (let [now  (quot (System/currentTimeMillis) 1000)
+        m    (* 60 (quot (- now 600) 60))]
+    (lookups/insert! *ds* zone [{:id 7 :at (+ m 5.0) :client-ip "192.168.68.102" :device mac
+                                 :domain "picked.example" :qtype "A" :status "GRAVITY" :verdict :blocked}])
+    (let [body (:body ((handlers/page (deps)) {:query-params {"open" mac "sel" (str m "-" (+ m 60))}
+                                               :csp-nonce "n"}))]
+      (is (str/includes? body "picked.example"))
+      (is (not (str/includes? body ">a.example<")) "the lookup two minutes ago is outside the bar")
+      (is (str/includes? body "Whole window"))
+      (is (str/includes? body (str "data-sel-from=\"" m "\""))))))
+
 (deftest empty-history-says-so
   (let [{:keys [body]} ((handlers/page (deps)) {:query-params {} :csp-nonce "n"})]
     (is (str/includes? body "No history fetched for this period."))))

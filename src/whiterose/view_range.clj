@@ -6,6 +6,8 @@
   - `day=YYYY-MM-DD`  a whole day in the configured zone; absent = the last 24 h
   - `from`, `to`      epoch seconds: a zoomed window inside the day (or the 24 h)
   - `open=KEY`        the device (MAC or `ip:<address>`) whose domains are listed
+  - `sel=FROM-TO`     epoch seconds: the bar the open device's domains are
+                       listed for (a click on a chart), inside the window
   - `tag=KIND:VALUE`   repeated: show only devices with these tags (see
                        `whiterose.device-tags`)
 
@@ -59,6 +61,15 @@
 (defn- parse-epoch [s]
   (some-> (when (string? s) (re-matches #"\d{1,11}" s)) parse-long))
 
+(defn parse-sel
+  "[from to] from a `sel` value \"FROM-TO\" when it is a span of at least a
+  minute inside [wf, wt), else nil."
+  [s wf wt]
+  (when-let [[_ a b] (when (string? s) (re-matches #"(\d{1,11})-(\d{1,11})" s))]
+    (let [f (parse-long a) t (parse-long b)]
+      (when (and (<= wf f) (<= t wt) (>= (- t f) minute))
+        [f t]))))
+
 (defn bucket-seconds
   "Bar width for a window of `span` seconds: whole minutes, at most
   `max-bars` bars."
@@ -69,7 +80,7 @@
   "The view for query params `params` (string keys or keywords), in `zone`
   at epoch second `now`:
   {:mode :day|:last24 :day LocalDate :base [from to] :from :to :zoomed?
-   :bucket :bars :open :tags}. Bad or out-of-range parameters fall back to the unzoomed
+   :bucket :bars :open :sel :tags}. `:sel` is [from to] or nil. Bad or out-of-range parameters fall back to the unzoomed
   base; a future day falls back to the last 24 h."
   [params ^ZoneId zone now]
   (let [p        #(or (get params %) (get params (keyword %)))
@@ -96,6 +107,7 @@
      :bucket  bucket
      :bars    (long (Math/ceil (/ (- t f) (double bucket))))
      :open    (parse-device-key (p "open"))
+     :sel     (when (parse-device-key (p "open")) (parse-sel (p "sel") f t))
      :tags    (parse-tags (p "tag"))}))
 
 ;; ---------------------------------------------------------------------------
@@ -104,13 +116,14 @@
 
 (defn query-string
   "The query string (with `?`, or \"\" when empty) for {:day :from :to :open
-  :tags}."
-  [{:keys [day from to open tags]}]
+  :sel :tags}."
+  [{:keys [day from to open sel tags]}]
   (let [parts (cond-> []
                 day  (conj (str "day=" day))
                 from (conj (str "from=" from))
                 to   (conj (str "to=" to))
                 open (conj (str "open=" open))
+                sel  (conj (str "sel=" (first sel) "-" (second sel)))
                 true (into (map #(str "tag=" (URLEncoder/encode ^String % StandardCharsets/UTF_8))) tags))]
     (if (seq parts) (str "?" (str/join "&" parts)) "")))
 
@@ -139,7 +152,9 @@
         out     (if (>= (- out-t out-f) (- bt bf))
                   (base-params v)
                   (assoc (base-params v) :from out-f :to out-t))
-        self    (cond-> (base-params v) zoomed? (assoc :from from :to to))
+        here    (cond-> (base-params v) zoomed? (assoc :from from :to to))
+        self    (cond-> here (:sel v) (assoc :sel (:sel v)))
+        here-closed (dissoc here :open)
         keep    (select-keys (base-params v) [:open :tags])]
     {:prev-day (query-string (assoc keep :day prev))
      :next-day (when (and (= :day mode) (.isBefore day today))
@@ -148,25 +163,40 @@
      :reset    (when zoomed? (query-string (base-params v)))
      :zoom-out (when zoomed? (query-string out))
      :self     (query-string self)
-     :close    (query-string (dissoc self :open))}))
+     :close    (query-string here-closed)
+     :unsel    (query-string here)}))
+
+(defn- here
+  "The parameters of view `v` as it is: base, zoom and bar selection."
+  [v]
+  (cond-> (base-params v)
+    (:zoomed? v) (assoc :from (:from v) :to (:to v))
+    (:sel v)     (assoc :sel (:sel v))))
 
 (defn open-query
-  "The query string of view `v` with device `key`'s domains open."
+  "The query string of view `v` with device `key`'s domains open (for the
+  selected bar, if any)."
   [v key]
-  (query-string (assoc (cond-> (base-params v) (:zoomed? v) (assoc :from (:from v) :to (:to v)))
-                       :open key)))
+  (query-string (assoc (here v) :open key)))
+
+(defn pick-prefix
+  "The start of the query string for a click on a chart bar in view `v`, to
+  which the client appends `open=KEY&sel=FROM-TO`."
+  [v]
+  (let [base (query-string (dissoc (here v) :open :sel))]
+    (if (str/blank? base) "?" (str base "&"))))
 
 (defn tag-query
   "The query string of view `v` with `tag` added to the filter, or removed
   when it is in it."
   [{:keys [tags] :as v} tag]
-  (query-string (assoc (cond-> (base-params v) (:zoomed? v) (assoc :from (:from v) :to (:to v)))
+  (query-string (assoc (here v)
                        :tags (if (contains? tags tag) (disj tags tag) (conj (or tags (sorted-set)) tag)))))
 
 (defn untagged-query
   "The query string of view `v` without its tag filter."
   [v]
-  (query-string (dissoc (cond-> (base-params v) (:zoomed? v) (assoc :from (:from v) :to (:to v))) :tags)))
+  (query-string (dissoc (here v) :tags)))
 
 (defn zoom-query
   "The query string zooming view `v` to [from to]."

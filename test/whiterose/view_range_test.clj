@@ -86,6 +86,28 @@
     (is (= "?day=2026-12-01" (vr/untagged-query v))))
   (is (= #{"deco:Office"} (:tags (vr/view {"tag" "deco:Office"} zone now))) "a single tag is a string"))
 
+(deftest a-picked-bar-narrows-the-open-device
+  (let [mac "86:91:de:5a:d0:f5"
+        m   (+ dec-1 36000)
+        sel (str m "-" (+ m 60))
+        v   (vr/view {"day" "2026-12-01" "open" mac "sel" sel "tag" "deco:Office"} zone now)
+        l   (vr/links v)]
+    (is (= [m (+ m 60)] (:sel v)))
+    (is (= (str "?day=2026-12-01&open=" mac "&sel=" sel "&tag=deco%3AOffice") (:self l)))
+    (is (= (str "?day=2026-12-01&open=" mac "&tag=deco%3AOffice") (:unsel l)) "back to the whole window")
+    (is (= "?day=2026-12-01&tag=deco%3AOffice" (:close l)) "closing drops the bar too")
+    (is (= (str "?day=2026-12-01&open=" mac "&tag=deco%3AOffice") (:reset (vr/links (assoc v :zoomed? true))))
+        "zoom links drop it")
+    (is (= (str "?day=2026-12-02&open=" mac "&tag=deco%3AOffice") (:next-day l)) "day links drop it")
+    (is (= "?day=2026-12-01&tag=deco%3AOffice&" (vr/pick-prefix v)))
+    (is (= (str "?day=2026-12-01&open=ip:10.0.0.9&sel=" sel "&tag=deco%3AOffice") (vr/open-query v "ip:10.0.0.9"))
+        "another device's domains, same bar"))
+  (testing "a bar outside the window, too short, or without an open device is ignored"
+    (is (nil? (:sel (vr/view {"day" "2026-12-01" "open" "86:91:de:5a:d0:f5" "sel" "1-61"} zone now))))
+    (is (nil? (:sel (vr/view {"day" "2026-12-01" "open" "86:91:de:5a:d0:f5"
+                              "sel" (str dec-1 "-" (+ dec-1 30))} zone now))))
+    (is (nil? (:sel (vr/view {"day" "2026-12-01" "sel" (str dec-1 "-" (+ dec-1 60))} zone now))))))
+
 (deftest ticks-align-to-the-local-clock
   (let [ts (vr/ticks zone dec-1 (+ dec-1 86400))]
     (is (= "Tue, Dec 1" (:label (first ts))))

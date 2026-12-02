@@ -34,14 +34,23 @@
   "Domains listed per verdict in a device's breakdown."
   100)
 
+(declare labeled-edges)
+
 (defn- breakdown
-  "The domains of the open device of view `v`, and since when the raw log is
-  complete (older lookups were pruned)."
-  [ds {:keys [open from to]}]
+  "The open device of view `v`: its domains and home-network lookups in the
+  selected bar (or the whole window), and since when the raw log is complete
+  (older lookups were pruned)."
+  [ds {:keys [open from to sel]}]
   (when open
-    {:key      open
-     :domains  (lookups/domain-counts ds open from to domain-list-limit)
-     :log-from (lookups/oldest-at ds)}))
+    (let [[f t] (or sel [from to])
+          es    (labeled-edges ds f t)]
+      {:key          open
+       :from         f
+       :to           t
+       :domains      (lookups/domain-counts ds open f t domain-list-limit)
+       :looked-up    (filterv #(= open (:from %)) es)
+       :looked-up-by (filterv #(= open (:to %)) es)
+       :log-from     (lookups/oldest-at ds)})))
 
 (defn- with-tags
   "`devices` with their `:tags`."
@@ -51,17 +60,23 @@
             (assoc d :tags (if mac (device-tags/tags mac (get attrs mac) tag-config) [])))
           devices)))
 
-(defn- with-lan-lookups
-  "`devices` with `:looked-up` (home devices each one looked up in the window)
-  and `:looked-up-by`; each edge gets `:from-name` and `:to-name`."
-  [ds devices {:keys [from to]}]
+(defn- labeled-edges
+  "`whiterose.lan-lookups/edges` in [from, to), each with `:from-name` and
+  `:to-name`."
+  [ds from to]
   (let [es     (lan-lookups/edges ds from to)
         keys   (into #{} (comp (mapcat (juxt :from :to)) (remove nil?)) es)
         labels (devices/labels ds (filterv mac/normalize keys) nil)
-        label  #(:name (device-series/device-label % (get labels %)))
-        es     (mapv #(cond-> (assoc % :from-name (label (:from %)))
-                        (:to %) (assoc :to-name (label (:to %))))
-                     es)
+        label  #(:name (device-series/device-label % (get labels %)))]
+    (mapv #(cond-> (assoc % :from-name (label (:from %)))
+             (:to %) (assoc :to-name (label (:to %))))
+          es)))
+
+(defn- with-lan-lookups
+  "`devices` with `:looked-up` (home devices each one looked up in the window)
+  and `:looked-up-by`."
+  [ds devices {:keys [from to]}]
+  (let [es     (labeled-edges ds from to)
         out    (group-by :from es)
         in     (group-by :to es)]
     (mapv #(assoc % :looked-up (get out (:key %) []) :looked-up-by (get in (:key %) [])) devices)))

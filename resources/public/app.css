@@ -137,3 +137,6 @@ input[type="search"] { width: 240px; max-width: 100%; }
 .lists.lan { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--grid); }
 .domains .who { overflow-wrap: anywhere; }
 .domains .ip { color: var(--text-muted); }
+
+.breakdown .selection { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#tip .tip-hint { color: var(--text-muted); }

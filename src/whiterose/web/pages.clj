@@ -124,8 +124,13 @@
      [:p.none "None."])])
 
 (defn- breakdown-panel
-  [{:keys [domains log-from]} {:keys [from]} zone {:keys [looked-up looked-up-by]}]
+  [{:keys [domains log-from from to looked-up looked-up-by]} v zone]
   [:div.breakdown
+   (when (:sel v)
+     [:p.selection
+      [:span (str "Bar " (when-text zone from (- to 60)) (when (> (- to from) 60) (str " (" (quot (- to from) 60) " min)"))
+                  " only")]
+      [:a.btn.clear {:href (str "/" (:unsel (vr/links v))) :data-nav ""} "Whole window"]])
    (when (and log-from (< from log-from))
      [:p.note (str "Domains are kept for the configured retention; lookups before "
                    (fmt-time zone log-from) " are no longer listed.")])
@@ -170,7 +175,7 @@
        [:a.btn.clear {:href (str "/" (vr/untagged-query v)) :data-nav ""} "Clear tags"])]))
 
 (defn- device-card
-  [{:keys [key name named? mac vendor ips total blocked peak bars tags looked-up] :as device} per v
+  [{:keys [key name named? mac vendor ips total blocked peak bars tags looked-up]} per v
    {:keys [breakdown zone now]}]
   (let [share (blocked-share blocked total)
         open? (= key (:key breakdown))
@@ -195,7 +200,8 @@
                         :data-nav ""
                         :title    "It asked for the names of other home devices' addresses in this window"}
            [:span.kind "Looked up"] (plural (count looked-up) "home device")])])
-     [:wr-chart {:data-blocked (str/join "," (:blocked bars))
+     [:wr-chart {:data-device  key
+                 :data-blocked (str/join "," (:blocked bars))
                  :data-allowed (str/join "," (:allowed bars))
                  :data-other   (str/join "," (:other bars))
                  :data-peak    peak
@@ -203,7 +209,7 @@
                  :aria-label   (str name ": " total " requests" (when share (str ", " share))
                                     ", peak " peak per)}]
      (when open?
-       [:div {:id panel} (breakdown-panel breakdown v zone device)])]))
+       [:div {:id panel} (breakdown-panel breakdown v zone)])]))
 
 (defn view-region
   "The `#view` region for view `v` and its `devices` (from
@@ -220,6 +226,9 @@
                 :data-zoomed  (str zoomed?)
                 :data-self    (:self (vr/links v))
                 :data-zoom-base (vr/zoom-prefix v)
+                :data-pick-base (vr/pick-prefix v)
+                :data-sel-from  (first (:sel v))
+                :data-sel-to    (second (:sel v))
                 :data-covered-from  (some-> fetched-from long)
                 :data-covered-until (some-> fetched-until long)
                 :data-ticks   (json/write-value-as-string (vr/ticks zone from to))}
