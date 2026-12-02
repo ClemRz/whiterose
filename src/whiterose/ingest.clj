@@ -14,6 +14,7 @@
             [whiterose.mac :as mac]
             [whiterose.pihole.client :as pihole]
             [whiterose.pihole.lookup :as lookup]
+            [whiterose.store.device-attrs :as attrs]
             [whiterose.store.devices :as devices]
             [whiterose.store.ingest-state :as state]
             [whiterose.store.leases :as leases]
@@ -40,11 +41,11 @@
 ;; ---------------------------------------------------------------------------
 
 (defn- deco-clients
-  "The Deco's online clients, or [] when the Deco is not configured or fails
-  (the run goes on with Pi-hole's view)."
+  "The Deco's online clients (`whiterose.deco.client/snapshot`), or [] when
+  the Deco is not configured or fails (the run goes on with Pi-hole's view)."
   [deco-config]
   (if (:base-url deco-config)
-    (try (deco/online-clients deco-config)
+    (try (deco/snapshot deco-config)
          (catch Exception e
            (log/warn "Deco read failed, continuing without it:" (ex-message e))
            []))
@@ -58,10 +59,15 @@
         ph-devs   (pihole/network-devices pihole)
         deco-ips  (into #{} (keep :ip) deco-seen)]
     (jdbc/with-transaction [tx ds]
-      (doseq [{:keys [mac ip name]} deco-seen]
+      (doseq [{:keys [mac ip name network ssid group deco]} deco-seen]
         (devices/seen! tx {:mac mac :vendor nil :at now})
         (when name (devices/named! tx {:mac mac :name name :source :deco :at now}))
-        (when ip (leases/observe! tx {:ip ip :mac mac :source :deco :at now})))
+        (when ip (leases/observe! tx {:ip ip :mac mac :source :deco :at now}))
+        ;; The network by its SSID when known; a group is unset when the
+        ;; device leaves it; the unit is kept when the Deco did not say.
+        (when-let [n (or ssid network)] (attrs/observe! tx {:mac mac :attr :network :value n :at now}))
+        (attrs/observe! tx {:mac mac :attr :group :value group :at now})
+        (when deco (attrs/observe! tx {:mac mac :attr :deco :value deco :at now})))
       (doseq [{:keys [hwaddr macVendor ips]} ph-devs
               :let [m (mac/normalize hwaddr)]
               :when (and m (not= m mac/null-mac))]

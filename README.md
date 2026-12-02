@@ -10,6 +10,8 @@ history so you can go back to any day and zoom in on any minute.
   into blocked and allowed.
 - Per device, the blocked and allowed domains of the window on screen,
   busiest first.
+- Tags from the Deco on each device (Wi-Fi network, parental-control group,
+  the Deco unit it is connected to, Device Isolation); click one to filter.
 - Move day by day, or watch the rolling last 24 hours.
 - Drag across any chart to zoom all of them; Back and Forward work, and every
   view has its own URL.
@@ -39,6 +41,7 @@ domains) for a configurable number of days.
 | `lookup` | every DNS lookup: time, client IP, device, domain, status, verdict |
 | `ip_lease` | device ↔ IP intervals |
 | `device_name` | device ↔ nickname intervals (user names win over Deco names) |
+| `device_attr` | device ↔ Wi-Fi network, group, Deco unit intervals |
 | `minute_count` | requests per device per minute (allowed / blocked / other), kept forever |
 | `daily_domain_count` | requests per device per domain per day, kept forever |
 
@@ -118,6 +121,8 @@ Every setting is an environment variable; see [`.env.example`](.env.example).
 | `WHITEROSE_PIHOLE_URL` | `http://pi.hole` | Pi-hole web server |
 | `WHITEROSE_PIHOLE_PASSWORD` | none | Pi-hole (app) password |
 | `WHITEROSE_DECO_URL` / `WHITEROSE_DECO_PASSWORD` | none | Deco nicknames (both or neither) |
+| `WHITEROSE_DECO_GROUPS` | none | names for parental-control groups: `616891162=IoT, 42=Kids` |
+| `WHITEROSE_ISOLATED_DEVICES` | none | MACs with the Deco's Device Isolation on |
 | `WHITEROSE_UI_PASSWORD` | none | HTTP Basic password for the UI |
 | `WHITEROSE_HTTP_HOST` / `_PORT` | `127.0.0.1` dev, `0.0.0.0` prod / `8053` | |
 | `WHITEROSE_DB_PATH` | `data/whiterose.db` dev, `/var/lib/whiterose/whiterose.db` prod | |
@@ -145,6 +150,11 @@ java -jar whiterose.jar check-config               # validate the environment
   device after each rotation. Set the address to *Fixed* for your home network.
 - The Deco's local API lists online clients only, so a device's nickname is
   learned the first time it is seen online.
+- The Deco's local API gives parental-control groups by id and does not
+  report Device Isolation (the app reads both over another protocol), so
+  their names and the isolated devices are settings.
+- Tags are each device's current (or last known) values, whatever day is
+  shown.
 - Lookups older than whiterose's first run are attributed from Pi-hole's
   network table, which is approximate when IPs changed hands.
 

@@ -4,7 +4,7 @@
 
   The Deco allows one admin session at a time: logging in here can sign the
   Deco app or web console out, and they can sign us out. So the client logs
-  in, reads, and logs out on every `online-clients` call, and holds no session
+  in, reads, and logs out on every `snapshot` call, and holds no session
   between calls."
   (:require [babashka.http-client :as http]
             [clojure.string :as str]
@@ -115,7 +115,7 @@
   (try (request session "admin/system?form=logout" {:operation "logout"})
        (catch Exception _ nil)))
 
-(defn- decode-name
+(defn decode-name
   "Deco nicknames are base64 on most firmware and plain on some."
   [s]
   (if (and (string? s) (re-matches #"[A-Za-z0-9+/]+={0,2}" s) (zero? (mod (count s) 4)))
@@ -125,26 +125,64 @@
     s))
 
 (defn ->client
-  "A Deco client-list entry as {:mac :ip :name :online? :connection}, or nil
-  when its MAC is not valid."
-  [{:keys [mac ip name online connection_type wire_type interface]}]
+  "A Deco client-list entry as {:mac :ip :name :online? :connection :network
+  :group}, or nil when its MAC is not valid. `:network` is the interface
+  (main, guest or iot); `:group` the parental-control profile id, if any."
+  [{:keys [mac ip name online connection_type wire_type interface owner_id]}]
   (when-let [m (mac/normalize mac)]
     {:mac        m
      :ip         (when-not (str/blank? ip) ip)
      :name       (some-> name decode-name str/trim not-empty)
      :online?    (true? online)
      :connection (or wire_type connection_type)
-     :network    interface}))
+     :network    (not-empty interface)
+     :group      (some-> owner_id str str/trim not-empty)}))
 
-(defn online-clients
-  "The Deco's online clients (the local API lists no offline ones): logs in,
-  reads the client list, logs out."
+(defn ->node
+  "A Deco unit from the device list as {:mac :name}: its custom nickname, else
+  its location nickname (e.g. \"Office\")."
+  [{:keys [mac custom_nickname nickname]}]
+  {:mac  mac
+   :name (or (some-> custom_nickname decode-name str/trim not-empty)
+             (some-> nickname decode-name str/trim not-empty)
+             mac)})
+
+(defn ssids
+  "{interface ssid} (\"main\", \"guest\", \"iot\") from the wireless settings
+  `wlan`, the first band that names each. Only SSIDs are kept: the same
+  answer carries the Wi-Fi passwords."
+  [wlan]
+  (let [bands (keep #(get wlan %) [:band2_4 :band5_1 :band5_2 :band6])
+        pick  (fn [ks] (some #(some-> (get-in % ks) decode-name str/trim not-empty) bands))]
+    (into {}
+          (remove (comp nil? val))
+          {"main"  (pick [:host :ssid])
+           "guest" (pick [:guest :ssid])
+           "iot"   (or (some-> (get-in wlan [:iot :host :ssid]) decode-name str/trim not-empty)
+                       (pick [:iot :ssid]))})))
+
+(defn- read-clients [session device-mac]
+  (:client_list (request session "admin/client?form=client_list"
+                         {:operation "read" :params {:device_mac device-mac}})))
+
+(defn snapshot
+  "What the Deco knows now, in one session: its online clients (the local API
+  lists no offline ones), each with `:deco` (the unit it is connected to, when
+  the Deco says) and `:ssid` (the name of its network, when readable)."
   [config]
   (let [session (login config)]
     (try
-      (->> (request session "admin/client?form=client_list"
-                    {:operation "read" :params {:device_mac "default"}})
-           :client_list
-           (keep ->client)
-           (filterv :online?))
+      (let [nodes   (mapv ->node (:device_list (request session "admin/device?form=device_list" {:operation "read"})))
+            names   (try (ssids (request session "admin/wireless?form=wlan" {:operation "read"}))
+                         (catch Exception _ {}))
+            unit-of (into {}
+                          (for [{:keys [mac name]} nodes
+                                c (keep ->client (try (read-clients session mac)
+                                                       (catch Exception _ [])))]
+                            [(:mac c) name]))]
+        (->> (read-clients session "default")
+             (keep ->client)
+             (filter :online?)
+             (mapv (fn [{:keys [mac network] :as c}]
+                     (assoc c :deco (unit-of mac) :ssid (get names network))))))
       (finally (logout! session)))))

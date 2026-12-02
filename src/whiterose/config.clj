@@ -13,6 +13,7 @@
             [clojure.java.io :as io]
             [clojure.spec.alpha :as s]
             [clojure.string :as str]
+            [whiterose.mac :as mac]
             [integrant.core :as ig]
             [whiterose.secret :as secret])
   (:import (java.time ZoneId DateTimeException)))
@@ -73,6 +74,29 @@
   (try (ZoneId/of v) true
        (catch DateTimeException _ false)))
 
+(defn parse-group-names
+  "{group-id name} from \"616891162=IoT, 42=Kids\" (blank: {}), or nil when
+  malformed."
+  [v]
+  (cond
+    (map? v)        v
+    (str/blank? v)  {}
+    (string? v)     (let [pairs (map #(str/split (str/trim %) #"\s*=\s*" 2) (str/split v #","))]
+                      (when (every? #(and (= 2 (count %)) (not-any? str/blank? %)) pairs)
+                        (into {} (map vec) pairs)))
+    :else           nil))
+
+(defn parse-macs
+  "The set of MACs in \"60:ab:14:a1:8c:01, 60-AB-...\" (blank: #{}), normalized,
+  or nil when one is not a MAC."
+  [v]
+  (cond
+    (set? v)        v
+    (str/blank? v)  #{}
+    (string? v)     (let [ms (map (comp mac/normalize str/trim) (str/split v #","))]
+                      (when (every? some? ms) (set ms)))
+    :else           nil))
+
 (def checks
   "Config path -> [environment variable, parse fn, valid? fn]. The parse fn
   turns the raw value into the typed one (ports and counts to longs)."
@@ -83,7 +107,9 @@
    [:whiterose/ingest :interval-seconds]       ["WHITEROSE_INGEST_INTERVAL_SECONDS" parse-int #(and (int? %) (<= 30 %))]
    [:whiterose/ingest :raw-retention-days]     ["WHITEROSE_RAW_RETENTION_DAYS" parse-int #(and (int? %) (<= 1 %))]
    [:whiterose/ingest :first-run-backfill-days] ["WHITEROSE_FIRST_RUN_BACKFILL_DAYS" parse-int #(and (int? %) (<= 0 % 91))]
-   [:whiterose/clock :zone]                    ["WHITEROSE_TIMEZONE" identity zone?]})
+   [:whiterose/clock :zone]                    ["WHITEROSE_TIMEZONE" identity zone?]
+   [:whiterose/http :group-names]              ["WHITEROSE_DECO_GROUPS" parse-group-names map?]
+   [:whiterose/http :isolated]                 ["WHITEROSE_ISOLATED_DEVICES" parse-macs set?]})
 
 (defn check-config
   "`config` with its checked values parsed, or throw one ex-info listing every

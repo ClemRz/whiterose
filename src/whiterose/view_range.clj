@@ -6,12 +6,16 @@
   - `day=YYYY-MM-DD`  a whole day in the configured zone; absent = the last 24 h
   - `from`, `to`      epoch seconds: a zoomed window inside the day (or the 24 h)
   - `open=KEY`        the device (MAC or `ip:<address>`) whose domains are listed
+  - `tag=KIND:VALUE`   repeated: show only devices with these tags (see
+                       `whiterose.device-tags`)
 
   The URL is the whole state, so every view can be bookmarked, reloaded and
   reached with the browser's Back and Forward."
   (:require [clojure.spec.alpha :as s]
             [clojure.string :as str])
-  (:import (java.time Instant LocalDate ZoneId ZonedDateTime)
+  (:import (java.net URLEncoder)
+           (java.nio.charset StandardCharsets)
+           (java.time Instant LocalDate ZoneId ZonedDateTime)
            (java.time.format DateTimeFormatter DateTimeParseException)
            (java.time.temporal ChronoUnit)))
 
@@ -39,6 +43,19 @@
   (when (and (string? s) (re-matches #"[0-9a-f]{2}(:[0-9a-f]{2}){5}|ip:[0-9A-Fa-f.:]{2,45}" s))
     s))
 
+(def tag-kinds #{"network" "group" "deco" "isolated"})
+
+(defn parse-tags
+  "The valid `kind:value` tags of a `tag` parameter (one string or several),
+  as a sorted set."
+  [v]
+  (into (sorted-set)
+        (filter #(and (string? %)
+                      (<= (count %) 80)
+                      (when-let [[_ kind value] (re-matches #"([a-z]+):(.+)" %)]
+                        (and (tag-kinds kind) (not (re-find #"[\x00-\x1f]" value))))))
+        (if (sequential? v) v [v])))
+
 (defn- parse-epoch [s]
   (some-> (when (string? s) (re-matches #"\d{1,11}" s)) parse-long))
 
@@ -52,7 +69,7 @@
   "The view for query params `params` (string keys or keywords), in `zone`
   at epoch second `now`:
   {:mode :day|:last24 :day LocalDate :base [from to] :from :to :zoomed?
-   :bucket :bars :open}. Bad or out-of-range parameters fall back to the unzoomed
+   :bucket :bars :open :tags}. Bad or out-of-range parameters fall back to the unzoomed
   base; a future day falls back to the last 24 h."
   [params ^ZoneId zone now]
   (let [p        #(or (get params %) (get params (keyword %)))
@@ -78,28 +95,33 @@
      :zoomed? (some? zoom)
      :bucket  bucket
      :bars    (long (Math/ceil (/ (- t f) (double bucket))))
-     :open    (parse-device-key (p "open"))}))
+     :open    (parse-device-key (p "open"))
+     :tags    (parse-tags (p "tag"))}))
 
 ;; ---------------------------------------------------------------------------
 ;; Links
 ;; ---------------------------------------------------------------------------
 
 (defn query-string
-  "The query string (with `?`, or \"\" when empty) for {:day :from :to :open}."
-  [{:keys [day from to open]}]
+  "The query string (with `?`, or \"\" when empty) for {:day :from :to :open
+  :tags}."
+  [{:keys [day from to open tags]}]
   (let [parts (cond-> []
                 day  (conj (str "day=" day))
                 from (conj (str "from=" from))
                 to   (conj (str "to=" to))
-                open (conj (str "open=" open)))]
+                open (conj (str "open=" open))
+                true (into (map #(str "tag=" (URLEncoder/encode ^String % StandardCharsets/UTF_8))) tags))]
     (if (seq parts) (str "?" (str/join "&" parts)) "")))
 
 (defn- base-params
-  "The parameters every link of view `v` keeps: the day, the open device."
-  [{:keys [mode day open]}]
+  "The parameters every link of view `v` keeps: the day, the open device, the
+  tag filter."
+  [{:keys [mode day open tags]}]
   (cond-> {}
     (= :day mode) (assoc :day day)
-    open          (assoc :open open)))
+    open          (assoc :open open)
+    (seq tags)    (assoc :tags tags)))
 
 (defn links
   "The query strings of the navigation controls for view `v`. `:next-day` is
@@ -118,7 +140,7 @@
                   (base-params v)
                   (assoc (base-params v) :from out-f :to out-t))
         self    (cond-> (base-params v) zoomed? (assoc :from from :to to))
-        keep    (select-keys v [:open])]
+        keep    (select-keys (base-params v) [:open :tags])]
     {:prev-day (query-string (assoc keep :day prev))
      :next-day (when (and (= :day mode) (.isBefore day today))
                  (query-string (assoc keep :day nxt)))
@@ -133,6 +155,18 @@
   [v key]
   (query-string (assoc (cond-> (base-params v) (:zoomed? v) (assoc :from (:from v) :to (:to v)))
                        :open key)))
+
+(defn tag-query
+  "The query string of view `v` with `tag` added to the filter, or removed
+  when it is in it."
+  [{:keys [tags] :as v} tag]
+  (query-string (assoc (cond-> (base-params v) (:zoomed? v) (assoc :from (:from v) :to (:to v)))
+                       :tags (if (contains? tags tag) (disj tags tag) (conj (or tags (sorted-set)) tag)))))
+
+(defn untagged-query
+  "The query string of view `v` without its tag filter."
+  [v]
+  (query-string (dissoc (cond-> (base-params v) (:zoomed? v) (assoc :from (:from v) :to (:to v))) :tags)))
 
 (defn zoom-query
   "The query string zooming view `v` to [from to]."

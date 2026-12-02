@@ -5,6 +5,7 @@
             [whiterose.deco.client :as deco]
             [whiterose.ingest :as ingest]
             [whiterose.pihole.client :as pihole]
+            [whiterose.store.device-attrs :as attrs]
             [whiterose.store.ingest-state :as state]
             [whiterose.test-db :refer [*ds* with-db]])
   (:import (java.time ZoneId)))
@@ -46,7 +47,8 @@
 (deftest attributes-each-lookup-to-a-device
   (with-redefs [pihole/network-devices (constantly pihole-devices)
                 pihole/reduce-queries  fake-pihole-queries
-                deco/online-clients    (constantly [{:mac phone :ip "192.168.68.121" :name "iPhone" :online? true}])]
+                deco/snapshot          (constantly [{:mac phone :ip "192.168.68.121" :name "iPhone" :online? true
+                                                     :network "main" :ssid "home" :group "42" :deco "Office"}])]
     (let [summary (ingest/ingest! (ctx) now)]
       (is (= 5 (:inserted summary)))
       (is (= {1 phone 2 phone 3 printer 4 "00:00:00:00:00:00" 5 "ip:192.168.68.200"}
@@ -54,13 +56,16 @@
       (is (= now (long (state/get-number *ds* :fetched-until))))
       (testing "the Deco nickname is stored"
         (is (= "iPhone" (:device_name/name (jdbc/execute-one! *ds* ["SELECT name FROM device_name WHERE mac = ?" phone])))))
+      (testing "the network, group and Deco unit are stored"
+        (is (= {:network "home" :group "42" :deco "Office"}
+               (update-vals (get (attrs/current *ds* [phone]) phone) :value))))
       (testing "a second run re-reads the overlap and inserts nothing new"
         (is (zero? (:inserted (ingest/ingest! (ctx) (+ now 60)))))))))
 
 (deftest a-failing-deco-does-not-stop-the-ingest
   (with-redefs [pihole/network-devices (constantly pihole-devices)
                 pihole/reduce-queries  fake-pihole-queries
-                deco/online-clients    (fn [_] (throw (ex-info "Deco down" {:type :deco/error})))]
+                deco/snapshot          (fn [_] (throw (ex-info "Deco down" {:type :deco/error})))]
     (is (= 5 (:inserted (ingest/ingest! (ctx) now))))))
 
 (deftest sighting-owner-picks-the-earliest-sighting-after-the-lookup

@@ -40,6 +40,12 @@
   :port   #or [#env WHITEROSE_HTTP_PORT 8053]
   ;; Optional HTTP Basic password for the UI (any user name).
   :ui-password #secret WHITEROSE_UI_PASSWORD
+  ;; Optional names for Deco parental-control groups, which the Deco's local
+  ;; API gives by id only: "616891162=IoT, 42=Kids".
+  :group-names #or [#env WHITEROSE_DECO_GROUPS ""]
+  ;; Optional: the MACs of devices with the Deco's Device Isolation on, which
+  ;; the local API does not report: "60:ab:14:a1:8c:01, ...".
+  :isolated #or [#env WHITEROSE_ISOLATED_DEVICES ""]
   :db     #ig/ref :whiterose/db
   :ingest #ig/ref :whiterose/ingest
   :clock  #ig/ref :whiterose/clock}}

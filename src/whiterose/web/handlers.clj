@@ -7,6 +7,8 @@
             [starfederation.datastar.clojure.api.sse :as sse]
             [starfederation.datastar.clojure.protocols :as d*-protocols]
             [whiterose.device-series :as device-series]
+            [whiterose.device-tags :as device-tags]
+            [whiterose.store.device-attrs :as device-attrs]
             [whiterose.ingest-schedule :as schedule]
             [whiterose.store.ingest-state :as ingest-state]
             [whiterose.store.lookups :as lookups]
@@ -37,11 +39,25 @@
      :domains  (lookups/domain-counts ds open from to domain-list-limit)
      :log-from (lookups/oldest-at ds)}))
 
+(defn- with-tags
+  "`devices` with their `:tags`."
+  [ds devices tag-config]
+  (let [attrs (device-attrs/current ds (into [] (keep :mac) devices))]
+    (mapv (fn [{:keys [mac] :as d}]
+            (assoc d :tags (if mac (device-tags/tags mac (get attrs mac) tag-config) [])))
+          devices)))
+
 (defn- render-view
   [{:keys [ds zone] :as deps} query-params]
-  (let [v (vr/view query-params zone (now-seconds))]
-    (pages/view-region v (device-series/series ds v)
-                       (assoc (view-context deps) :breakdown (breakdown ds v)))))
+  (let [now     (now-seconds)
+        v       (vr/view query-params zone now)
+        devices (with-tags ds (device-series/series ds v) (select-keys deps [:group-names :isolated]))]
+    (pages/view-region v
+                       (filterv #(device-tags/matches? (:tags v) (:tags %)) devices)
+                       (assoc (view-context deps)
+                              :now       now
+                              :facets    (device-tags/facets devices (:tags v))
+                              :breakdown (breakdown ds v)))))
 
 (defn page
   "GET / : the full page for the view in the query string."

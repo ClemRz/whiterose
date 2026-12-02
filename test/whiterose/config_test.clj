@@ -50,3 +50,13 @@
        (is (= ["WHITEROSE_DECO_PASSWORD" "WHITEROSE_HTTP_PORT" "WHITEROSE_TIMEZONE"]
               (:problems (ex-data e))))
        (is (not (str/includes? (ex-message e) "99999"))))))
+
+(deftest group-names
+  (is (= {"616891162" "IoT" "42" "Kids room"} (config/parse-group-names " 616891162=IoT, 42 = Kids room ")))
+  (is (= {} (config/parse-group-names "")))
+  (is (nil? (config/parse-group-names "616891162")) "an id without a name is malformed"))
+
+(deftest isolated-macs
+  (is (= #{"60:ab:14:a1:8c:01"} (config/parse-macs " 60-AB-14-A1-8C-01 ")))
+  (is (= #{} (config/parse-macs "")))
+  (is (nil? (config/parse-macs "60:ab, not-a-mac"))))

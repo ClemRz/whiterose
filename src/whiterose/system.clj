@@ -42,10 +42,11 @@
 (defmethod ig/halt-key! :whiterose/ingest [_ component]
   (schedule/stop component))
 
-(defmethod ig/init-key :whiterose/http [_ {:keys [host port db ingest clock ui-password]}]
+(defmethod ig/init-key :whiterose/http [_ {:keys [host port db ingest clock ui-password group-names isolated]}]
   (log/info (str "Serving on http://" host ":" port
                  (when-not ui-password " (no UI password: anyone who can reach this port sees the history)")))
-  (server/start {:host host :port port :ds db :ingest ingest :zone (:zone clock) :ui-password ui-password}))
+  (server/start {:host host :port port :ds db :ingest ingest :zone (:zone clock) :ui-password ui-password
+                 :group-names group-names :isolated isolated}))
 
 (defmethod ig/halt-key! :whiterose/http [_ server]
   (server/stop server))

@@ -7,6 +7,7 @@
   (:require [clojure.string :as str]
             [hiccup2.core :as h]
             [jsonista.core :as json]
+            [whiterose.device-tags :as device-tags]
             [whiterose.view-range :as vr])
   (:import (java.time Instant ZoneId ZonedDateTime)
            (java.time.format DateTimeFormatter)))
@@ -101,12 +102,43 @@
     (domain-list "blocked" "Blocked" (:blocked domains))
     (domain-list "allowed" "Allowed" (:allowed domains))]])
 
+(def ^:private stale-seconds
+  "A Deco unit last seen longer ago than this is shown as the last one."
+  900)
+
+(defn- pill
+  "A tag as a link that adds it to the filter, or removes it when selected.
+  With `n`, the number of devices that have it."
+  [v {:keys [id kind label last-seen]} {:keys [now zone n]}]
+  (let [on?    (contains? (:tags v) id)
+        stale? (and last-seen now (> (- now last-seen) stale-seconds))
+        prefix (device-tags/kind-label kind)]
+    [:a {:class    (cond-> (str "pill " (name kind)) on? (str " on") stale? (str " stale"))
+         :href     (str "/" (vr/tag-query v id))
+         :data-nav ""
+         :title    (str (if on? "Stop filtering on " "Show only devices with ")
+                        (if prefix (str prefix " " label) label)
+                        (when stale? (str " (last connected " (fmt-time zone last-seen) ")")))}
+     (when prefix [:span.kind prefix])
+     label
+     (when stale? [:span.kind "last"])
+     (when n [:span.n (fmt-num n)])]))
+
+(defn- tag-bar
+  "Every tag of the view's devices, to filter on, and a way to clear the filter."
+  [v facets]
+  (when (seq facets)
+    [:nav.tagbar {:aria-label "Filter by tag"}
+     (for [f facets] (pill v f {:n (:count f)}))
+     (when (seq (:tags v))
+       [:a.btn.clear {:href (str "/" (vr/untagged-query v)) :data-nav ""} "Clear tags"])]))
+
 (defn- device-card
-  [{:keys [key name named? mac vendor ips total blocked peak bars]} per v {:keys [breakdown zone]}]
+  [{:keys [key name named? mac vendor ips total blocked peak bars tags]} per v {:keys [breakdown zone now]}]
   (let [share (blocked-share blocked total)
         open? (= key (:key breakdown))
         panel (str "domains-" (str/replace key #"[^0-9A-Za-z]" "-"))]
-    [:section.card {:data-filter (str/lower-case (str/join " " (remove nil? (concat [name mac vendor] ips))))}
+    [:section.card {:data-filter (str/lower-case (str/join " " (remove nil? (concat [name mac vendor] ips (map :label tags)))))}
      [:div.head
       [:div.name name (when-not named? [:span.tag "no nickname"])
        [:a.btn.toggle {:href          (str "/" (if open? (:close (vr/links v)) (vr/open-query v key)))
@@ -118,6 +150,8 @@
       [:div.stats (str/join " · " (remove nil? [(str (fmt-num total) " requests") share
                                                (str "peak " (fmt-num peak) per)]))]]
      [:div.sub (str/join " · " (remove str/blank? (concat [mac vendor] [(str/join ", " ips)])))]
+     (when (seq tags)
+       [:div.pills (for [t tags] (pill v t {:now now :zone zone}))])
      [:wr-chart {:data-blocked (str/join "," (:blocked bars))
                  :data-allowed (str/join "," (:allowed bars))
                  :data-other   (str/join "," (:other bars))
@@ -153,11 +187,13 @@
                                             (str "one bar per " (if (= 60 bucket) "minute" (str (quot bucket 60) " minutes")))]))]
       (legend)
       (status-line ctx zone)]
+     (tag-bar v (:facets ctx))
      (if (seq devices)
        (into [:div#devices] (map #(device-card % per v ctx)) devices)
-       [:p.empty (if (and fetched-from (< from fetched-until) (> to fetched-from))
-                   "No requests in this period."
-                   "No history fetched for this period.")])]))
+       [:p.empty (cond
+                   (seq (:tags v)) "No device has these tags in this period."
+                   (and fetched-from (< from fetched-until) (> to fetched-from)) "No requests in this period."
+                   :else "No history fetched for this period.")])]))
 
 (defn- module [src nonce]
   [:script {:type "module" :src src :nonce nonce}])

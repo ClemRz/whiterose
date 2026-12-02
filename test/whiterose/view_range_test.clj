@@ -77,6 +77,15 @@
     (is (nil? (:open (vr/view {"open" "86:91:DE:5A:D0:F5"} zone now))) "MACs are stored lower case")
     (is (= "ip:fe80::1" (:open (vr/view {"open" "ip:fe80::1"} zone now))))))
 
+(deftest tags-filter-the-view-and-follow-the-links
+  (let [v (vr/view {"day" "2026-12-01" "tag" ["deco:Living Room" "network:home" "bogus:x" "deco:"]} zone now)]
+    (is (= #{"deco:Living Room" "network:home"} (:tags v)) "known kinds with a value only")
+    (is (= "?day=2026-11-30&tag=deco%3ALiving+Room&tag=network%3Ahome" (:prev-day (vr/links v))))
+    (is (= "?day=2026-12-01&tag=network%3Ahome" (vr/tag-query v "deco:Living Room")) "a selected tag toggles off")
+    (is (= "?day=2026-12-01&tag=deco%3ALiving+Room&tag=group%3A1&tag=network%3Ahome" (vr/tag-query v "group:1")))
+    (is (= "?day=2026-12-01" (vr/untagged-query v))))
+  (is (= #{"deco:Office"} (:tags (vr/view {"tag" "deco:Office"} zone now))) "a single tag is a string"))
+
 (deftest ticks-align-to-the-local-clock
   (let [ts (vr/ticks zone dec-1 (+ dec-1 86400))]
     (is (= "Tue, Dec 1" (:label (first ts))))

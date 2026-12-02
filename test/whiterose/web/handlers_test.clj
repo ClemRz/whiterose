@@ -3,6 +3,7 @@
             [clojure.test :refer [deftest is testing use-fixtures]]
             [whiterose.ingest-schedule :as schedule]
             [whiterose.secret :as secret]
+            [whiterose.store.device-attrs :as attrs]
             [whiterose.store.devices :as devices]
             [whiterose.store.ingest-state :as state]
             [whiterose.store.lookups :as lookups]
@@ -56,6 +57,24 @@
     (is (str/includes? open "<span class=\"domain\">a.example</span>"))
     (is (str/includes? open "Blocked"))
     (is (str/includes? open "None.") "no blocked domains")))
+
+(deftest tags-show-as-pills-and-filter
+  (seed!)
+  (let [now (quot (System/currentTimeMillis) 1000)]
+    (attrs/observe! *ds* {:mac mac :attr :deco :value "Living Room" :at now})
+    (attrs/observe! *ds* {:mac mac :attr :group :value "616891162" :at now}))
+  (let [deps  (assoc (deps) :group-names {"616891162" "IoT"} :isolated #{mac})
+        body  #(:body ((handlers/page deps) {:query-params % :csp-nonce "n"}))
+        all   (body {})
+        other (body {"tag" "deco:Office"})
+        same  (body {"tag" ["deco:Living Room" "isolated:yes"]})]
+    (is (str/includes? all "href=\"/?tag=deco%3ALiving+Room\""))
+    (is (str/includes? all "<span class=\"kind\">Group</span>IoT"))
+    (is (str/includes? all ">Isolated<"))
+    (is (not (str/includes? other "<wr-chart")) "filtered out")
+    (is (str/includes? other "No device has these tags"))
+    (is (str/includes? same "<wr-chart"))
+    (is (str/includes? same "Clear tags"))))
 
 (deftest empty-history-says-so
   (let [{:keys [body]} ((handlers/page (deps)) {:query-params {} :csp-nonce "n"})]
