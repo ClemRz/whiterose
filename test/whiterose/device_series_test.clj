@@ -21,14 +21,20 @@
           s    (ds/series db noon)]
       (is (:zoomed? noon))
       (is (= ["busy" "quiet"] (mapv :key s)) "the day's order, although only 'quiet' is active at noon")
-      (is (= [0 1] (mapv :total s)) "totals are for the zoomed window"))))
+      (is (= [0 1] (mapv :total s)) "totals are for the zoomed window")
+      (is (= [0 1] (mapv :allowed s))))))
 
 (deftest bucket-rows-sums-minutes-into-bars
   (let [rows [{:device "a" :minute 1 :allowed 2 :blocked 1 :other 0}
               {:device "a" :minute 2 :allowed 1 :blocked 0 :other 0}
               {:device "a" :minute 3 :allowed 5 :blocked 0 :other 1}
               {:device "b" :minute 9 :allowed 1 :blocked 0 :other 0}]]   ; outside the window
-    (is (= {"a" [4 6]} (ds/bucket-rows rows {:from 60 :bucket 120 :bars 2})))))
+    (is (= {"a" {:blocked [1 0] :allowed [3 5] :other [0 1]}}
+           (ds/bucket-rows rows {:from 60 :bucket 120 :bars 2})))))
+
+(deftest totals-of-a-device
+  (is (= {:counts [4 6] :peak 6 :total 10 :blocked 1 :allowed 8 :other 1}
+         (ds/totals {:blocked [1 0] :allowed [3 5] :other [0 1]}))))
 
 (deftest order-comes-from-the-base-window
   (is (= ["busy" "quiet" "a-new" "z-new"]

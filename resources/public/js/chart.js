@@ -1,4 +1,6 @@
-// <wr-chart data-counts="3,0,12,..." data-peak="12">: one device's bars.
+// <wr-chart data-blocked="0,2,.." data-allowed="3,0,.." data-other="0,0,.." data-peak="12">:
+// one device's bars, stacked by verdict (blocked at the baseline, so the
+// blocked share reads against a common base from bar to bar).
 //
 // The time axis comes from the enclosing #view: data-from, data-to,
 // data-bucket (seconds per bar), data-ticks (JSON [{at, label}] computed by
@@ -14,6 +16,11 @@ import {navigate, follow} from './navigate.js';
 
 const PAD = {l: 34, r: 4, t: 4, b: 16};
 const MIN_DRAG_PX = 4;
+const SEGMENTS = [
+  {key: 'blocked', label: 'blocked', color: '--blocked'},
+  {key: 'allowed', label: 'allowed', color: '--series-1'},
+  {key: 'other', label: 'other', color: '--other'},
+];
 
 const shared = {
   charts: new Set(),
@@ -95,7 +102,7 @@ const chartSheet = new CSSStyleSheet();
 chartSheet.replaceSync(':host{display:block}canvas{display:block;width:100%;height:96px;cursor:crosshair;touch-action:pan-y;user-select:none}');
 
 class WrChart extends HTMLElement {
-  static observedAttributes = ['data-counts', 'data-peak'];
+  static observedAttributes = ['data-blocked', 'data-allowed', 'data-other', 'data-peak'];
 
   constructor() {
     super();
@@ -103,6 +110,7 @@ class WrChart extends HTMLElement {
     root.adoptedStyleSheets = [chartSheet];
     this.canvas = document.createElement('canvas');
     root.appendChild(this.canvas);
+    this.series = {blocked: [], allowed: [], other: []};
     this.counts = [];
     this.peak = 0;
     this.geom = null;
@@ -114,8 +122,12 @@ class WrChart extends HTMLElement {
   attributeChangedCallback() { this.readData(); redrawAll(); }
 
   readData() {
-    const raw = this.getAttribute('data-counts') || '';
-    this.counts = raw ? raw.split(',').map(Number) : [];
+    const read = name => {
+      const raw = this.getAttribute(name) || '';
+      return raw ? raw.split(',').map(Number) : [];
+    };
+    this.series = {blocked: read('data-blocked'), allowed: read('data-allowed'), other: read('data-other')};
+    this.counts = this.series.allowed.map((a, i) => a + (this.series.blocked[i] || 0) + (this.series.other[i] || 0));
     this.peak = Number(this.getAttribute('data-peak') || 0);
   }
 
@@ -168,13 +180,23 @@ class WrChart extends HTMLElement {
       lastRight = cx + half;
     }
 
+    // Stacked segments, bottom to top. A non-zero segment is at least 1 px,
+    // so a single blocked lookup stays visible; wide bars get a 1 px surface
+    // gap between segments.
     const gap = bw >= 8 ? 2 : bw >= 4 ? 1 : 0;
-    g.fillStyle = css('--series-1');
+    const segGap = bw >= 4 ? 1 : 0;
+    const colors = SEGMENTS.map(s => css(s.color));
     for (let i = 0; i < this.counts.length; i++) {
-      const v = this.counts[i];
-      if (!v) continue;
-      const bh = Math.max(1, (Math.min(v, max) / max) * ph);
-      g.fillRect(PAD.l + i * bw, PAD.t + ph - bh, Math.max(1, bw - gap), bh);
+      if (!this.counts[i]) continue;
+      let y = PAD.t + ph;
+      SEGMENTS.forEach((s, k) => {
+        const v = this.series[s.key][i] || 0;
+        if (!v) return;
+        const bh = Math.max(1, (v / max) * ph);
+        g.fillStyle = colors[k];
+        g.fillRect(PAD.l + i * bw, y - bh, Math.max(1, bw - gap), bh);
+        y -= bh + (bh >= 2 ? segGap : 0);
+      });
     }
 
     const d = shared.drag;
@@ -226,7 +248,11 @@ class WrChart extends HTMLElement {
       const i = Math.min(n - 1, Math.floor(((px - PAD.l) / pw) * n));
       shared.hover = i;
       const v = this.counts[i] || 0;
-      showTip(e, `${fmtWhen(view.zone, view.from + i * view.bucket, view.bucket)}<br><b>${fmtNum(v)}</b> request${v === 1 ? '' : 's'}`);
+      const rows = v ? [...SEGMENTS].reverse()
+        .filter(s => this.series[s.key][i])
+        .map(s => `<br><i class="swatch ${s.key}"></i> ${fmtNum(this.series[s.key][i])} ${s.label}`)
+        .join('') : '';
+      showTip(e, `${fmtWhen(view.zone, view.from + i * view.bucket, view.bucket)}<br><b>${fmtNum(v)}</b> request${v === 1 ? '' : 's'}${rows}`);
       redrawAll();
     });
     cv.addEventListener('pointerup', () => {

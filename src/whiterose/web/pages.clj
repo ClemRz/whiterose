@@ -61,17 +61,34 @@
                  running?      (conj "fetching…")
                  last-error    (conj (str "last fetch failed: " last-error))))]))
 
+(defn- blocked-share
+  "\"12 blocked (3.4%)\", or nil when nothing was blocked."
+  [blocked total]
+  (when (pos? blocked)
+    (format "%s blocked (%.1f%%)" (fmt-num blocked) (* 100.0 (/ blocked total)))))
+
+(defn- legend []
+  [:span.legend {:aria-label "Bar colors"}
+   [:span.key [:i.swatch.allowed] "allowed"]
+   [:span.key [:i.swatch.blocked] "blocked"]
+   [:span.key [:i.swatch.other] "other (errors, no answer)"]])
+
 (defn- device-card
-  [{:keys [name named? mac vendor ips total peak counts]} per]
-  [:section.card {:data-filter (str/lower-case (str/join " " (remove nil? (concat [name mac vendor] ips))))}
-   [:div.head
-    [:div.name name (when-not named? [:span.tag "no nickname"])]
-    [:div.stats (str (fmt-num total) " requests · peak " (fmt-num peak) per)]]
-   [:div.sub (str/join " · " (remove str/blank? (concat [mac vendor] [(str/join ", " ips)])))]
-   [:wr-chart {:data-counts (str/join "," counts)
-               :data-peak   peak
-               :role        "img"
-               :aria-label  (str name ": " total " requests, peak " peak per)}]])
+  [{:keys [name named? mac vendor ips total blocked peak bars]} per]
+  (let [share (blocked-share blocked total)]
+    [:section.card {:data-filter (str/lower-case (str/join " " (remove nil? (concat [name mac vendor] ips))))}
+     [:div.head
+      [:div.name name (when-not named? [:span.tag "no nickname"])]
+      [:div.stats (str/join " · " (remove nil? [(str (fmt-num total) " requests") share
+                                               (str "peak " (fmt-num peak) per)]))]]
+     [:div.sub (str/join " · " (remove str/blank? (concat [mac vendor] [(str/join ", " ips)])))]
+     [:wr-chart {:data-blocked (str/join "," (:blocked bars))
+                 :data-allowed (str/join "," (:allowed bars))
+                 :data-other   (str/join "," (:other bars))
+                 :data-peak    peak
+                 :role         "img"
+                 :aria-label   (str name ": " total " requests" (when share (str ", " share))
+                                    ", peak " peak per)}]]))
 
 (defn view-region
   "The `#view` region for view `v` and its `devices` (from
@@ -79,6 +96,7 @@
   [{:keys [from to bucket zoomed?] :as v} devices {:keys [zone] :as ctx}]
   (let [per        (if (= 60 bucket) "/min" (str "/" (quot bucket 60) " min"))
         total      (reduce + (map :total devices))
+        blocked    (reduce + (map :blocked devices))
         {:keys [fetched-from fetched-until]} (:coverage ctx)]
     [:div#view {:data-from    from
                 :data-to      to
@@ -92,8 +110,10 @@
                 :data-ticks   (json/write-value-as-string (vr/ticks zone from to))}
      (toolbar v zone)
      [:p.meta
-      [:span (str (fmt-num total) " requests (allowed + blocked) · " (count devices) " devices · one bar per "
-                  (if (= 60 bucket) "minute" (str (quot bucket 60) " minutes")))]
+      [:span (str/join " · " (remove nil? [(str (fmt-num total) " requests") (blocked-share blocked total)
+                                            (str (count devices) " devices")
+                                            (str "one bar per " (if (= 60 bucket) "minute" (str (quot bucket 60) " minutes")))]))
+       (legend)]
       (status-line ctx zone)]
      (if (seq devices)
        (into [:div#devices] (map #(device-card % per)) devices)

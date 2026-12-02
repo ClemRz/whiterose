@@ -19,17 +19,39 @@
                                                " ·" (subs key (max 0 (- (count key) 8))))
                                    :named? false}))
 
+(def verdicts
+  "The verdicts a bar is split into, bottom to top."
+  [:blocked :allowed :other])
+
 (defn bucket-rows
-  "{device [count ...]} of total requests per bar for `rows` of minute counts,
-  with `bars` bars of `bucket` seconds from epoch second `from`. Pure."
+  "{device {:blocked [n ...] :allowed [n ...] :other [n ...]}}: requests per
+  bar and verdict for `rows` of minute counts, with `bars` bars of `bucket`
+  seconds from epoch second `from`. Pure."
   [rows {:keys [from bucket bars]}]
-  (reduce (fn [acc {:keys [device minute allowed blocked other]}]
-            (let [i (quot (- (* 60 minute) from) bucket)]
-              (if (< -1 i bars)
-                (update acc device #(update (or % (vec (repeat bars 0))) i + allowed blocked other))
-                acc)))
-          {}
-          rows))
+  (let [zeros (vec (repeat bars 0))
+        blank (zipmap verdicts (repeat zeros))]
+    (reduce (fn [acc {:keys [device minute] :as row}]
+              (let [i (quot (- (* 60 minute) from) bucket)]
+                (if (< -1 i bars)
+                  (update acc device
+                          (fn [by-verdict]
+                            (reduce (fn [m k] (update-in m [k i] + (get row k 0)))
+                                    (or by-verdict blank)
+                                    verdicts)))
+                  acc)))
+            {}
+            rows)))
+
+(defn totals
+  "{:counts [n ...] :peak :total :allowed :blocked :other} of a device's
+  `by-verdict` bars. Pure."
+  [by-verdict]
+  (let [counts (apply mapv + (map by-verdict verdicts))]
+    (into {:counts counts
+           :peak   (reduce max 0 counts)
+           :total  (reduce + counts)}
+          (map (fn [k] [k (reduce + (by-verdict k))]))
+          verdicts)))
 
 (defn device-order
   "Device keys ordered by `base-totals` ({key total}) busiest first, ties by
@@ -41,7 +63,9 @@
 
 (defn series
   "The devices of view `v`: [{:key :name :named? :mac :vendor :ips :total
-  :peak :counts}], with totals, peaks and bars for the visible window.
+  :allowed :blocked :other :peak :counts :bars}], for the visible window:
+  `:counts` are all requests per bar, `:bars` the same split by verdict
+  ({:blocked [..] :allowed [..] :other [..]}), `:peak` the tallest bar.
 
   The set and order come from the whole base window (the day, or the last
   24 h), busiest first, so zooming changes the bars, never which cards are
@@ -54,18 +78,17 @@
         order   (device-order (lookups/device-totals ds (quot bf 60) (quot (+ bt 59) 60)) (keys counts))
         labels  (devices/labels ds (filterv mac/normalize order) nil)
         ips     (lookups/devices-ips ds from to)
-        zeros   (vec (repeat bars 0))]
+        idle    (zipmap verdicts (repeat (vec (repeat bars 0))))]
     (mapv (fn [key]
-            (let [info (get labels key)
-                  cs   (get counts key zeros)]
+            (let [info       (get labels key)
+                  by-verdict (get counts key idle)]
               (merge (device-label key info)
                      {:key    key
                       :mac    (when (and (mac/normalize key) (not= key mac/null-mac)) key)
                       :vendor (:vendor info)
                       :ips    (vec (get ips key))
-                      :total  (reduce + cs)
-                      :peak   (reduce max 0 cs)
-                      :counts cs})))
+                      :bars   by-verdict}
+                     (totals by-verdict))))
           order)))
 
 (s/fdef device-label
