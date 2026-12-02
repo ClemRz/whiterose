@@ -46,6 +46,17 @@
     (is (str/starts-with? body "event: datastar-patch-elements"))
     (is (str/includes? body "id=\"view\""))))
 
+(deftest the-open-device-lists-its-domains
+  (seed!)
+  (let [closed (:body ((handlers/page (deps)) {:query-params {} :csp-nonce "n"}))
+        open   (:body ((handlers/page (deps)) {:query-params {"open" mac} :csp-nonce "n"}))]
+    (is (str/includes? closed (str "href=\"/?open=" mac "\"")) "the toggle opens it")
+    (is (not (str/includes? closed "a.example")))
+    (is (str/includes? open "aria-expanded=\"true\""))
+    (is (str/includes? open "<span class=\"domain\">a.example</span>"))
+    (is (str/includes? open "Blocked"))
+    (is (str/includes? open "None.") "no blocked domains")))
+
 (deftest empty-history-says-so
   (let [{:keys [body]} ((handlers/page (deps)) {:query-params {} :csp-nonce "n"})]
     (is (str/includes? body "No history fetched for this period."))))

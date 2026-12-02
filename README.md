@@ -6,7 +6,10 @@ Pi-hole shows queries by IP address. whiterose shows them by device, using
 the nicknames you gave your devices in a TP-Link Deco mesh, and keeps the
 history so you can go back to any day and zoom in on any minute.
 
-- One bar chart per device: requests per minute (allowed + blocked) over a day.
+- One bar chart per device: requests per minute over a day, each bar split
+  into blocked and allowed.
+- Per device, the blocked and allowed domains of the window on screen,
+  busiest first.
 - Move day by day, or watch the rolling last 24 hours.
 - Drag across any chart to zoom all of them; Back and Forward work, and every
   view has its own URL.

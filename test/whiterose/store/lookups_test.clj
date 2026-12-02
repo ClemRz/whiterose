@@ -42,3 +42,20 @@
   ;; 1796180000 = Dec 2 02:53 UTC = Dec 1 20:53 in Merida (UTC-6)
   (is (= "2026-12-01" (lookups/local-day (ZoneId/of "America/Merida") 1796180000)))
   (is (= "2026-12-02" (lookups/local-day (ZoneId/of "UTC") 1796180000))))
+
+(deftest domains-of-a-device-in-a-window
+  (lookups/insert! *ds* zone [(lookup 1 100.0 "a.example" :allowed)
+                              (lookup 2 110.0 "b.example" :allowed)
+                              (lookup 3 120.0 "b.example" :allowed)
+                              (lookup 4 130.0 "ads.example" :blocked)
+                              (lookup 5 140.0 "c.example" :allowed)
+                              (lookup 6 150.0 "x.example" :other)
+                              (lookup 7 900.0 "late.example" :allowed)])   ; outside the window
+  (is (= {:allowed {:domains [{:domain "b.example" :count 2} {:domain "a.example" :count 1}]
+                    :count 3 :requests 4}
+          :blocked {:domains [{:domain "ads.example" :count 1}] :count 1 :requests 1}}
+         (lookups/domain-counts *ds* dev 0 500 2))
+      "busiest first, ties by name, cut to the limit; totals cover every domain")
+  (is (= {:allowed {:domains [] :count 0 :requests 0} :blocked {:domains [] :count 0 :requests 0}}
+         (lookups/domain-counts *ds* "ip:10.0.0.9" 0 500 2)))
+  (is (= 100.0 (lookups/oldest-at *ds*))))

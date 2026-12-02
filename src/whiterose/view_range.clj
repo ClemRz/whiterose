@@ -5,6 +5,7 @@
   Query parameters:
   - `day=YYYY-MM-DD`  a whole day in the configured zone; absent = the last 24 h
   - `from`, `to`      epoch seconds: a zoomed window inside the day (or the 24 h)
+  - `open=KEY`        the device (MAC or `ip:<address>`) whose domains are listed
 
   The URL is the whole state, so every view can be bookmarked, reloaded and
   reached with the browser's Back and Forward."
@@ -32,6 +33,12 @@
   (when (and (string? s) (re-matches #"\d{4}-\d{2}-\d{2}" s))
     (try (LocalDate/parse s) (catch DateTimeParseException _ nil))))
 
+(defn parse-device-key
+  "`s` when it is a device key: a MAC (lower case, colons) or `ip:<address>`."
+  [s]
+  (when (and (string? s) (re-matches #"[0-9a-f]{2}(:[0-9a-f]{2}){5}|ip:[0-9A-Fa-f.:]{2,45}" s))
+    s))
+
 (defn- parse-epoch [s]
   (some-> (when (string? s) (re-matches #"\d{1,11}" s)) parse-long))
 
@@ -45,7 +52,7 @@
   "The view for query params `params` (string keys or keywords), in `zone`
   at epoch second `now`:
   {:mode :day|:last24 :day LocalDate :base [from to] :from :to :zoomed?
-   :bucket :bars}. Bad or out-of-range parameters fall back to the unzoomed
+   :bucket :bars :open}. Bad or out-of-range parameters fall back to the unzoomed
   base; a future day falls back to the last 24 h."
   [params ^ZoneId zone now]
   (let [p        #(or (get params %) (get params (keyword %)))
@@ -70,23 +77,29 @@
      :to      t
      :zoomed? (some? zoom)
      :bucket  bucket
-     :bars    (long (Math/ceil (/ (- t f) (double bucket))))}))
+     :bars    (long (Math/ceil (/ (- t f) (double bucket))))
+     :open    (parse-device-key (p "open"))}))
 
 ;; ---------------------------------------------------------------------------
 ;; Links
 ;; ---------------------------------------------------------------------------
 
 (defn query-string
-  "The query string (with `?`, or \"\" when empty) for {:day :from :to}."
-  [{:keys [day from to]}]
+  "The query string (with `?`, or \"\" when empty) for {:day :from :to :open}."
+  [{:keys [day from to open]}]
   (let [parts (cond-> []
                 day  (conj (str "day=" day))
                 from (conj (str "from=" from))
-                to   (conj (str "to=" to)))]
+                to   (conj (str "to=" to))
+                open (conj (str "open=" open)))]
     (if (seq parts) (str "?" (str/join "&" parts)) "")))
 
-(defn- base-params [{:keys [mode day]}]
-  (when (= :day mode) {:day day}))
+(defn- base-params
+  "The parameters every link of view `v` keeps: the day, the open device."
+  [{:keys [mode day open]}]
+  (cond-> {}
+    (= :day mode) (assoc :day day)
+    open          (assoc :open open)))
 
 (defn links
   "The query strings of the navigation controls for view `v`. `:next-day` is
@@ -103,23 +116,32 @@
         out-t   (if (= out-f bf) (min bt (+ bf (* 2 span))) out-t)
         out     (if (>= (- out-t out-f) (- bt bf))
                   (base-params v)
-                  (assoc (base-params v) :from out-f :to out-t))]
-    {:prev-day (query-string {:day prev})
+                  (assoc (base-params v) :from out-f :to out-t))
+        self    (cond-> (base-params v) zoomed? (assoc :from from :to to))
+        keep    (select-keys v [:open])]
+    {:prev-day (query-string (assoc keep :day prev))
      :next-day (when (and (= :day mode) (.isBefore day today))
-                 (query-string {:day nxt}))
-     :last-24h ""
+                 (query-string (assoc keep :day nxt)))
+     :last-24h (query-string keep)
      :reset    (when zoomed? (query-string (base-params v)))
      :zoom-out (when zoomed? (query-string out))
-     :self     (query-string (cond-> (or (base-params v) {}) zoomed? (assoc :from from :to to)))}))
+     :self     (query-string self)
+     :close    (query-string (dissoc self :open))}))
+
+(defn open-query
+  "The query string of view `v` with device `key`'s domains open."
+  [v key]
+  (query-string (assoc (cond-> (base-params v) (:zoomed? v) (assoc :from (:from v) :to (:to v)))
+                       :open key)))
 
 (defn zoom-query
   "The query string zooming view `v` to [from to]."
   [v from to]
-  (query-string (assoc (or (base-params v) {}) :from from :to to)))
+  (query-string (assoc (base-params v) :from from :to to)))
 
 (defn zoom-prefix
   "The start of a zoom query string for view `v`, to which the client appends
-  `from=..&to=..`: \"?day=2026-11-29&\" or \"?\"."
+  `from=..&to=..`: \"?day=2026-11-29&\", \"?open=..&\" or \"?\"."
   [v]
   (let [base (query-string (base-params v))]
     (if (str/blank? base) "?" (str base "&"))))

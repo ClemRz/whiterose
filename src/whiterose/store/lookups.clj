@@ -121,3 +121,32 @@
   (->> (jdbc/execute! ds ["SELECT DISTINCT device, client_ip FROM lookup WHERE at >= ? AND at < ?" from to]
                       as-maps)
        (reduce (fn [acc {:keys [device client_ip]}] (update acc device (fnil conj (sorted-set)) client_ip)) {})))
+
+(defn domain-counts
+  "The domains `device` looked up in [from, to), from the raw log:
+  {:blocked {:domains [{:domain :count}] :count n :requests n} :allowed {...}},
+  each list busiest first (ties by name) and cut to `limit`; `:count` and
+  `:requests` cover every domain, listed or not. Lookups with another verdict
+  are left out."
+  [ds device from to limit]
+  (let [rows (jdbc/execute! ds ["SELECT d.name AS domain, l.verdict, COUNT(*) AS n
+                                 FROM lookup l JOIN domain d ON d.id = l.domain_id
+                                 WHERE l.device = ? AND l.at >= ? AND l.at < ?
+                                   AND l.verdict IN ('allowed', 'blocked')
+                                 GROUP BY l.domain_id, l.verdict
+                                 ORDER BY n DESC, d.name"
+                                device from to]
+                           as-maps)
+        by   (group-by :verdict rows)]
+    (into {}
+          (map (fn [k]
+                 (let [rs (get by (name k))]
+                   [k {:domains  (into [] (comp (take limit) (map (fn [r] {:domain (:domain r) :count (:n r)}))) rs)
+                       :count    (count rs)
+                       :requests (reduce + 0 (map :n rs))}])))
+          [:blocked :allowed])))
+
+(defn oldest-at
+  "The time of the oldest lookup still in the raw log, or nil."
+  [ds]
+  (:at (jdbc/execute-one! ds ["SELECT MIN(at) AS at FROM lookup"] as-maps)))

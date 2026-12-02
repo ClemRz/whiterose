@@ -9,6 +9,7 @@
             [whiterose.device-series :as device-series]
             [whiterose.ingest-schedule :as schedule]
             [whiterose.store.ingest-state :as ingest-state]
+            [whiterose.store.lookups :as lookups]
             [whiterose.view-range :as vr]
             [whiterose.web.pages :as pages])
   (:import (java.util.concurrent.locks ReentrantLock)))
@@ -23,10 +24,24 @@
    :coverage {:fetched-from  (ingest-state/get-number ds :fetched-from)
               :fetched-until (ingest-state/get-number ds :fetched-until)}})
 
+(def domain-list-limit
+  "Domains listed per verdict in a device's breakdown."
+  100)
+
+(defn- breakdown
+  "The domains of the open device of view `v`, and since when the raw log is
+  complete (older lookups were pruned)."
+  [ds {:keys [open from to]}]
+  (when open
+    {:key      open
+     :domains  (lookups/domain-counts ds open from to domain-list-limit)
+     :log-from (lookups/oldest-at ds)}))
+
 (defn- render-view
   [{:keys [ds zone] :as deps} query-params]
   (let [v (vr/view query-params zone (now-seconds))]
-    (pages/view-region v (device-series/series ds v) (view-context deps))))
+    (pages/view-region v (device-series/series ds v)
+                       (assoc (view-context deps) :breakdown (breakdown ds v)))))
 
 (defn page
   "GET / : the full page for the view in the query string."

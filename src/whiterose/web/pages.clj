@@ -39,9 +39,10 @@
      (nav-link (:prev-day links) "◀" {:title "Previous day" :aria-label "Previous day"})
      [:form.day {:method "get" :action "/"}
       [:input {:type "date" :name "day" :value (str day) :max (str today) :aria-label "Day"}]
+      (when (:open v) [:input {:type "hidden" :name "open" :value (:open v)}])
       [:noscript [:button.btn {:type "submit"} "Go"]]]
      (nav-link (:next-day links) "▶" {:title "Next day" :aria-label "Next day"})
-     [:a.btn (cond-> {:href "/" :data-nav ""} (= :last24 mode) (assoc :aria-current "true")) "Last 24 h"]
+     [:a.btn (cond-> {:href (str "/" (:last-24h links)) :data-nav ""} (= :last24 mode) (assoc :aria-current "true")) "Last 24 h"]
      [:span.range (vr/range-label zone (:from v) (:to v))]
      (when zoomed?
        (list (nav-link (:zoom-out links) "Zoom out" {:title "Zoom out (or double-click a chart)"})
@@ -73,12 +74,47 @@
    [:span.key [:i.swatch.blocked] "blocked"]
    [:span.key [:i.swatch.other] "other (errors, no answer)"]])
 
+(defn- plural [n word] (str (fmt-num n) " " word (when-not (= 1 n) "s")))
+
+(defn- domain-list
+  "One verdict's column of a breakdown."
+  [verdict title {:keys [domains requests] n-domains :count}]
+  (let [listed (count domains)]
+    [:div.domains
+     [:h3 [:i {:class (str "swatch " verdict)}] title
+      [:span.count (str " · " (plural n-domains "domain") " · " (plural requests "request"))]]
+     (if (seq domains)
+       [:ol (for [{:keys [domain] n :count} domains]
+              [:li [:span.domain domain] [:span.n (fmt-num n)]])]
+       [:p.none "None."])
+     (when (> n-domains listed)
+       [:p.more (str "and " (plural (- n-domains listed) "more domain") ", "
+                     (plural (- requests (reduce + (map :count domains))) "request"))])]))
+
+(defn- breakdown-panel
+  [{:keys [domains log-from]} {:keys [from]} zone]
+  [:div.breakdown
+   (when (and log-from (< from log-from))
+     [:p.note (str "Domains are kept for the configured retention; lookups before "
+                   (fmt-time zone log-from) " are no longer listed.")])
+   [:div.lists
+    (domain-list "blocked" "Blocked" (:blocked domains))
+    (domain-list "allowed" "Allowed" (:allowed domains))]])
+
 (defn- device-card
-  [{:keys [name named? mac vendor ips total blocked peak bars]} per]
-  (let [share (blocked-share blocked total)]
+  [{:keys [key name named? mac vendor ips total blocked peak bars]} per v {:keys [breakdown zone]}]
+  (let [share (blocked-share blocked total)
+        open? (= key (:key breakdown))
+        panel (str "domains-" (str/replace key #"[^0-9A-Za-z]" "-"))]
     [:section.card {:data-filter (str/lower-case (str/join " " (remove nil? (concat [name mac vendor] ips))))}
      [:div.head
-      [:div.name name (when-not named? [:span.tag "no nickname"])]
+      [:div.name name (when-not named? [:span.tag "no nickname"])
+       [:a.btn.toggle {:href          (str "/" (if open? (:close (vr/links v)) (vr/open-query v key)))
+                       :data-nav      ""
+                       :aria-expanded (str open?)
+                       :aria-controls panel
+                       :title         "Blocked and allowed domains in this time window"}
+        (if open? "Domains ▴" "Domains ▾")]]
       [:div.stats (str/join " · " (remove nil? [(str (fmt-num total) " requests") share
                                                (str "peak " (fmt-num peak) per)]))]]
      [:div.sub (str/join " · " (remove str/blank? (concat [mac vendor] [(str/join ", " ips)])))]
@@ -88,7 +124,9 @@
                  :data-peak    peak
                  :role         "img"
                  :aria-label   (str name ": " total " requests" (when share (str ", " share))
-                                    ", peak " peak per)}]]))
+                                    ", peak " peak per)}]
+     (when open?
+       [:div {:id panel} (breakdown-panel breakdown v zone)])]))
 
 (defn view-region
   "The `#view` region for view `v` and its `devices` (from
@@ -112,11 +150,11 @@
      [:p.meta
       [:span (str/join " · " (remove nil? [(str (fmt-num total) " requests") (blocked-share blocked total)
                                             (str (count devices) " devices")
-                                            (str "one bar per " (if (= 60 bucket) "minute" (str (quot bucket 60) " minutes")))]))
-       (legend)]
+                                            (str "one bar per " (if (= 60 bucket) "minute" (str (quot bucket 60) " minutes")))]))]
+      (legend)
       (status-line ctx zone)]
      (if (seq devices)
-       (into [:div#devices] (map #(device-card % per)) devices)
+       (into [:div#devices] (map #(device-card % per v ctx)) devices)
        [:p.empty (if (and fetched-from (< from fetched-until) (> to fetched-from))
                    "No requests in this period."
                    "No history fetched for this period.")])]))

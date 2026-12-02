@@ -58,6 +58,25 @@
     (let [z (vr/view {"day" "2026-12-01" "from" (str dec-1) "to" (str (+ dec-1 50000))} zone now)]
       (is (= "?day=2026-12-01" (:zoom-out (vr/links z)))))))
 
+(deftest the-open-device-follows-every-link
+  (let [mac "86:91:de:5a:d0:f5"
+        f   (+ dec-1 36000)
+        t   (+ dec-1 39600)
+        z   (vr/view {"day" "2026-12-01" "from" (str f) "to" (str t) "open" mac} zone now)
+        l   (vr/links z)]
+    (is (= mac (:open z)))
+    (is (= (str "?day=2026-11-30&open=" mac) (:prev-day l)))
+    (is (= (str "?open=" mac) (:last-24h l)))
+    (is (= (str "?day=2026-12-01&open=" mac) (:reset l)))
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac) (:self l)))
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t) (:close l)) "closing keeps the window")
+    (is (= (str "?day=2026-12-01&open=" mac "&") (vr/zoom-prefix z)) "drag-zoom keeps it open")
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=ip:10.0.0.9") (vr/open-query z "ip:10.0.0.9"))))
+  (testing "only device keys are accepted"
+    (is (nil? (:open (vr/view {"open" "<script>"} zone now))))
+    (is (nil? (:open (vr/view {"open" "86:91:DE:5A:D0:F5"} zone now))) "MACs are stored lower case")
+    (is (= "ip:fe80::1" (:open (vr/view {"open" "ip:fe80::1"} zone now))))))
+
 (deftest ticks-align-to-the-local-clock
   (let [ts (vr/ticks zone dec-1 (+ dec-1 86400))]
     (is (= "Tue, Dec 1" (:label (first ts))))

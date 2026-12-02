@@ -33,7 +33,8 @@ function onClick(e) {
 function onDateChange(e) {
   const input = e.target;
   if (!(input instanceof HTMLInputElement) || input.name !== 'day' || !input.value) return;
-  navigate('?day=' + encodeURIComponent(input.value));
+  const open = new URLSearchParams(window.location.search).get('open');
+  navigate('?day=' + encodeURIComponent(input.value) + (open ? '&open=' + encodeURIComponent(open) : ''));
 }
 
 /** Click the #view link matching `selector`, if it exists. */
