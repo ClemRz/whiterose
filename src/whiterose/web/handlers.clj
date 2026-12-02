@@ -9,6 +9,9 @@
             [whiterose.device-series :as device-series]
             [whiterose.device-tags :as device-tags]
             [whiterose.domain-info :as domain-info]
+            [whiterose.lan-lookups :as lan-lookups]
+            [whiterose.mac :as mac]
+            [whiterose.store.devices :as devices]
             [whiterose.store.device-attrs :as device-attrs]
             [whiterose.ingest-schedule :as schedule]
             [whiterose.store.ingest-state :as ingest-state]
@@ -48,11 +51,28 @@
             (assoc d :tags (if mac (device-tags/tags mac (get attrs mac) tag-config) [])))
           devices)))
 
+(defn- with-lan-lookups
+  "`devices` with `:looked-up` (home devices each one looked up in the window)
+  and `:looked-up-by`; each edge gets `:from-name` and `:to-name`."
+  [ds devices {:keys [from to]}]
+  (let [es     (lan-lookups/edges ds from to)
+        keys   (into #{} (comp (mapcat (juxt :from :to)) (remove nil?)) es)
+        labels (devices/labels ds (filterv mac/normalize keys) nil)
+        label  #(:name (device-series/device-label % (get labels %)))
+        es     (mapv #(cond-> (assoc % :from-name (label (:from %)))
+                        (:to %) (assoc :to-name (label (:to %))))
+                     es)
+        out    (group-by :from es)
+        in     (group-by :to es)]
+    (mapv #(assoc % :looked-up (get out (:key %) []) :looked-up-by (get in (:key %) [])) devices)))
+
 (defn- render-view
   [{:keys [ds zone] :as deps} query-params]
   (let [now     (now-seconds)
         v       (vr/view query-params zone now)
-        devices (with-tags ds (device-series/series ds v) (select-keys deps [:group-names :isolated]))]
+        devices (-> (device-series/series ds v)
+                    (#(with-tags ds % (select-keys deps [:group-names :isolated])))
+                    (#(with-lan-lookups ds % v)))]
     (pages/view-region v
                        (filterv #(device-tags/matches? (:tags v) (:tags %)) devices)
                        (assoc (view-context deps)

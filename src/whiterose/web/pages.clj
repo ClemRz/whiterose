@@ -92,15 +92,51 @@
        [:p.more (str "and " (plural (- n-domains listed) "more domain") ", "
                      (plural (- requests (reduce + (map :count domains))) "request"))])]))
 
+(def ^:private hm (DateTimeFormatter/ofPattern "HH:mm"))
+
+(defn- when-text
+  "\"Dec 2 10:50\", or \"Dec 2 10:50–11:05\" for a span."
+  [zone first-at last-at]
+  (let [z #(ZonedDateTime/ofInstant (Instant/ofEpochSecond (long %)) zone)]
+    (if (< (- last-at first-at) 60)
+      (fmt-time zone first-at)
+      (str (fmt-time zone first-at) "–"
+           (if (= (.toLocalDate ^ZonedDateTime (z first-at)) (.toLocalDate ^ZonedDateTime (z last-at)))
+             (.format hm (z last-at))
+             (fmt-time zone last-at))))))
+
+(defn- lan-list
+  "One direction of a device's home-network lookups: `side` is :to (devices it
+  looked up) or :from (devices that looked it up)."
+  [title edges side zone]
+  [:div.domains
+   [:h3 title [:span.count (str " · " (plural (count edges) "device"))]]
+   (if (seq edges)
+     [:ol (for [{:keys [ip count first last] :as e} edges
+                :let [who (get e (if (= side :to) :to-name :from-name))]]
+            [:li [:span.who (or who "Unknown device")
+                  (when (and who (:approximate? e))
+                    [:span.ip {:title "No IP history covers that moment: the device that used this address closest in time"}
+                     " (probably)"])
+                  [:span.ip (str " " ip)]]
+             [:span.n {:title (str (plural count "lookup") " · " (when-text zone first last))}
+              (str (when-text zone first last) " · " (fmt-num count) "×")]])]
+     [:p.none "None."])])
+
 (defn- breakdown-panel
-  [{:keys [domains log-from]} {:keys [from]} zone]
+  [{:keys [domains log-from]} {:keys [from]} zone {:keys [looked-up looked-up-by]}]
   [:div.breakdown
    (when (and log-from (< from log-from))
      [:p.note (str "Domains are kept for the configured retention; lookups before "
                    (fmt-time zone log-from) " are no longer listed.")])
    [:div.lists
     (domain-list "blocked" "Blocked" (:blocked domains))
-    (domain-list "allowed" "Allowed" (:allowed domains))]])
+    (domain-list "allowed" "Allowed" (:allowed domains))]
+   [:div.lists.lan
+    (lan-list "Home devices it looked up" looked-up :to zone)
+    (lan-list "Looked up by" looked-up-by :from zone)]
+   [:p.note "Reverse lookups of home addresses (who is 192.168.x.y?) other than its own: a device reaching
+            for another one, or mapping the network. Intent, not traffic."]])
 
 (def ^:private stale-seconds
   "A Deco unit last seen longer ago than this is shown as the last one."
@@ -134,7 +170,8 @@
        [:a.btn.clear {:href (str "/" (vr/untagged-query v)) :data-nav ""} "Clear tags"])]))
 
 (defn- device-card
-  [{:keys [key name named? mac vendor ips total blocked peak bars tags]} per v {:keys [breakdown zone now]}]
+  [{:keys [key name named? mac vendor ips total blocked peak bars tags looked-up] :as device} per v
+   {:keys [breakdown zone now]}]
   (let [share (blocked-share blocked total)
         open? (= key (:key breakdown))
         panel (str "domains-" (str/replace key #"[^0-9A-Za-z]" "-"))]
@@ -150,8 +187,14 @@
       [:div.stats (str/join " · " (remove nil? [(str (fmt-num total) " requests") share
                                                (str "peak " (fmt-num peak) per)]))]]
      [:div.sub (str/join " · " (remove str/blank? (concat [mac vendor] [(str/join ", " ips)])))]
-     (when (seq tags)
-       [:div.pills (for [t tags] (pill v t {:now now :zone zone}))])
+     (when (or (seq tags) (seq looked-up))
+       [:div.pills
+        (for [t tags] (pill v t {:now now :zone zone}))
+        (when (seq looked-up)
+          [:a.pill.lan {:href     (str "/" (vr/open-query v key))
+                        :data-nav ""
+                        :title    "It asked for the names of other home devices' addresses in this window"}
+           [:span.kind "Looked up"] (plural (count looked-up) "home device")])])
      [:wr-chart {:data-blocked (str/join "," (:blocked bars))
                  :data-allowed (str/join "," (:allowed bars))
                  :data-other   (str/join "," (:other bars))
@@ -160,7 +203,7 @@
                  :aria-label   (str name ": " total " requests" (when share (str ", " share))
                                     ", peak " peak per)}]
      (when open?
-       [:div {:id panel} (breakdown-panel breakdown v zone)])]))
+       [:div {:id panel} (breakdown-panel breakdown v zone device)])]))
 
 (defn view-region
   "The `#view` region for view `v` and its `devices` (from

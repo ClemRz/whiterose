@@ -150,3 +150,24 @@
   "The time of the oldest lookup still in the raw log, or nil."
   [ds]
   (:at (jdbc/execute-one! ds ["SELECT MIN(at) AS at FROM lookup"] as-maps)))
+
+(defn reverse-lookups
+  "The IPv4 reverse lookups (`*.in-addr.arpa`) in [from, to), except
+  Pi-hole's own: [{:device :client_ip :at :domain}], oldest first."
+  [ds from to]
+  (jdbc/execute! ds ["SELECT l.device, l.client_ip, l.at, d.name AS domain
+                      FROM lookup l JOIN domain d ON d.id = l.domain_id
+                      WHERE l.domain_id IN (SELECT id FROM domain WHERE name LIKE '%.in-addr.arpa')
+                        AND l.at >= ? AND l.at < ? AND l.device <> '00:00:00:00:00:00'
+                      ORDER BY l.at" from to]
+                 as-maps))
+
+(defn device-near
+  "The device whose own lookups came from `ip` closest to time `at`, within
+  `window` seconds either side, or nil."
+  [ds ip at window]
+  (:device (jdbc/execute-one! ds ["SELECT device FROM lookup
+                                   WHERE client_ip = ? AND at BETWEEN ? AND ? AND device NOT LIKE 'ip:%'
+                                   ORDER BY abs(at - ?) LIMIT 1"
+                                  ip (- at window) (+ at window) at]
+                              as-maps)))

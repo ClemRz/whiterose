@@ -12,6 +12,8 @@ history so you can go back to any day and zoom in on any minute.
   busiest first. Hover a domain to see what it is: the service, company and
   category from [Ghostery's TrackerDB](https://github.com/ghostery/trackerdb),
   and search links.
+- Which devices looked up your other devices' addresses (reverse DNS of
+  home addresses): a device reaching for another one, or scanning the network.
 - Tags from the Deco on each device (Wi-Fi network, parental-control group,
   the Deco unit it is connected to, Device Isolation); click one to filter.
 - Move day by day, or watch the rolling last 24 hours.
@@ -159,6 +161,9 @@ java -jar whiterose.jar check-config               # validate the environment
   their names and the isolated devices are settings.
 - Tags are each device's current (or last known) values, whatever day is
   shown.
+- Device-to-device lookups show intent, not traffic: two devices can talk
+  without any DNS (by address, or via mDNS), and scanners can skip reverse
+  lookups.
 - Lookups older than whiterose's first run are attributed from Pi-hole's
   network table, which is approximate when IPs changed hands.
 

@@ -132,3 +132,8 @@ input[type="search"] { width: 240px; max-width: 100%; }
 #dtip .dt-cat { font-size: 11px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-secondary); }
 #dtip .dt-search { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--grid); color: var(--text-secondary); }
 #dtip .dt-src { margin-top: 6px; color: var(--text-muted); font-size: 11px; }
+
+.pill.lan { border-color: var(--text-secondary); font-weight: 600; }
+.lists.lan { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--grid); }
+.domains .who { overflow-wrap: anywhere; }
+.domains .ip { color: var(--text-muted); }

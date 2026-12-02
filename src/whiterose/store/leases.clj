@@ -69,3 +69,13 @@
   [ds ip]
   (:start (jdbc/execute-one! ds ["SELECT MIN(valid_from) AS start FROM ip_lease WHERE ip = ?" ip]
                              as-maps)))
+
+(defn nearest-owner
+  "The MAC whose lease of `ip` is closest to time `at` (before or after),
+  within `window` seconds, or nil. For moments no lease covers."
+  [ds ip at window]
+  (:mac (jdbc/execute-one! ds ["SELECT mac FROM ip_lease
+                                WHERE ip = ? AND valid_from <= ? AND coalesce(valid_to, last_seen) >= ?
+                                ORDER BY min(abs(valid_from - ?), abs(coalesce(valid_to, last_seen) - ?)) LIMIT 1"
+                               ip (+ at window) (- at window) at at]
+                           as-maps)))

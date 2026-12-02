@@ -83,6 +83,18 @@
       (is (= 200 status))
       (is (str/includes? body "\"domain\":\"example.com\"")))))
 
+(deftest a-device-looking-up-home-addresses-is-flagged
+  (seed!)
+  (let [now (quot (System/currentTimeMillis) 1000)]
+    (lookups/insert! *ds* zone [{:id 9 :at (- now 60.0) :client-ip "192.168.68.102" :device mac
+                                 :domain "123.68.168.192.in-addr.arpa" :qtype "PTR" :status "CACHE"
+                                 :verdict :allowed}]))
+  (let [body #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))]
+    (is (str/includes? (body {}) "<span class=\"kind\">Looked up</span>1 home device"))
+    (let [open (body {"open" mac})]
+      (is (str/includes? open "Home devices it looked up"))
+      (is (str/includes? open "Unknown device<span class=\"ip\"> 192.168.68.123</span>")))))
+
 (deftest empty-history-says-so
   (let [{:keys [body]} ((handlers/page (deps)) {:query-params {} :csp-nonce "n"})]
     (is (str/includes? body "No history fetched for this period."))))
