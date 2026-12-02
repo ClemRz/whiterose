@@ -1,0 +1,13 @@
+<configuration>
+  <!-- One line per event on stdout. On the Pi, journald adds the timestamp. -->
+  <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
+    <encoder>
+      <pattern>%d{HH:mm:ss.SSS} %-5level %logger{24} - %msg%n</pattern>
+    </encoder>
+  </appender>
+  <logger name="io.pedestal" level="WARN"/>
+  <logger name="org.eclipse" level="WARN"/>
+  <root level="${WHITEROSE_LOG_LEVEL:-INFO}">
+    <appender-ref ref="STDOUT"/>
+  </root>
+</configuration>

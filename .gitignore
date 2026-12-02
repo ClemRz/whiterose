@@ -1,0 +1,21 @@
+# Secrets and local data: never commit
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Clojure / JVM
+.cpcache/
+target/
+.nrepl-port
+.clj-kondo/.cache/
+.lsp/
+
+# Editors / OS
+.idea/
+*.iml
+.calva/
+.DS_Store

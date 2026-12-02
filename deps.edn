@@ -1,0 +1,49 @@
+{:paths ["src" "resources"]
+ :deps
+ {org.clojure/clojure                 {:mvn/version "1.12.7"}
+  integrant/integrant                 {:mvn/version "1.0.1"}
+  aero/aero                           {:mvn/version "1.1.6"}
+
+  ;; Web: Pedestal on http-kit, server-rendered Hiccup, Datastar patches over SSE.
+  io.pedestal/pedestal.service        {:mvn/version "0.8.4"}
+  io.pedestal/pedestal.http-kit       {:mvn/version "0.8.4"}
+  http-kit/http-kit                   {:mvn/version "2.9.0-beta4"}
+  hiccup/hiccup                       {:mvn/version "2.0.0"}
+  dev.data-star.clojure/sdk           {:mvn/version "1.0.0-RC12"}
+
+  ;; Storage: SQLite (the driver ships native builds for linux-aarch64 and linux-armv7).
+  com.github.seancorfield/next.jdbc   {:mvn/version "1.4.72"}
+  org.xerial/sqlite-jdbc              {:mvn/version "3.54.1.0"}
+
+  ;; Pi-hole and Deco clients: JDK HttpClient wrapper, JSON.
+  org.babashka/http-client            {:mvn/version "0.4.26"}
+  metosin/jsonista                    {:mvn/version "1.0.2"}
+
+  ;; Logging: tools.logging over SLF4J 2 + Logback (plain lines; journald adds timestamps on the Pi).
+  org.clojure/tools.logging           {:mvn/version "1.3.2"}
+  org.slf4j/slf4j-api                 {:mvn/version "2.0.20"}
+  ch.qos.logback/logback-classic      {:mvn/version "1.6.5"}}
+
+ :aliases
+ {;; The SQLite driver loads a native library; JDK 24+ warns unless allowed.
+  :native {:jvm-opts ["--enable-native-access=ALL-UNNAMED"]}
+
+  ;; REPL with the dev and test paths: `make repl`.
+  :dev   {:extra-paths ["dev" "test"]
+          :extra-deps  {integrant/repl     {:mvn/version "0.5.1"}
+                        nrepl/nrepl        {:mvn/version "1.8.0"}
+                        org.clojure/test.check {:mvn/version "1.1.3"}}}
+
+  :test  {:extra-paths ["test"]
+          :extra-deps  {lambdaisland/kaocha      {:mvn/version "1.91.1392"}
+                        org.clojure/test.check   {:mvn/version "1.1.3"}}
+          :main-opts   ["-m" "kaocha.runner"]}
+
+  :lint  {:replace-deps {clj-kondo/clj-kondo {:mvn/version "2026.12.01"}}
+          :main-opts    ["-m" "clj-kondo.main" "--lint" "src" "test" "dev"]}
+
+  ;; `clojure -M:run serve` (or ingest, migrate, check-config).
+  :run   {:main-opts ["-m" "whiterose.main"]}
+
+  :build {:deps       {io.github.clojure/tools.build {:mvn/version "0.10.14"}}
+          :ns-default build}}}

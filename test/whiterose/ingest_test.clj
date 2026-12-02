@@ -1,0 +1,71 @@
+(ns whiterose.ingest-test
+  "The ingest against stand-ins for Pi-hole and the Deco."
+  (:require [clojure.test :refer [deftest is testing use-fixtures]]
+            [next.jdbc :as jdbc]
+            [whiterose.deco.client :as deco]
+            [whiterose.ingest :as ingest]
+            [whiterose.pihole.client :as pihole]
+            [whiterose.store.ingest-state :as state]
+            [whiterose.test-db :refer [*ds* with-db]])
+  (:import (java.time ZoneId)))
+
+(use-fixtures :each with-db)
+
+(def now 1796235000)
+(def phone "56:6c:6d:07:fb:fa")
+(def printer "24:6a:0e:f5:19:d9")
+
+(defn- query [id at ip domain status]
+  {:id id :time at :type "A" :status status :domain domain :client {:ip ip}})
+
+(def queries
+  [(query 1 (- now 600) "192.168.68.121" "apple.com" "FORWARDED")
+   (query 2 (- now 590) "192.168.68.121" "ads.example" "GRAVITY")
+   (query 3 (- now 300) "192.168.68.119" "hp.com" "CACHE")
+   (query 4 (- now 200) "127.0.0.1" "pi.hole" "CACHE")
+   (query 5 (- now 100) "192.168.68.200" "mystery.example" "FORWARDED")])
+
+(defn- fake-pihole-queries
+  "Answers pages of `queries` in [from, until), as Pi-hole does."
+  [_ {:keys [from until]} f init]
+  (let [page (filterv #(and (<= from (:time %)) (< (:time %) until)) queries)]
+    (if (seq page) (f init page) init)))
+
+(def pihole-devices
+  [{:hwaddr printer :macVendor "HP Inc." :ips [{:ip "192.168.68.119" :lastSeen (- now 30)}]}
+   {:hwaddr phone :macVendor "" :ips [{:ip "192.168.68.121" :lastSeen (- now 30)}]}])
+
+(defn- ctx []
+  {:ds *ds* :pihole ::pihole :deco {:base-url "http://deco.test"} :zone (ZoneId/of "UTC")
+   :raw-retention-days 180 :first-run-backfill-days 0})
+
+(defn- devices-by-lookup []
+  (->> (jdbc/execute! *ds* ["SELECT id, device FROM lookup ORDER BY id"])
+       (into {} (map (juxt :lookup/id :lookup/device)))))
+
+(deftest attributes-each-lookup-to-a-device
+  (with-redefs [pihole/network-devices (constantly pihole-devices)
+                pihole/reduce-queries  fake-pihole-queries
+                deco/online-clients    (constantly [{:mac phone :ip "192.168.68.121" :name "iPhone" :online? true}])]
+    (let [summary (ingest/ingest! (ctx) now)]
+      (is (= 5 (:inserted summary)))
+      (is (= {1 phone 2 phone 3 printer 4 "00:00:00:00:00:00" 5 "ip:192.168.68.200"}
+             (devices-by-lookup)))
+      (is (= now (long (state/get-number *ds* :fetched-until))))
+      (testing "the Deco nickname is stored"
+        (is (= "iPhone" (:device_name/name (jdbc/execute-one! *ds* ["SELECT name FROM device_name WHERE mac = ?" phone])))))
+      (testing "a second run re-reads the overlap and inserts nothing new"
+        (is (zero? (:inserted (ingest/ingest! (ctx) (+ now 60)))))))))
+
+(deftest a-failing-deco-does-not-stop-the-ingest
+  (with-redefs [pihole/network-devices (constantly pihole-devices)
+                pihole/reduce-queries  fake-pihole-queries
+                deco/online-clients    (fn [_] (throw (ex-info "Deco down" {:type :deco/error})))]
+    (is (= 5 (:inserted (ingest/ingest! (ctx) now))))))
+
+(deftest sighting-owner-picks-the-earliest-sighting-after-the-lookup
+  (let [owners [[1000 "a"] [5000 "b"]]]
+    (is (= "a" (ingest/sighting-owner owners 900)))
+    (is (= "b" (ingest/sighting-owner owners 1500)))
+    (is (= "b" (ingest/sighting-owner owners 9000)) "after every sighting: the latest")
+    (is (nil? (ingest/sighting-owner [] 1)))))

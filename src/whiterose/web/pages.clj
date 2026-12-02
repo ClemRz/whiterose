@@ -1,0 +1,140 @@
+(ns whiterose.web.pages
+  "Hiccup for the page and the `#view` region that navigation patches.
+
+  The page works without JavaScript (every control is a link or a GET form);
+  with it, `js/navigate.js` turns those into Datastar requests that patch
+  `#view` in place and keep the browser history in step."
+  (:require [clojure.string :as str]
+            [hiccup2.core :as h]
+            [jsonista.core :as json]
+            [whiterose.view-range :as vr])
+  (:import (java.time Instant ZoneId ZonedDateTime)
+           (java.time.format DateTimeFormatter)))
+
+(def navigate-bridge
+  "The `<body>` Datastar expression: fetch `/view` for the query string in the
+  event detail and patch what it sends. The client modules dispatch
+  `wr-navigate` after writing the address bar."
+  "@get('/view'+evt.detail.q,{retryMaxCount:0})")
+
+(defn- fmt-num [n] (format "%,d" (long n)))
+
+(def ^:private short-dt (DateTimeFormatter/ofPattern "MMM d HH:mm"))
+
+(defn- fmt-time [^ZoneId zone epoch]
+  (when epoch
+    (.format short-dt (ZonedDateTime/ofInstant (Instant/ofEpochSecond (long epoch)) zone))))
+
+(defn- nav-link
+  "An `<a>` to `/` + `query`, disabled-looking when `query` is nil."
+  [query label attrs]
+  (if query
+    [:a.btn (merge {:href (str "/" query) :data-nav ""} attrs) label]
+    [:span.btn.disabled (merge {:aria-disabled "true"} attrs) label]))
+
+(defn- toolbar
+  [{:keys [mode day today zoomed?] :as v} zone]
+  (let [links (vr/links v)]
+    [:nav.toolbar {:aria-label "Time range"}
+     (nav-link (:prev-day links) "◀" {:title "Previous day" :aria-label "Previous day"})
+     [:form.day {:method "get" :action "/"}
+      [:input {:type "date" :name "day" :value (str day) :max (str today) :aria-label "Day"}]
+      [:noscript [:button.btn {:type "submit"} "Go"]]]
+     (nav-link (:next-day links) "▶" {:title "Next day" :aria-label "Next day"})
+     [:a.btn (cond-> {:href "/" :data-nav ""} (= :last24 mode) (assoc :aria-current "true")) "Last 24 h"]
+     [:span.range (vr/range-label zone (:from v) (:to v))]
+     (when zoomed?
+       (list (nav-link (:zoom-out links) "Zoom out" {:title "Zoom out (or double-click a chart)"})
+             (nav-link (:reset links) "Reset zoom" {:title "Back to the whole range"})))
+     [:span.hint "Drag on a chart to zoom · double-click to zoom out"]]))
+
+(defn- status-line
+  [{:keys [coverage ingest]} zone]
+  (let [{:keys [fetched-from fetched-until]} coverage
+        {:keys [running? last-error]} ingest]
+    [:span#status.status
+     (str/join " · "
+               (cond-> []
+                 fetched-from  (conj (str "history since " (fmt-time zone fetched-from)))
+                 fetched-until (conj (str "fetched up to " (fmt-time zone fetched-until)))
+                 (nil? fetched-until) (conj "nothing fetched yet")
+                 running?      (conj "fetching…")
+                 last-error    (conj (str "last fetch failed: " last-error))))]))
+
+(defn- device-card
+  [{:keys [name named? mac vendor ips total peak counts]} per]
+  [:section.card {:data-filter (str/lower-case (str/join " " (remove nil? (concat [name mac vendor] ips))))}
+   [:div.head
+    [:div.name name (when-not named? [:span.tag "no nickname"])]
+    [:div.stats (str (fmt-num total) " requests · peak " (fmt-num peak) per)]]
+   [:div.sub (str/join " · " (remove str/blank? (concat [mac vendor] [(str/join ", " ips)])))]
+   [:wr-chart {:data-counts (str/join "," counts)
+               :data-peak   peak
+               :role        "img"
+               :aria-label  (str name ": " total " requests, peak " peak per)}]])
+
+(defn view-region
+  "The `#view` region for view `v` and its `devices` (from
+  `whiterose.device-series/series`), with ingest `status` and `coverage`."
+  [{:keys [from to bucket zoomed?] :as v} devices {:keys [zone] :as ctx}]
+  (let [per        (if (= 60 bucket) "/min" (str "/" (quot bucket 60) " min"))
+        total      (reduce + (map :total devices))
+        {:keys [fetched-from fetched-until]} (:coverage ctx)]
+    [:div#view {:data-from    from
+                :data-to      to
+                :data-bucket  bucket
+                :data-zone    (str zone)
+                :data-zoomed  (str zoomed?)
+                :data-self    (:self (vr/links v))
+                :data-zoom-base (vr/zoom-prefix v)
+                :data-covered-from  (some-> fetched-from long)
+                :data-covered-until (some-> fetched-until long)
+                :data-ticks   (json/write-value-as-string (vr/ticks zone from to))}
+     (toolbar v zone)
+     [:p.meta
+      [:span (str (fmt-num total) " requests (allowed + blocked) · " (count devices) " devices · one bar per "
+                  (if (= 60 bucket) "minute" (str (quot bucket 60) " minutes")))]
+      (status-line ctx zone)]
+     (if (seq devices)
+       (into [:div#devices] (map #(device-card % per)) devices)
+       [:p.empty (if (and fetched-from (< from fetched-until) (> to fetched-from))
+                   "No requests in this period."
+                   "No history fetched for this period.")])]))
+
+(defn- module [src nonce]
+  [:script {:type "module" :src src :nonce nonce}])
+
+(defn page
+  "The full HTML document around the `#view` region."
+  [view-hiccup {:keys [nonce]}]
+  (str "<!DOCTYPE html>\n"
+       (h/html
+        [:html {:lang "en"}
+         [:head
+          [:meta {:charset "utf-8"}]
+          [:meta {:name "viewport" :content "width=device-width, initial-scale=1"}]
+          [:meta {:name "color-scheme" :content "light dark"}]
+          [:title "whiterose · DNS by device"]
+          [:link {:rel "icon" :href "/favicon.svg" :type "image/svg+xml"}]
+          [:link {:rel "stylesheet" :href "/app.css"}]
+          (module "/datastar.js" nonce)
+          (module "/js/main.js" nonce)]
+         [:body {"data-on:wr-navigate" navigate-bridge}
+          [:main
+           [:header.top
+            [:div
+             [:h1 "whiterose"]
+             [:p.tagline "DNS requests per device, per minute"]]
+            [:div.controls
+             [:input#filter {:type "search" :placeholder "Filter by name, MAC or IP" :aria-label "Filter devices"}]
+             [:div.seg {:role "group" :aria-label "Y scale"}
+              [:button {:type "button" :data-scale "own" :aria-pressed "true"} "Scale per device"]
+              [:button {:type "button" :data-scale "shared" :aria-pressed "false"} "Shared scale"]]
+             [:button#fetch-now.btn {:type "button" :title "Fetch new lookups from Pi-hole now"} "Fetch now"]]]
+           view-hiccup]
+          [:div#tip {:role "tooltip"}]]])))
+
+(defn fragment
+  "HTML of `hiccup`, for an SSE patch."
+  [hiccup]
+  (str (h/html hiccup)))

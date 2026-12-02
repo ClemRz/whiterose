@@ -1,0 +1,45 @@
+;; whiterose configuration. Every install-specific value comes from an
+;; environment variable (see .env.example); nothing here names a real network.
+;; Profiles: :dev (local, binds to localhost) and :prod (the Raspberry Pi).
+{:whiterose/clock
+ ;; Day boundaries and chart labels. Defaults to the JVM's zone.
+ {:zone #or [#env WHITEROSE_TIMEZONE #env TZ "UTC"]}
+
+ :whiterose/db
+ {:path #or [#env WHITEROSE_DB_PATH
+             #profile {:dev "data/whiterose.db" :prod "/var/lib/whiterose/whiterose.db"}]}
+
+ :whiterose/pihole
+ {:base-url #or [#env WHITEROSE_PIHOLE_URL "http://pi.hole"]
+  ;; Optional: Pi-hole's password or, better, an app password
+  ;; (Settings > Web interface / API > Configure app password).
+  :password #secret WHITEROSE_PIHOLE_PASSWORD
+  :timeout-ms 120000}
+
+ :whiterose/deco
+ ;; Optional: without a URL and password, devices are named from Pi-hole only.
+ {:base-url #env WHITEROSE_DECO_URL
+  :password #secret WHITEROSE_DECO_PASSWORD
+  :timeout-ms 60000}
+
+ :whiterose/ingest
+ {:db                      #ig/ref :whiterose/db
+  :pihole                  #ig/ref :whiterose/pihole
+  :deco                    #ig/ref :whiterose/deco
+  :clock                   #ig/ref :whiterose/clock
+  :interval-seconds        #or [#env WHITEROSE_INGEST_INTERVAL_SECONDS 300]
+  ;; Raw lookups (domain, status) are deleted after this many days.
+  ;; Per-minute and per-day counts are kept forever.
+  :raw-retention-days      #or [#env WHITEROSE_RAW_RETENTION_DAYS 180]
+  ;; On an empty database, also read this many past days from Pi-hole (max 91).
+  :first-run-backfill-days #or [#env WHITEROSE_FIRST_RUN_BACKFILL_DAYS 7]
+  :start?                  #or [#env WHITEROSE_INGEST_ENABLED true]}
+
+ :whiterose/http
+ {:host   #or [#env WHITEROSE_HTTP_HOST #profile {:dev "127.0.0.1" :prod "0.0.0.0"}]
+  :port   #or [#env WHITEROSE_HTTP_PORT 8053]
+  ;; Optional HTTP Basic password for the UI (any user name).
+  :ui-password #secret WHITEROSE_UI_PASSWORD
+  :db     #ig/ref :whiterose/db
+  :ingest #ig/ref :whiterose/ingest
+  :clock  #ig/ref :whiterose/clock}}

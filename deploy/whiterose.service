@@ -1,0 +1,55 @@
+[Unit]
+Description=whiterose: DNS requests per device (Pi-hole + Deco)
+After=network-online.target pihole-FTL.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=whiterose
+Group=whiterose
+
+# Settings and secrets. Owned by root, readable by the whiterose group only (0640).
+EnvironmentFile=/etc/whiterose/whiterose.env
+Environment=WHITEROSE_PROFILE=prod
+# Alternative for secrets: systemd credentials, read through the *_FILE variables.
+#   LoadCredential=deco-password:/etc/whiterose/deco-password
+#   Environment=WHITEROSE_DECO_PASSWORD_FILE=%d/deco-password
+
+# Sized for a 1 GB Raspberry Pi shared with Pi-hole: about 270 MB resident
+# (measured on Debian arm64, Java 17). The heap gives memory back after GC.
+ExecStart=/usr/bin/java \
+  -Xmx128m -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 -Xss512k -XX:+UseSerialGC \
+  -XX:MaxMetaspaceSize=96m -XX:ReservedCodeCacheSize=32m -XX:TieredStopAtLevel=1 \
+  -Djava.io.tmpdir=/var/lib/whiterose/tmp \
+  -jar /opt/whiterose/whiterose.jar serve
+Restart=on-failure
+RestartSec=10
+MemoryMax=400M
+
+# /var/lib/whiterose, owned by the service user.
+StateDirectory=whiterose whiterose/tmp
+StateDirectoryMode=0750
+
+# Hardening: read-only system, no privileges, network only.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,3 @@
+{:linters {:unresolved-symbol {:exclude [(next.jdbc/with-transaction)]}
+           :unused-binding    {:exclude-destructured-keys-in-fn-args true}}
+ :lint-as {next.jdbc/with-transaction clojure.core/let}}

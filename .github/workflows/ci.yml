@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        java: ["17", "21"]   # 17: Raspberry Pi OS (Debian 12) package; 21: current LTS
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: DeLaGuardo/setup-clojure@13.4
+        with:
+          cli: 1.12.4.1582
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+          key: deps-${{ hashFiles('deps.edn') }}
+      - name: Lint
+        run: clojure -M:lint
+      - name: Test
+        run: clojure -M:test
+      - name: Build the jar
+        run: clojure -T:build uber
+      - name: The jar starts and validates its config
+        env:
+          WHITEROSE_PROFILE: prod
+          WHITEROSE_PIHOLE_URL: http://127.0.0.1
+        run: java -jar target/whiterose.jar check-config
+      - name: Installer syntax
+        run: shellcheck deploy/install.sh
+      - uses: actions/upload-artifact@v4
+        if: matrix.java == '17'
+        with:
+          name: whiterose.jar
+          path: target/whiterose.jar

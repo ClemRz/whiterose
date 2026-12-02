@@ -1,0 +1,44 @@
+(ns whiterose.store.lookups-test
+  (:require [clojure.test :refer [deftest is use-fixtures]]
+            [next.jdbc :as jdbc]
+            [next.jdbc.result-set :as rs]
+            [whiterose.store.lookups :as lookups]
+            [whiterose.test-db :refer [*ds* with-db]])
+  (:import (java.time ZoneId)))
+
+(use-fixtures :each with-db)
+
+(def zone (ZoneId/of "UTC"))
+(def dev "86:91:de:5a:d0:f5")
+
+(defn- lookup [id at domain verdict]
+  {:id id :at at :client-ip "192.168.68.102" :device dev :domain domain :qtype "A"
+   :status (case verdict :blocked "GRAVITY" :allowed "FORWARDED" "UNKNOWN") :verdict verdict})
+
+(defn- q [sql] (jdbc/execute! *ds* [sql] {:builder-fn rs/as-unqualified-lower-maps}))
+
+(deftest inserts-are-idempotent-and-counts-never-double
+  (let [batch [(lookup 1 60.5 "a.example" :allowed)
+               (lookup 2 61.0 "ads.example" :blocked)
+               (lookup 3 125.0 "a.example" :allowed)
+               (lookup 3 125.0 "a.example" :allowed)]]          ; duplicate within a page
+    (is (= 3 (lookups/insert! *ds* zone batch)))
+    (is (= 0 (lookups/insert! *ds* zone batch)) "re-reading an overlap inserts nothing")
+    (is (= [{:device dev :minute 1 :allowed 1 :blocked 1 :other 0}
+            {:device dev :minute 2 :allowed 1 :blocked 0 :other 0}]
+           (lookups/minute-counts *ds* 0 10)))
+    (is (= #{{:name "a.example" :allowed 2 :blocked 0} {:name "ads.example" :allowed 0 :blocked 1}}
+           (set (q "SELECT d.name, c.allowed, c.blocked FROM daily_domain_count c
+                    JOIN domain d ON d.id = c.domain_id WHERE c.day = '1970-01-01'"))))
+    (is (= {dev #{"192.168.68.102"}} (lookups/devices-ips *ds* 0 1000)))))
+
+(deftest prune-keeps-the-counts
+  (lookups/insert! *ds* zone [(lookup 1 100.0 "a.example" :allowed) (lookup 2 90000.0 "b.example" :allowed)])
+  (is (= 1 (lookups/prune! *ds* 86400)))
+  (is (= [{:id 2}] (q "SELECT id FROM lookup")))
+  (is (= 2 (count (lookups/minute-counts *ds* 0 2000)))))
+
+(deftest day-buckets-use-the-zone
+  ;; 1796180000 = Dec 2 02:53 UTC = Dec 1 20:53 in Merida (UTC-6)
+  (is (= "2026-12-01" (lookups/local-day (ZoneId/of "America/Merida") 1796180000)))
+  (is (= "2026-12-02" (lookups/local-day (ZoneId/of "UTC") 1796180000))))

@@ -1,0 +1,184 @@
+(ns whiterose.view-range
+  "The time window a page shows, read from its query string, and the links
+  that move it. Pure: the clock (`now`) and the time zone are arguments.
+
+  Query parameters:
+  - `day=YYYY-MM-DD`  a whole day in the configured zone; absent = the last 24 h
+  - `from`, `to`      epoch seconds: a zoomed window inside the day (or the 24 h)
+
+  The URL is the whole state, so every view can be bookmarked, reloaded and
+  reached with the browser's Back and Forward."
+  (:require [clojure.spec.alpha :as s]
+            [clojure.string :as str])
+  (:import (java.time Instant LocalDate ZoneId ZonedDateTime)
+           (java.time.format DateTimeFormatter DateTimeParseException)
+           (java.time.temporal ChronoUnit)))
+
+(def minute 60)
+(def max-bars 1440)
+(def min-zoom-seconds (* 5 minute))
+
+(defn- epoch [^ZonedDateTime zdt] (.toEpochSecond zdt))
+
+(defn day-bounds
+  "[start end) of local date `day` in `zone`, as epoch seconds (DST-aware)."
+  [^LocalDate day ^ZoneId zone]
+  [(epoch (.atStartOfDay day zone)) (epoch (.atStartOfDay (.plusDays day 1) zone))])
+
+(defn today [^ZoneId zone now]
+  (LocalDate/ofInstant (Instant/ofEpochSecond (long now)) zone))
+
+(defn parse-day [s]
+  (when (and (string? s) (re-matches #"\d{4}-\d{2}-\d{2}" s))
+    (try (LocalDate/parse s) (catch DateTimeParseException _ nil))))
+
+(defn- parse-epoch [s]
+  (some-> (when (string? s) (re-matches #"\d{1,11}" s)) parse-long))
+
+(defn bucket-seconds
+  "Bar width for a window of `span` seconds: whole minutes, at most
+  `max-bars` bars."
+  [span]
+  (* minute (max 1 (long (Math/ceil (/ span (* minute max-bars)))))))
+
+(defn view
+  "The view for query params `params` (string keys or keywords), in `zone`
+  at epoch second `now`:
+  {:mode :day|:last24 :day LocalDate :base [from to] :from :to :zoomed?
+   :bucket :bars}. Bad or out-of-range parameters fall back to the unzoomed
+  base; a future day falls back to the last 24 h."
+  [params ^ZoneId zone now]
+  (let [p        #(or (get params %) (get params (keyword %)))
+        today    (today zone now)
+        day      (some-> (parse-day (p "day")) (#(when-not (.isAfter ^LocalDate % today) %)))
+        end-min  (* minute (inc (quot (long now) minute)))
+        [bf bt]  (if day (day-bounds day zone) [(- end-min 86400) end-min])
+        zf       (parse-epoch (p "from"))
+        zt       (parse-epoch (p "to"))
+        zoom     (when (and zf zt)
+                   (let [f (max bf (* minute (quot zf minute)))
+                         t (min bt (* minute (long (Math/ceil (/ zt (double minute))))))]
+                     (when (and (>= (- t f) min-zoom-seconds) (< (- t f) (- bt bf)))
+                       [f t])))
+        [f t]    (or zoom [bf bt])
+        bucket   (bucket-seconds (- t f))]
+    {:mode    (if day :day :last24)
+     :day     (or day today)
+     :today   today
+     :base    [bf bt]
+     :from    f
+     :to      t
+     :zoomed? (some? zoom)
+     :bucket  bucket
+     :bars    (long (Math/ceil (/ (- t f) (double bucket))))}))
+
+;; ---------------------------------------------------------------------------
+;; Links
+;; ---------------------------------------------------------------------------
+
+(defn query-string
+  "The query string (with `?`, or \"\" when empty) for {:day :from :to}."
+  [{:keys [day from to]}]
+  (let [parts (cond-> []
+                day  (conj (str "day=" day))
+                from (conj (str "from=" from))
+                to   (conj (str "to=" to)))]
+    (if (seq parts) (str "?" (str/join "&" parts)) "")))
+
+(defn- base-params [{:keys [mode day]}]
+  (when (= :day mode) {:day day}))
+
+(defn links
+  "The query strings of the navigation controls for view `v`. `:next-day` is
+  nil on today; `:zoom-out` and `:reset` are nil when not zoomed."
+  [{:keys [mode ^LocalDate day ^LocalDate today zoomed? from to base] :as v}]
+  (let [[bf bt] base
+        prev    (.minusDays day 1)
+        nxt     (.plusDays day 1)
+        span    (- to from)
+        mid     (quot (+ from to) 2)
+        out-f   (max bf (- mid span))
+        out-t   (min bt (+ mid span))
+        out-f   (if (= out-t bt) (max bf (- bt (* 2 span))) out-f)
+        out-t   (if (= out-f bf) (min bt (+ bf (* 2 span))) out-t)
+        out     (if (>= (- out-t out-f) (- bt bf))
+                  (base-params v)
+                  (assoc (base-params v) :from out-f :to out-t))]
+    {:prev-day (query-string {:day prev})
+     :next-day (when (and (= :day mode) (.isBefore day today))
+                 (query-string {:day nxt}))
+     :last-24h ""
+     :reset    (when zoomed? (query-string (base-params v)))
+     :zoom-out (when zoomed? (query-string out))
+     :self     (query-string (cond-> (or (base-params v) {}) zoomed? (assoc :from from :to to)))}))
+
+(defn zoom-query
+  "The query string zooming view `v` to [from to]."
+  [v from to]
+  (query-string (assoc (or (base-params v) {}) :from from :to to)))
+
+(defn zoom-prefix
+  "The start of a zoom query string for view `v`, to which the client appends
+  `from=..&to=..`: \"?day=2026-11-29&\" or \"?\"."
+  [v]
+  (let [base (query-string (base-params v))]
+    (if (str/blank? base) "?" (str base "&"))))
+
+;; ---------------------------------------------------------------------------
+;; Axis ticks
+;; ---------------------------------------------------------------------------
+
+(def tick-steps-minutes [1 2 5 10 15 30 60 120 180 360 720 1440])
+
+(def ^:private hm (DateTimeFormatter/ofPattern "HH:mm"))
+(def ^:private day-label (DateTimeFormatter/ofPattern "EEE, MMM d"))
+
+(defn ticks
+  "Axis ticks for [from to) in `zone`: [{:at epoch :label s}], aligned to the
+  local wall clock, at most `max-ticks` of them (default 12). Midnight is
+  labeled with the date."
+  ([zone from to] (ticks zone from to 12))
+  ([^ZoneId zone from to max-ticks]
+   (let [span  (- to from)
+         step  (or (first (filter #(<= (/ span (* 60 %)) max-ticks) tick-steps-minutes)) 1440)
+         start (-> (Instant/ofEpochSecond from) (ZonedDateTime/ofInstant zone) (.truncatedTo ChronoUnit/DAYS))]
+     (->> (iterate #(.plusMinutes ^ZonedDateTime % step) start)
+          (map (fn [^ZonedDateTime z] [z (epoch z)]))
+          (drop-while (fn [[_ at]] (< at from)))
+          (take-while (fn [[_ at]] (< at to)))
+          (mapv (fn [[^ZonedDateTime z at]]
+                  {:at    at
+                   :label (if (and (zero? (.getHour z)) (zero? (.getMinute z)))
+                            (.format day-label z)
+                            (.format hm z))}))))))
+
+(defn range-label
+  "A heading for [from to) in `zone`, e.g. \"Sun, Nov 29 · 00:00–24:00\"."
+  [^ZoneId zone from to]
+  (let [zf  (ZonedDateTime/ofInstant (Instant/ofEpochSecond from) zone)
+        zt  (ZonedDateTime/ofInstant (Instant/ofEpochSecond to) zone)
+        zt- (.minusSeconds zt 1)]
+    (if (= (.toLocalDate zf) (.toLocalDate zt-))
+      (str (.format day-label zf) " · " (.format hm zf) "–"
+           (if (and (zero? (.getHour zt)) (zero? (.getMinute zt))) "24:00" (.format hm zt)))
+      (str (.format day-label zf) " " (.format hm zf) " – " (.format day-label zt) " " (.format hm zt)))))
+
+(s/def ::mode #{:day :last24})
+(s/def ::from int?)
+(s/def ::to int?)
+(s/def ::bucket pos-int?)
+(s/def ::bars pos-int?)
+(s/def ::zoomed? boolean?)
+(s/def ::view (s/and (s/keys :req-un [::mode ::from ::to ::bucket ::bars ::zoomed?])
+                     #(< (:from %) (:to %))
+                     #(<= (:bars %) max-bars)))
+
+(s/fdef view
+  :args (s/cat :params (s/nilable map?) :zone #(instance? ZoneId %) :now nat-int?)
+  :ret  ::view)
+
+(s/fdef ticks
+  :args (s/cat :zone #(instance? ZoneId %) :from int? :to int? :max-ticks (s/? pos-int?))
+  :ret  (s/coll-of (s/keys :req-un [::at ::label]) :kind vector?))
+(s/def ::at int?)
+(s/def ::label string?)

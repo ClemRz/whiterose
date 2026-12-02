@@ -1,0 +1,20 @@
+(ns whiterose.test-db
+  "A fresh, migrated SQLite database per test."
+  (:require [whiterose.db.connection :as connection]
+            [whiterose.db.migrations :as migrations])
+  (:import (java.io File)))
+
+(def ^:dynamic *ds* nil)
+
+(defn fresh-ds
+  []
+  (let [f (File/createTempFile "whiterose-test" ".db")]
+    (.deleteOnExit f)
+    (doto (connection/datasource (.getPath f))
+      (migrations/migrate!))))
+
+(defn with-db
+  "Fixture binding `*ds*` to a fresh database."
+  [t]
+  (binding [*ds* (fresh-ds)]
+    (t)))

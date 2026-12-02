@@ -1,0 +1,96 @@
+(ns whiterose.web.handlers
+  "Ring handlers: the page, the `#view` patch stream, on-demand ingest, health."
+  (:require [clojure.tools.logging :as log]
+            [jsonista.core :as json]
+            [next.jdbc :as jdbc]
+            [starfederation.datastar.clojure.api :as d*]
+            [starfederation.datastar.clojure.api.sse :as sse]
+            [starfederation.datastar.clojure.protocols :as d*-protocols]
+            [whiterose.device-series :as device-series]
+            [whiterose.ingest-schedule :as schedule]
+            [whiterose.store.ingest-state :as ingest-state]
+            [whiterose.view-range :as vr]
+            [whiterose.web.pages :as pages])
+  (:import (java.util.concurrent.locks ReentrantLock)))
+
+(defn- now-seconds [] (quot (System/currentTimeMillis) 1000))
+
+(defn- view-context
+  "What the `#view` region needs besides the series."
+  [{:keys [ds ingest zone]}]
+  {:zone     zone
+   :ingest   (schedule/status ingest)
+   :coverage {:fetched-from  (ingest-state/get-number ds :fetched-from)
+              :fetched-until (ingest-state/get-number ds :fetched-until)}})
+
+(defn- render-view
+  [{:keys [ds zone] :as deps} query-params]
+  (let [v (vr/view query-params zone (now-seconds))]
+    (pages/view-region v (device-series/series ds v) (view-context deps))))
+
+(defn page
+  "GET / : the full page for the view in the query string."
+  [deps]
+  (fn [request]
+    {:status  200
+     :headers {"Content-Type" "text/html; charset=utf-8" "Cache-Control" "no-store"}
+     :body    (pages/page (render-view deps (:query-params request))
+                          {:nonce (:csp-nonce request)})}))
+
+(defn- event-buffer
+  "An SSE generator writing events, in wire format, into `sb`."
+  [^StringBuilder sb]
+  (let [lock (ReentrantLock.)]
+    (reify d*-protocols/SSEGenerator
+      (send-event! [_ event-type data-lines opts]
+        (sse/write-event! sb event-type data-lines opts)
+        true)
+      (get-lock [_] lock)
+      (close-sse! [_] true)
+      (sse-gen? [_] true))))
+
+(defn- sse-response
+  "A complete SSE response whose events `write!` sends to the generator."
+  [write!]
+  (let [sb (StringBuilder.)]
+    (write! (event-buffer sb))
+    {:status  200
+     :headers {"Content-Type" "text/event-stream" "Cache-Control" "no-store"}
+     :body    (str sb)}))
+
+(defn view
+  "GET /view : a Datastar patch of `#view` for the view in the query string."
+  [deps]
+  (fn [request]
+    (sse-response
+     (fn [gen]
+       (d*/patch-elements! gen (pages/fragment (render-view deps (:query-params request))))))))
+
+(defn ingest-now
+  "POST /ingest : queue an ingest run. 202 when queued, 409 when one runs."
+  [{:keys [ingest]}]
+  (fn [_]
+    (let [queued? (schedule/request-run! ingest)]
+      {:status  (if queued? 202 409)
+       :headers {"Content-Type" "application/json"}
+       :body    (json/write-value-as-string {:queued queued?})})))
+
+(defn ingest-status
+  "GET /ingest : the ingest status as JSON (the client polls it after a Fetch now)."
+  [{:keys [ingest]}]
+  (fn [_]
+    {:status  200
+     :headers {"Content-Type" "application/json" "Cache-Control" "no-store"}
+     :body    (json/write-value-as-string (select-keys (schedule/status ingest) [:running? :last-run :last-error]))}))
+
+(defn healthz
+  "GET /healthz : 200 when the database answers, with the last ingest times."
+  [{:keys [ds ingest]}]
+  (fn [_]
+    (let [db-ok? (try (= 1 (:one (jdbc/execute-one! ds ["SELECT 1 AS one"]))) (catch Exception e (log/warn e "health check") false))
+          status (schedule/status ingest)]
+      {:status  (if db-ok? 200 503)
+       :headers {"Content-Type" "application/json" "Cache-Control" "no-store"}
+       :body    (json/write-value-as-string {:db         (if db-ok? "ok" "down")
+                                             :last-run   (:last-run status)
+                                             :last-error (:last-error status)})})))
