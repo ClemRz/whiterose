@@ -16,6 +16,7 @@
     ["/view"    :get  (handlers/view deps)                   :route-name :view]
     ["/ingest"  :post (handlers/ingest-now deps)             :route-name :ingest-now]
     ["/ingest"  :get  (handlers/ingest-status deps)          :route-name :ingest-status]
+    ["/domain-info" :get (handlers/domain-info deps)          :route-name :domain-info]
     ["/healthz" :get  (handlers/healthz deps)                :route-name :healthz]]))
 
 (def ^:private body-params-name :io.pedestal.http.body-params/body-params)

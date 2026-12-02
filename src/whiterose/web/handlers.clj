@@ -8,6 +8,7 @@
             [starfederation.datastar.clojure.protocols :as d*-protocols]
             [whiterose.device-series :as device-series]
             [whiterose.device-tags :as device-tags]
+            [whiterose.domain-info :as domain-info]
             [whiterose.store.device-attrs :as device-attrs]
             [whiterose.ingest-schedule :as schedule]
             [whiterose.store.ingest-state :as ingest-state]
@@ -113,6 +114,21 @@
     {:status  200
      :headers {"Content-Type" "application/json" "Cache-Control" "no-store"}
      :body    (json/write-value-as-string (select-keys (schedule/status ingest) [:running? :last-run :last-error]))}))
+
+(defn- json-response [status body]
+  {:status  status
+   :headers {"Content-Type" "application/json" "Cache-Control" "no-store"}
+   :body    (json/write-value-as-string body)})
+
+(defn domain-info
+  "GET /domain-info?d=DOMAIN : what the domain is for, as JSON (see
+  `whiterose.domain-info/info`). 400 for a malformed name."
+  [{:keys [ds]}]
+  (fn [{:keys [query-params]}]
+    (let [d (get query-params :d (get query-params "d"))]
+      (if (domain-info/domain? d)
+        (json-response 200 (domain-info/info ds d))
+        (json-response 400 {:error "Not a domain name."})))))
 
 (defn healthz
   "GET /healthz : 200 when the database answers, with the last ingest times."

@@ -18,7 +18,8 @@
             [whiterose.store.devices :as devices]
             [whiterose.store.ingest-state :as state]
             [whiterose.store.leases :as leases]
-            [whiterose.store.lookups :as lookups]))
+            [whiterose.store.lookups :as lookups]
+            [whiterose.trackerdb :as trackerdb]))
 
 (def pihole-memory-seconds
   "Pi-hole keeps about a day of queries in memory; older ranges are read from
@@ -139,8 +140,8 @@
   "One ingest run at time `now` (epoch seconds). On an empty database it also
   reads `first-run-backfill-days` past days; `backfill-days` extends history
   further back on demand. Prunes raw lookups older than `raw-retention-days`
-  once a day. Returns a summary map."
-  [{:keys [ds raw-retention-days first-run-backfill-days] :as ctx} now & {:keys [backfill-days]}]
+  once a day, and refreshes the TrackerDB once a month. Returns a summary map."
+  [{:keys [ds raw-retention-days first-run-backfill-days trackerdb-url] :as ctx} now & {:keys [backfill-days]}]
   (let [sightings (snapshot! ctx now)
         resolve   (device-resolver ds sightings)
         until     (state/get-number ds :fetched-until)
@@ -161,5 +162,7 @@
         pruned    (let [last-prune (state/get-number ds :pruned-at)]
                     (when (or (nil? last-prune) (> (- now last-prune) day-seconds))
                       (state/put! ds :pruned-at now)
-                      (lookups/prune! ds (- now (* raw-retention-days day-seconds)))))]
-    {:at now :inserted (:inserted recent) :backfilled backfill :pruned pruned}))
+                      (lookups/prune! ds (- now (* raw-retention-days day-seconds)))))
+        trackers  (trackerdb/refresh-if-due! ds trackerdb-url now)]
+    (cond-> {:at now :inserted (:inserted recent) :backfilled backfill :pruned pruned}
+      trackers (assoc :trackerdb trackers))))

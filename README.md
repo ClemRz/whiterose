@@ -9,7 +9,9 @@ history so you can go back to any day and zoom in on any minute.
 - One bar chart per device: requests per minute over a day, each bar split
   into blocked and allowed.
 - Per device, the blocked and allowed domains of the window on screen,
-  busiest first.
+  busiest first. Hover a domain to see what it is: the service, company and
+  category from [Ghostery's TrackerDB](https://github.com/ghostery/trackerdb),
+  and search links.
 - Tags from the Deco on each device (Wi-Fi network, parental-control group,
   the Deco unit it is connected to, Device Isolation); click one to filter.
 - Move day by day, or watch the rolling last 24 hours.
@@ -44,6 +46,7 @@ domains) for a configurable number of days.
 | `device_attr` | device ↔ Wi-Fi network, group, Deco unit intervals |
 | `minute_count` | requests per device per minute (allowed / blocked / other), kept forever |
 | `daily_domain_count` | requests per device per domain per day, kept forever |
+| `tracker_*` | Ghostery's TrackerDB (domain → service, company, category), replaced monthly |
 
 **Stack:** Clojure, Integrant, Aero, Pedestal on http-kit, server-rendered
 Hiccup with [Datastar](https://data-star.dev) patches, SQLite (`next.jdbc`).
@@ -123,6 +126,7 @@ Every setting is an environment variable; see [`.env.example`](.env.example).
 | `WHITEROSE_DECO_URL` / `WHITEROSE_DECO_PASSWORD` | none | Deco nicknames (both or neither) |
 | `WHITEROSE_DECO_GROUPS` | none | names for parental-control groups: `616891162=IoT, 42=Kids` |
 | `WHITEROSE_ISOLATED_DEVICES` | none | MACs with the Deco's Device Isolation on |
+| `WHITEROSE_TRACKERDB_URL` | the latest GitHub release | domain info, refreshed monthly; `off` to disable |
 | `WHITEROSE_UI_PASSWORD` | none | HTTP Basic password for the UI |
 | `WHITEROSE_HTTP_HOST` / `_PORT` | `127.0.0.1` dev, `0.0.0.0` prod / `8053` | |
 | `WHITEROSE_DB_PATH` | `data/whiterose.db` dev, `/var/lib/whiterose/whiterose.db` prod | |
@@ -161,4 +165,7 @@ java -jar whiterose.jar check-config               # validate the environment
 ## License
 
 [MIT](LICENSE). The vendored Datastar runtime (`resources/public/datastar.js`)
-is MIT-licensed by its authors.
+is MIT-licensed by its authors. Ghostery's TrackerDB is not part of this
+repository: whiterose downloads it, under its own license
+([CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)),
+which allows non-commercial use with attribution.

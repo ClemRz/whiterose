@@ -86,7 +86,7 @@
       [:span.count (str " · " (plural n-domains "domain") " · " (plural requests "request"))]]
      (if (seq domains)
        [:ol (for [{:keys [domain] n :count} domains]
-              [:li [:span.domain domain] [:span.n (fmt-num n)]])]
+              [:li [:span.domain {:tabindex "0"} domain] [:span.n (fmt-num n)]])]
        [:p.none "None."])
      (when (> n-domains listed)
        [:p.more (str "and " (plural (- n-domains listed) "more domain") ", "

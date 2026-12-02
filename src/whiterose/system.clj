@@ -29,13 +29,15 @@
   config)
 
 (defmethod ig/init-key :whiterose/ingest
-  [_ {:keys [db pihole deco clock interval-seconds raw-retention-days first-run-backfill-days start?]}]
+  [_ {:keys [db pihole deco clock interval-seconds raw-retention-days first-run-backfill-days start?
+             trackerdb-url]}]
   (schedule/start {:ds                      db
                    :pihole                  pihole
                    :deco                    deco
                    :zone                    (:zone clock)
                    :raw-retention-days      raw-retention-days
-                   :first-run-backfill-days first-run-backfill-days}
+                   :first-run-backfill-days first-run-backfill-days
+                   :trackerdb-url           trackerdb-url}
                   {:interval-seconds interval-seconds
                    :start?           (not (#{"false" "0" "no"} (str start?)))}))
 

@@ -24,6 +24,10 @@
 
  :whiterose/ingest
  {:db                      #ig/ref :whiterose/db
+  ;; What a domain is for (owner, category): Ghostery's TrackerDB, downloaded
+  ;; and imported once a month. "off" to never download it.
+  :trackerdb-url           #or [#env WHITEROSE_TRACKERDB_URL
+                                "https://github.com/ghostery/trackerdb/releases/latest/download/trackerdb.json"]
   :pihole                  #ig/ref :whiterose/pihole
   :deco                    #ig/ref :whiterose/deco
   :clock                   #ig/ref :whiterose/clock

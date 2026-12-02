@@ -114,3 +114,21 @@ input[type="search"] { width: 240px; max-width: 100%; }
 .pill.on .kind, .pill.on .n { color: var(--surface-1); opacity: .75; }
 .pill.stale { border-style: dashed; }
 .btn.clear { font-size: 12px; padding: 1px 8px; text-decoration: none; }
+
+.domains .domain { cursor: help; border-radius: 3px; }
+.domains .domain:hover, .domains .domain:focus-visible, .domains .domain[aria-describedby] { background: var(--select); outline: none; }
+#dtip {
+  position: fixed; display: none; z-index: 20; width: min(420px, calc(100vw - 16px)); max-height: 60vh; overflow-y: auto;
+  background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
+  border-radius: 8px; padding: 10px 12px; font-size: 12px; box-shadow: 0 4px 16px rgba(0, 0, 0, .18);
+}
+#dtip .dt-head { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+#dtip code { font-weight: 600; overflow-wrap: anywhere; }
+#dtip a { color: var(--series-1); text-decoration: none; }
+#dtip a:hover { text-decoration: underline; }
+#dtip > p { margin: 4px 0; }
+#dtip .muted { color: var(--text-muted); }
+#dtip .dt-title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+#dtip .dt-cat { font-size: 11px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-secondary); }
+#dtip .dt-search { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--grid); color: var(--text-secondary); }
+#dtip .dt-src { margin-top: 6px; color: var(--text-muted); font-size: 11px; }

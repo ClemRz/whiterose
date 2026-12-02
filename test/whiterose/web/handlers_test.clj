@@ -54,7 +54,7 @@
     (is (str/includes? closed (str "href=\"/?open=" mac "\"")) "the toggle opens it")
     (is (not (str/includes? closed "a.example")))
     (is (str/includes? open "aria-expanded=\"true\""))
-    (is (str/includes? open "<span class=\"domain\">a.example</span>"))
+    (is (str/includes? open "<span class=\"domain\" tabindex=\"0\">a.example</span>") "focusable, for its tooltip")
     (is (str/includes? open "Blocked"))
     (is (str/includes? open "None.") "no blocked domains")))
 
@@ -75,6 +75,13 @@
     (is (str/includes? other "No device has these tags"))
     (is (str/includes? same "<wr-chart"))
     (is (str/includes? same "Clear tags"))))
+
+(deftest domain-info-validates-and-answers-json
+  (let [h (handlers/domain-info (deps))]
+    (is (= 400 (:status (h {:query-params {:d "not a domain"}}))))
+    (let [{:keys [status body]} (h {:query-params {:d "example.com"}})]
+      (is (= 200 status))
+      (is (str/includes? body "\"domain\":\"example.com\"")))))
 
 (deftest empty-history-says-so
   (let [{:keys [body]} ((handlers/page (deps)) {:query-params {} :csp-nonce "n"})]
