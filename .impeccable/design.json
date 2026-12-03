@@ -1,0 +1,634 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-03T03:16:30+00:00",
+  "title": "Design System: whiterose",
+  "extensions": {
+    "colorMeta": {
+      "drum-paper": {
+        "role": "neutral",
+        "displayName": "Drum Paper",
+        "canonical": "#f1f2ef",
+        "tonalRamp": [
+          "oklch(15% 0.002 122)",
+          "oklch(26% 0.002 122)",
+          "oklch(37% 0.003 122)",
+          "oklch(48% 0.004 122)",
+          "oklch(60% 0.004 122)",
+          "oklch(72% 0.003 122)",
+          "oklch(84% 0.002 122)",
+          "oklch(95% 0.002 122)"
+        ],
+        "night": "{colors.drum-paper-night}"
+      },
+      "drum-paper-night": {
+        "role": "neutral",
+        "displayName": "Drum Paper (night)",
+        "canonical": "#101317",
+        "tonalRamp": [
+          "oklch(15% 0.004 256)",
+          "oklch(26% 0.005 256)",
+          "oklch(37% 0.007 256)",
+          "oklch(48% 0.009 256)",
+          "oklch(60% 0.009 256)",
+          "oklch(72% 0.007 256)",
+          "oklch(84% 0.005 256)",
+          "oklch(95% 0.004 256)"
+        ]
+      },
+      "paper-light": {
+        "role": "neutral",
+        "displayName": "Light Paper",
+        "canonical": "#fafbf9",
+        "tonalRamp": [
+          "oklch(15% 0.001 128)",
+          "oklch(26% 0.002 128)",
+          "oklch(37% 0.002 128)",
+          "oklch(48% 0.003 128)",
+          "oklch(60% 0.003 128)",
+          "oklch(72% 0.002 128)",
+          "oklch(84% 0.002 128)",
+          "oklch(95% 0.001 128)"
+        ],
+        "night": "{colors.paper-light-night}"
+      },
+      "paper-light-night": {
+        "role": "neutral",
+        "displayName": "Light Paper (night)",
+        "canonical": "#171b21",
+        "tonalRamp": [
+          "oklch(15% 0.006 258)",
+          "oklch(26% 0.008 258)",
+          "oklch(37% 0.010 258)",
+          "oklch(48% 0.012 258)",
+          "oklch(60% 0.012 258)",
+          "oklch(72% 0.010 258)",
+          "oklch(84% 0.008 258)",
+          "oklch(95% 0.006 258)"
+        ]
+      },
+      "trace-ink": {
+        "role": "primary",
+        "displayName": "Trace Ink",
+        "canonical": "#161a1f",
+        "tonalRamp": [
+          "oklch(15% 0.005 254)",
+          "oklch(26% 0.007 254)",
+          "oklch(37% 0.009 254)",
+          "oklch(48% 0.010 254)",
+          "oklch(60% 0.011 254)",
+          "oklch(72% 0.009 254)",
+          "oklch(84% 0.007 254)",
+          "oklch(95% 0.005 254)"
+        ],
+        "night": "{colors.trace-ink-night}"
+      },
+      "trace-ink-night": {
+        "role": "primary",
+        "displayName": "Trace Ink (night)",
+        "canonical": "#e8eaec",
+        "tonalRamp": [
+          "oklch(15% 0.001 248)",
+          "oklch(26% 0.002 248)",
+          "oklch(37% 0.003 248)",
+          "oklch(48% 0.003 248)",
+          "oklch(60% 0.003 248)",
+          "oklch(72% 0.003 248)",
+          "oklch(84% 0.002 248)",
+          "oklch(95% 0.001 248)"
+        ]
+      },
+      "ink-secondary": {
+        "role": "neutral",
+        "displayName": "Ink Secondary",
+        "canonical": "#4d525a",
+        "tonalRamp": [
+          "oklch(15% 0.006 260)",
+          "oklch(26% 0.008 260)",
+          "oklch(37% 0.011 260)",
+          "oklch(48% 0.013 260)",
+          "oklch(60% 0.014 260)",
+          "oklch(72% 0.011 260)",
+          "oklch(84% 0.008 260)",
+          "oklch(95% 0.006 260)"
+        ],
+        "night": "{colors.ink-secondary-night}"
+      },
+      "ink-secondary-night": {
+        "role": "neutral",
+        "displayName": "Ink Secondary (night)",
+        "canonical": "#b4b9bf",
+        "tonalRamp": [
+          "oklch(15% 0.004 253)",
+          "oklch(26% 0.006 253)",
+          "oklch(37% 0.008 253)",
+          "oklch(48% 0.009 253)",
+          "oklch(60% 0.009 253)",
+          "oklch(72% 0.008 253)",
+          "oklch(84% 0.006 253)",
+          "oklch(95% 0.004 253)"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Ink Muted",
+        "canonical": "#5f646b",
+        "tonalRamp": [
+          "oklch(15% 0.005 257)",
+          "oklch(26% 0.007 257)",
+          "oklch(37% 0.009 257)",
+          "oklch(48% 0.011 257)",
+          "oklch(60% 0.012 257)",
+          "oklch(72% 0.010 257)",
+          "oklch(84% 0.007 257)",
+          "oklch(95% 0.005 257)"
+        ],
+        "night": "{colors.ink-muted-night}"
+      },
+      "ink-muted-night": {
+        "role": "neutral",
+        "displayName": "Ink Muted (night)",
+        "canonical": "#8b9097",
+        "tonalRamp": [
+          "oklch(15% 0.005 257)",
+          "oklch(26% 0.007 257)",
+          "oklch(37% 0.009 257)",
+          "oklch(48% 0.011 257)",
+          "oklch(60% 0.011 257)",
+          "oklch(72% 0.009 257)",
+          "oklch(84% 0.007 257)",
+          "oklch(95% 0.005 257)"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#d3d6d0",
+        "tonalRamp": [
+          "oklch(15% 0.004 129)",
+          "oklch(26% 0.005 129)",
+          "oklch(37% 0.006 129)",
+          "oklch(48% 0.008 129)",
+          "oklch(60% 0.008 129)",
+          "oklch(72% 0.007 129)",
+          "oklch(84% 0.005 129)",
+          "oklch(95% 0.004 129)"
+        ],
+        "night": "{colors.hairline-night}"
+      },
+      "hairline-night": {
+        "role": "neutral",
+        "displayName": "Hairline (night)",
+        "canonical": "#262b32",
+        "tonalRamp": [
+          "oklch(15% 0.006 257)",
+          "oklch(26% 0.008 257)",
+          "oklch(37% 0.011 257)",
+          "oklch(48% 0.013 257)",
+          "oklch(60% 0.014 257)",
+          "oklch(72% 0.011 257)",
+          "oklch(84% 0.008 257)",
+          "oklch(95% 0.006 257)"
+        ]
+      },
+      "rule-strong": {
+        "role": "neutral",
+        "displayName": "Rule Strong",
+        "canonical": "#80858b",
+        "tonalRamp": [
+          "oklch(15% 0.005 253)",
+          "oklch(26% 0.006 253)",
+          "oklch(37% 0.008 253)",
+          "oklch(48% 0.010 253)",
+          "oklch(60% 0.010 253)",
+          "oklch(72% 0.008 253)",
+          "oklch(84% 0.006 253)",
+          "oklch(95% 0.005 253)"
+        ],
+        "night": "{colors.rule-strong-night}"
+      },
+      "rule-strong-night": {
+        "role": "neutral",
+        "displayName": "Rule Strong (night)",
+        "canonical": "#6b7179",
+        "tonalRamp": [
+          "oklch(15% 0.006 256)",
+          "oklch(26% 0.008 256)",
+          "oklch(37% 0.011 256)",
+          "oklch(48% 0.013 256)",
+          "oklch(60% 0.013 256)",
+          "oklch(72% 0.011 256)",
+          "oklch(84% 0.008 256)",
+          "oklch(95% 0.006 256)"
+        ]
+      },
+      "allowed-blue": {
+        "role": "secondary",
+        "displayName": "Allowed Blue",
+        "canonical": "#2b5fa8",
+        "tonalRamp": [
+          "oklch(15% 0.054 257)",
+          "oklch(26% 0.075 257)",
+          "oklch(37% 0.096 257)",
+          "oklch(48% 0.116 257)",
+          "oklch(60% 0.120 257)",
+          "oklch(72% 0.098 257)",
+          "oklch(84% 0.075 257)",
+          "oklch(95% 0.054 257)"
+        ],
+        "night": "{colors.allowed-blue-night}"
+      },
+      "allowed-blue-night": {
+        "role": "secondary",
+        "displayName": "Allowed Blue (night)",
+        "canonical": "#6c9be0",
+        "tonalRamp": [
+          "oklch(15% 0.048 258)",
+          "oklch(26% 0.066 258)",
+          "oklch(37% 0.085 258)",
+          "oklch(48% 0.103 258)",
+          "oklch(60% 0.106 258)",
+          "oklch(72% 0.086 258)",
+          "oklch(84% 0.066 258)",
+          "oklch(95% 0.048 258)"
+        ]
+      },
+      "blocked-orange": {
+        "role": "secondary",
+        "displayName": "Blocked Orange",
+        "canonical": "#c06a12",
+        "tonalRamp": [
+          "oklch(15% 0.059 58)",
+          "oklch(26% 0.081 58)",
+          "oklch(37% 0.104 58)",
+          "oklch(48% 0.126 58)",
+          "oklch(60% 0.130 58)",
+          "oklch(72% 0.106 58)",
+          "oklch(84% 0.081 58)",
+          "oklch(95% 0.059 58)"
+        ],
+        "night": "{colors.blocked-orange-night}",
+        "note": "Contract value #d07a1c measured 2.7:1 on drum paper, below the 3:1 graphics floor; darkened to #c06a12. Night value tuned to the same floor."
+      },
+      "blocked-orange-night": {
+        "role": "secondary",
+        "displayName": "Blocked Orange (night)",
+        "canonical": "#e0923c",
+        "tonalRamp": [
+          "oklch(15% 0.057 65)",
+          "oklch(26% 0.079 65)",
+          "oklch(37% 0.101 65)",
+          "oklch(48% 0.123 65)",
+          "oklch(60% 0.127 65)",
+          "oklch(72% 0.103 65)",
+          "oklch(84% 0.079 65)",
+          "oklch(95% 0.057 65)"
+        ]
+      },
+      "other-grey": {
+        "role": "secondary",
+        "displayName": "Other Grey",
+        "canonical": "#868a8f",
+        "tonalRamp": [
+          "oklch(15% 0.004 254)",
+          "oklch(26% 0.005 254)",
+          "oklch(37% 0.007 254)",
+          "oklch(48% 0.008 254)",
+          "oklch(60% 0.008 254)",
+          "oklch(72% 0.007 254)",
+          "oklch(84% 0.005 254)",
+          "oklch(95% 0.004 254)"
+        ],
+        "night": "{colors.other-grey-night}"
+      },
+      "other-grey-night": {
+        "role": "secondary",
+        "displayName": "Other Grey (night)",
+        "canonical": "#7d8288",
+        "tonalRamp": [
+          "oklch(15% 0.005 253)",
+          "oklch(26% 0.006 253)",
+          "oklch(37% 0.008 253)",
+          "oklch(48% 0.010 253)",
+          "oklch(60% 0.010 253)",
+          "oklch(72% 0.008 253)",
+          "oklch(84% 0.006 253)",
+          "oklch(95% 0.005 253)"
+        ]
+      },
+      "not-fetched": {
+        "role": "neutral",
+        "displayName": "Not Fetched Hatch",
+        "canonical": "#c9ccc6",
+        "tonalRamp": [
+          "oklch(15% 0.004 129)",
+          "oklch(26% 0.005 129)",
+          "oklch(37% 0.007 129)",
+          "oklch(48% 0.008 129)",
+          "oklch(60% 0.008 129)",
+          "oklch(72% 0.007 129)",
+          "oklch(84% 0.005 129)",
+          "oklch(95% 0.004 129)"
+        ],
+        "night": "{colors.not-fetched-night}"
+      },
+      "not-fetched-night": {
+        "role": "neutral",
+        "displayName": "Not Fetched Hatch (night)",
+        "canonical": "#353b42",
+        "tonalRamp": [
+          "oklch(15% 0.006 252)",
+          "oklch(26% 0.008 252)",
+          "oklch(37% 0.011 252)",
+          "oklch(48% 0.013 252)",
+          "oklch(60% 0.014 252)",
+          "oklch(72% 0.011 252)",
+          "oklch(84% 0.008 252)",
+          "oklch(95% 0.006 252)"
+        ]
+      },
+      "red-pen": {
+        "role": "tertiary",
+        "displayName": "Red Pen",
+        "canonical": "#c0262d",
+        "tonalRamp": [
+          "oklch(15% 0.079 25)",
+          "oklch(26% 0.109 25)",
+          "oklch(37% 0.139 25)",
+          "oklch(48% 0.170 25)",
+          "oklch(60% 0.175 25)",
+          "oklch(72% 0.142 25)",
+          "oklch(84% 0.109 25)",
+          "oklch(95% 0.079 25)"
+        ],
+        "night": "{colors.red-pen-night}"
+      },
+      "red-pen-night": {
+        "role": "tertiary",
+        "displayName": "Red Pen (night)",
+        "canonical": "#f05a5f",
+        "tonalRamp": [
+          "oklch(15% 0.077 22)",
+          "oklch(26% 0.107 22)",
+          "oklch(37% 0.136 22)",
+          "oklch(48% 0.166 22)",
+          "oklch(60% 0.171 22)",
+          "oklch(72% 0.139 22)",
+          "oklch(84% 0.107 22)",
+          "oklch(95% 0.077 22)"
+        ]
+      },
+      "focus": {
+        "role": "secondary",
+        "displayName": "Focus Blue",
+        "canonical": "#2b5fa8",
+        "tonalRamp": [
+          "oklch(15% 0.054 257)",
+          "oklch(26% 0.075 257)",
+          "oklch(37% 0.096 257)",
+          "oklch(48% 0.116 257)",
+          "oklch(60% 0.120 257)",
+          "oklch(72% 0.098 257)",
+          "oklch(84% 0.075 257)",
+          "oklch(95% 0.054 257)"
+        ],
+        "night": "{colors.focus-night}"
+      },
+      "focus-night": {
+        "role": "secondary",
+        "displayName": "Focus Blue (night)",
+        "canonical": "#8fb4ec",
+        "tonalRamp": [
+          "oklch(15% 0.038 259)",
+          "oklch(26% 0.052 259)",
+          "oklch(37% 0.067 259)",
+          "oklch(48% 0.081 259)",
+          "oklch(60% 0.084 259)",
+          "oklch(72% 0.068 259)",
+          "oklch(84% 0.052 259)",
+          "oklch(95% 0.038 259)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Wordmark",
+        "purpose": "The lowercase wordmark only."
+      },
+      "headline": {
+        "displayName": "Device name",
+        "purpose": "Device nicknames in the lead column, ellipsis-truncated."
+      },
+      "title": {
+        "displayName": "Panel heading",
+        "purpose": "Headings and the selection line inside the domains panel."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Base text, tabular figures; notes cap at 75ch."
+      },
+      "label": {
+        "displayName": "Control label",
+        "purpose": "Buttons and inputs; pills at 12px."
+      },
+      "data": {
+        "displayName": "Machine fact",
+        "purpose": "MAC, IP, vendor, freshness, range, domains, times."
+      },
+      "pick": {
+        "displayName": "Pick label",
+        "purpose": "Red-pen labels drawn on the trace canvas."
+      },
+      "axis": {
+        "displayName": "Axis",
+        "purpose": "Time-axis tick labels and the hovered-instant reading."
+      }
+    },
+    "shadows": [
+      {
+        "name": "none",
+        "value": "none",
+        "purpose": "The system is flat; depth is a tone step plus a 1px rule."
+      },
+      {
+        "name": "ring-inset",
+        "value": "inset 0 0 0 1px var(--ink)",
+        "purpose": "Thickens a border to 2px (zoomed range control; pen variant on a hovered flag pill). A stroke, not elevation."
+      }
+    ],
+    "motion": [
+      {
+        "name": "control-state",
+        "value": ".12s ease-out",
+        "purpose": "Border and background on buttons and pills, only under prefers-reduced-motion: no-preference."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "narrow-lead",
+        "value": "1100px",
+        "purpose": "Lead column 320px to 280px."
+      },
+      {
+        "name": "single-column",
+        "value": "720px",
+        "purpose": "Rows stack lead over trace; page padding 16px; traces 64px; header labels swap to short forms (Own scale, Shared scale, Fetch now); status 12px on its own line."
+      },
+      {
+        "name": "coarse-pointer",
+        "value": "(pointer: coarse)",
+        "purpose": "Controls 40px min height; pills 30px with enlarged hit areas."
+      }
+    ],
+    "chart": {
+      "minColumnDevicePx": 2,
+      "hatchSpacingPx": 5,
+      "traceHeight": "80px (64px narrow)",
+      "headroomPx": 14,
+      "pickRules": {
+        "probe": "First lookup of another home device in the window.",
+        "peakOutlier": "busy minutes >= 30, peak >= 20/min, peak >= 5x the device's 90th-percentile busy minute",
+        "peakBurst": "busy minutes < 120, peak >= 20/min, peak >= 2x the page median of peaks"
+      },
+      "columnHeight": "busiest single minute in the column; segments split by the column's summed verdict shares; y axis per minute at every width",
+      "ymaxLabel": "placed after picks: top-left, else top-right, else hidden",
+      "pickLabel": "wholly beside its tick, never across; truncation keeps the trailing ' · HH:MM'"
+    }
+  },
+  "components": [
+    {
+      "name": "Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Outlined compact control; ink border on hover.",
+      "html": "<a class=\"ds-btn\" href=\"#\">Fetch now</a>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:28px;padding:0 11px;font:500 12.5px/1 var(--font);color:var(--ink);background:var(--surface);border:1px solid var(--rule-strong);border-radius:2px;text-decoration:none;cursor:pointer;white-space:nowrap;transition:border-color .12s ease-out,background-color .12s ease-out}.ds-btn:hover{border-color:var(--ink)}.ds-btn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
+    },
+    {
+      "name": "Button (on)",
+      "kind": "button",
+      "refersTo": "button-on",
+      "description": "Current or selected control: ink fill, paper text.",
+      "html": "<a class=\"ds-btn-on\" href=\"#\" aria-current=\"true\">Last 24 h</a>",
+      "css": ".ds-btn-on{display:inline-flex;align-items:center;height:28px;padding:0 11px;font:500 12.5px/1 var(--font);background:var(--ink);color:var(--ground);border:1px solid var(--ink);border-radius:2px;text-decoration:none}.ds-btn-on:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
+    },
+    {
+      "name": "Segmented toggle",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Two-state scale toggle; inner corners square, borders overlap 1px.",
+      "html": "<span class=\"ds-seg\"><button aria-pressed=\"true\">Scale per device</button><button aria-pressed=\"false\">Shared scale</button></span>",
+      "css": ".ds-seg{display:inline-flex}.ds-seg button{height:28px;padding:0 11px;font:500 12.5px/1 var(--font);color:var(--ink);background:var(--surface);border:1px solid var(--rule-strong);border-radius:0;cursor:pointer}.ds-seg button:first-child{border-radius:2px 0 0 2px}.ds-seg button:last-child{border-radius:0 2px 2px 0;margin-left:-1px}.ds-seg button:hover{border-color:var(--ink)}.ds-seg button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--ground)}.ds-seg button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
+    },
+    {
+      "name": "Filter input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Text filter in the same frame as buttons.",
+      "html": "<input class=\"ds-input\" type=\"search\" placeholder=\"Filter by name, MAC or IP\">",
+      "css": ".ds-input{height:28px;width:240px;padding:0 8px;font:400 12.5px/1 var(--font);color:var(--ink);background:var(--surface);border:1px solid var(--rule-strong);border-radius:2px}.ds-input::placeholder{color:var(--ink-3);opacity:1}.ds-input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}"
+    },
+    {
+      "name": "Tag pill",
+      "kind": "chip",
+      "refersTo": "pill",
+      "description": "Tag facet with kind and count; ink fill when on, dashed when stale.",
+      "html": "<a class=\"ds-pill\" href=\"#\"><span class=\"k\">Wi-Fi</span> rz_ntw <span class=\"k\">6</span></a> <a class=\"ds-pill on\" href=\"#\"><span class=\"k\">Deco</span> Office <span class=\"k\">4</span></a> <a class=\"ds-pill stale\" href=\"#\"><span class=\"k\">Deco</span> Library <span class=\"k\">last</span></a>",
+      "css": ".ds-pill{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border:1px solid var(--rule-strong);border-radius:11px;background:var(--surface);color:var(--ink);font:12px/1 var(--font);text-decoration:none;white-space:nowrap;transition:border-color .12s ease-out,background-color .12s ease-out}.ds-pill .k{color:var(--ink-3)}.ds-pill:hover{border-color:var(--ink)}.ds-pill:focus-visible{outline:2px solid var(--focus);outline-offset:2px}.ds-pill.on{background:var(--ink);border-color:var(--ink);color:var(--ground)}.ds-pill.on .k{color:var(--ground)}.ds-pill.stale{border-style:dashed}"
+    },
+    {
+      "name": "Probe flag pill",
+      "kind": "chip",
+      "refersTo": "pill-flag",
+      "description": "The red-pen facet for devices that looked up home devices.",
+      "html": "<a class=\"ds-flag\" href=\"#\">Looked up home devices <span class=\"n\">1</span></a>",
+      "css": ".ds-flag{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border:1px solid var(--pen);border-radius:11px;background:transparent;color:var(--pen);font:12px/1 var(--font);text-decoration:none}.ds-flag:hover{box-shadow:inset 0 0 0 1px var(--pen)}.ds-flag:focus-visible{outline:2px solid var(--focus);outline-offset:2px}.ds-flag[aria-current=true]{background:var(--pen);color:var(--ground)}"
+    },
+    {
+      "name": "Device row",
+      "kind": "custom",
+      "refersTo": "",
+      "description": "Lead column (name, Domains toggle, mono address, tags) beside the trace.",
+      "html": "<div class=\"ds-row\"><div class=\"ds-lead\"><div class=\"ds-title\"><h2>MacBookPro</h2><button aria-expanded=\"false\">Domains</button></div><div class=\"ds-sub\">86:91:de:5a:d0:f5 · 192.168.68.102</div></div><div class=\"ds-trace\"><i></i><i></i><i></i><i></i><i></i></div></div>",
+      "css": ".ds-row{display:grid;grid-template-columns:200px minmax(0,1fr);column-gap:16px;border-bottom:1px solid var(--rule);font:13px/1.4 var(--font);color:var(--ink)}.ds-lead{padding:6px 0;display:grid;gap:2px}.ds-title{display:flex;align-items:center;gap:8px}.ds-title h2{margin:0;font-size:16.5px;font-weight:700;line-height:22px;letter-spacing:-.01em}.ds-title button{height:20px;padding:0 6px;font:500 12px/1 var(--font);color:var(--ink-2);background:var(--surface);border:1px solid var(--rule-strong);border-radius:2px}.ds-title button:hover{border-color:var(--ink)}.ds-title button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}.ds-sub{font:12px/1.4 var(--mono);color:var(--ink-2)}.ds-trace{display:flex;align-items:flex-end;gap:2px;height:80px;border-bottom:1px solid var(--rule-strong)}.ds-trace i{flex:1;background:linear-gradient(to top,var(--blocked) 0 25%,var(--allowed) 25%)}.ds-trace i:nth-child(1){height:30%}.ds-trace i:nth-child(2){height:55%}.ds-trace i:nth-child(3){height:20%}.ds-trace i:nth-child(4){height:80%}.ds-trace i:nth-child(5){height:35%}"
+    },
+    {
+      "name": "Trace tooltip",
+      "kind": "custom",
+      "refersTo": "tooltip",
+      "description": "Hover reading: mono time, span totals, busiest minute for multi-bar spans, pick in red pen.",
+      "html": "<div class=\"ds-tip\"><span class=\"m\">10:40 – 10:55</span><br><b>1,204</b> lookups<br>busiest minute 381<br><span class=\"p\">looked up 4 home devices · 10:50</span></div>",
+      "css": ".ds-tip{display:inline-block;background:var(--surface);color:var(--ink);border:1px solid var(--rule-strong);padding:6px 8px;font:12px/1.4 var(--font);white-space:nowrap}.ds-tip .m{font-family:var(--mono)}.ds-tip .p{font-family:var(--mono);color:var(--pen)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Drum Record",
+    "overview": "whiterose reads like a helicorder drum: every device is a station's trace on one shared time axis, stacked top to bottom on cool paper, ruled by hairlines that run continuously down the page. The reader scans the stack, not a grid of tiles. Events are marked by hand in one red pen, and only where they earn it, so most rows carry no ink.\n\nThe world is dense and instrumental. Type is small (13px body) and figures are tabular; machine facts (MACs, IPs, times, the freshness line, axis labels, pick labels) are set in a monospace so they read as readings, not prose. Controls are square-ish and outlined in 1px rules; there are no shadows, no cards and no rounded panels. Colour is spent on data: three verdict series, a pale hatch for what was never fetched, and the pen.\n\nThe system rejects the category default of tile dashboards with equal-weight panels and stat cards. Figures live in the trace and in each chart's accessible label, not in a row of numbers above it.",
+    "keyCharacteristics": [
+      "One shared time axis; every row is a trace aligned to it through a fixed left column.",
+      "Hairline grid at one device pixel, continuous from row to row.",
+      "Blocked sits at the baseline, allowed above it, other on top.",
+      "One red pen, for picks and the probe flag only.",
+      "Archivo for the interface, JetBrains Mono for machine facts.",
+      "1px rules, 2px control corners, no shadows, no rounded panels.",
+      "Light and dark follow the OS; both themes are contrast-audited."
+    ],
+    "rules": [
+      {
+        "name": "The One Pen Rule",
+        "body": "Red pen marks only picks and the \"looked up home devices\" flag and facet. It is never a status colour, an error colour, a hover colour or a decoration.",
+        "section": "colors"
+      },
+      {
+        "name": "The Measured Contrast Rule",
+        "body": "Every text pair meets 4.5:1 and every series colour and control border meets 3:1 against the ground, in both themes. A colour that fails is darkened (or lightened at night) until it passes; the rule changes the value, never the threshold.",
+        "section": "colors"
+      },
+      {
+        "name": "The Baseline Rule",
+        "body": "Bars stack blocked, then allowed, then other, from the baseline up, so the blocked share is always read against the same edge.",
+        "section": "colors"
+      },
+      {
+        "name": "The Machine Facts Rule",
+        "body": "Anything a machine produced (addresses, timestamps, counts on the trace, domains) is set in JetBrains Mono; anything a person named or reads as language is set in Archivo.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Rule",
+        "body": "Body figures are tabular (`font-variant-numeric: tabular-nums`) so counts and times align down the stack.",
+        "section": "typography"
+      },
+      {
+        "name": "The Shared Axis Rule",
+        "body": "Every chart and the axis use the same left column width and the same horizontal padding; a new row type that breaks the alignment breaks the record.",
+        "section": "layout"
+      },
+      {
+        "name": "The Honest Column Rule",
+        "body": "When a minute is narrower than 2 device pixels, neighbouring minutes share one drawn column. The column stands as tall as its busiest single minute, and its segments split that height by the column's summed blocked, allowed and other shares, so the blocked share stays honest. The y axis is per minute at every width. A column is never thinner than one device pixel and never paints over its neighbour.",
+        "section": "layout"
+      },
+      {
+        "name": "The Paper Rule",
+        "body": "Surfaces are paper on paper. Separate them with a tone step and a 1px rule, never a shadow or blur.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** align every new row or chart to the shared lead column (320px) and the shared time axis.",
+      "**Do** stack verdicts blocked, allowed, other from the baseline, in the tokens' colours.",
+      "**Do** hatch any period that was not fetched; never draw it as an empty or zero bar.",
+      "**Do** set addresses, times and domains in JetBrains Mono and names in Archivo.",
+      "**Do** measure every new colour pair: 4.5:1 for text, 3:1 for series and control borders, in both themes.",
+      "**Do** keep every control a link or a GET form that works without JavaScript, and keep styles in `app.css` or a shadow-root constructable stylesheet.",
+      "**Do** put a chart's figures in its accessible label, not in a visible stats line."
+    ],
+    "donts": [
+      "**Don't** use red pen for anything but picks and the \"looked up home devices\" flag and facet.",
+      "**Don't** add drop shadows, blurs or rounded panels; separate surfaces with a tone step and a 1px rule.",
+      "**Don't** turn the record into tiles, cards or stat rows; the page totals line and the per-row stats line were removed as not useful.",
+      "**Don't** let bars narrower than 2 device pixels overlap; share them in columns drawn at the busiest minute's height.",
+      "**Don't** use inline styles or inline scripts."
+    ]
+  }
+}

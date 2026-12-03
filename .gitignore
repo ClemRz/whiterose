@@ -19,3 +19,10 @@ target/
 *.iml
 .calva/
 .DS_Store
+
+# Design tooling: keep the design sidecar and surface briefs, ignore the rest
+.claude/
+.impeccable/*
+!.impeccable/design.json
+!.impeccable/config.json
+!.impeccable/surfaces/
