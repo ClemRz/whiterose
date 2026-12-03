@@ -60,6 +60,14 @@
 (def ^:private arrow-right
   [:svg.icon {:viewBox "0 0 16 16" :aria-hidden "true" :focusable "false"} [:path {:d "m6 3 5 5-5 5"}]])
 
+(def ^:private kind-icons
+  "A tag kind's mark, drawn where its name would be: Wi-Fi arcs, two people
+  for a Deco group, a location pin for the Deco a device is connected to
+  (Decos are named for the room they sit in)."
+  {:network "M1.5 6a9.5 9.5 0 0 1 13 0M4 8.75a6 6 0 0 1 8 0M8 12.5v.01"
+   :group   "M6 7a2.25 2.25 0 1 0 0-4.5A2.25 2.25 0 0 0 6 7ZM1.5 13.5a4.5 4.5 0 0 1 9 0M10.5 2.6a2.25 2.25 0 0 1 0 4.3M12 9.2a4.5 4.5 0 0 1 2.5 4.3"
+   :deco    "M8 14.5S3.25 10 3.25 6.25a4.75 4.75 0 0 1 9.5 0C12.75 10 8 14.5 8 14.5ZM8 8a1.75 1.75 0 1 0 0-3.5A1.75 1.75 0 0 0 8 8Z"})
+
 (defn- caret
   "The disclosure caret, pointing down; `up?` points it up. A `<details>`
   summary uses it down and CSS turns it when open."
@@ -254,10 +262,14 @@
                         (when from-settings?
                           (str ". " (if (= :isolated kind) "Isolation" "The group name")
                                " comes from whiterose's settings: the Deco's local API does not report it.")))}
-     (when prefix [:span.kind prefix])
-     label
+     (when prefix
+       [:span.kind
+        (if-let [d (kind-icons kind)]
+          (list [:svg.icon {:viewBox "0 0 16 16" :aria-hidden "true" :focusable "false"} [:path {:d d}]]
+                [:span.vh prefix])
+          prefix)])
+     (if from-settings? [:span.configured label] label)
      (when stale? [:span.kind "last"])
-     (when from-settings? [:span.kind "settings"])
      (when n [:span.n (fmt-num n)])]))
 
 (defn- text-filter

@@ -236,7 +236,7 @@ Flat. There are no drop shadows anywhere. Depth is conveyed by tone and rule wei
 
 ## Shapes
 
-Square-ish. Controls (buttons, inputs, segmented toggles) have a 2px corner; segmented groups square off their inner corners and overlap their borders by 1px. Pills are the only round shape: fully rounded at half their height (11px at 22px tall). Panels, tooltips, the limits list and the record itself have square corners. Borders are 1px throughout; a dashed pill border means a tag that is no longer current (stale). Icons are inline SVG strokes at 1.75px with square caps, 14px (carets 10px).
+Square-ish. Controls (buttons, inputs, segmented toggles) have a 2px corner; segmented groups square off their inner corners and overlap their borders by 1px. Pills are the only round shape: fully rounded at half their height (11px at 22px tall). Panels, tooltips, the limits list and the record itself have square corners. Borders are 1px throughout; a dashed pill border means a tag that is no longer current (stale). Icons are inline SVG strokes at 1.75px with square caps, 14px (carets 10px, tag kinds 12px).
 
 ## Components
 
@@ -250,7 +250,7 @@ Outlined, compact, ink on paper.
 - **Toggle (Domains):** 20px tall, 6px padding, caret after the label; ink-filled while its panel is open.
 
 ### Chips
-- **Style:** tag pills, 22px tall (20px inside a row), fully rounded, rule-strong border on light paper, kind and count in muted ink.
+- **Style:** tag pills, 22px tall (20px inside a row), fully rounded, rule-strong border on light paper; the kind is a 12px icon (Wi-Fi arcs, two people for a group, a location pin for the Deco, whose names are rooms) named for screen readers, and it and the count are in muted ink. A name that comes from whiterose's settings rather than the Deco (group names, Isolated) is set in italics.
 - **State:** selected pills fill with ink; stale pills use a dashed border; the "looked up home devices" flag pill and facet are drawn in red pen (outline at rest, pen fill when selected).
 
 ### Cards / Containers

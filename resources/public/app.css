@@ -175,6 +175,9 @@ input[type="search"] { width: 240px; max-width: 100%; }
 .pill:hover { border-color: var(--ink); }
 .pill .kind, .pill .n { color: var(--ink-3); }
 .pill .n { margin-left: 2px; }
+.pill .configured { font-style: italic; }
+.pill .kind { display: inline-flex; }
+.pill .kind .icon { width: 12px; height: 12px; }
 .pill.on { background: var(--ink); border-color: var(--ink); color: var(--ground); }
 .pill.on .kind, .pill.on .n { color: var(--ground); }
 .pill.stale { border-style: dashed; }
