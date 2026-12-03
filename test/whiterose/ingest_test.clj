@@ -74,3 +74,26 @@
     (is (= "b" (ingest/sighting-owner owners 1500)))
     (is (= "b" (ingest/sighting-owner owners 9000)) "after every sighting: the latest")
     (is (nil? (ingest/sighting-owner [] 1)))))
+
+(deftest lookups-after-a-renumbering-go-to-the-new-owner
+  ;; The Pool LEDs hold .106; the network renumbers; the iPhone gets .106
+  ;; and the LEDs .109. The run in between fails to read the Deco, so the
+  ;; iPhone's first lookups are stored before anyone sees it on .106.
+  (let [leds   "00:50:c2:46:32:aa"
+        iphone "b2:27:2e:8d:ce:7a"
+        t0     now
+        qs     [(query 1 (+ t0 250) "192.168.68.106" "slack.com" "FORWARDED")
+                (query 2 (+ t0 400) "192.168.68.106" "captive.apple.com" "FORWARDED")]
+        run    (fn [at deco]
+                 (with-redefs [pihole/network-devices (constantly [])
+                               pihole/reduce-queries  (fn [_ {:keys [from until]} f init]
+                                                        (let [page (filterv #(and (<= from (:time %)) (< (:time %) until)) qs)]
+                                                          (if (seq page) (f init page) init)))
+                               deco/snapshot          deco]
+                   (ingest/ingest! (ctx) at)))]
+    (run t0 (constantly [{:mac leds :ip "192.168.68.106" :name "Pool LEDs"}]))
+    (run (+ t0 300) (fn [_] (throw (ex-info "Deco down" {:type :deco/error}))))
+    (let [summary (run (+ t0 600) (constantly [{:mac iphone :ip "192.168.68.106" :name "iPhone"}
+                                               {:mac leds :ip "192.168.68.109" :name "Pool LEDs"}]))]
+      (is (= 1 (:reattributed summary)) "the lookup stored during the failed run moves")
+      (is (= {1 iphone 2 iphone} (devices-by-lookup))))))

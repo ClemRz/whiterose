@@ -4,7 +4,10 @@
   device that held its client IP at the time.
 
   Attribution, in order:
-  1. our own leases (exact for every moment since whiterose started observing);
+  1. our own leases (exact for every moment since whiterose started observing,
+     except right after an IP changes hands: see `whiterose.store.leases`;
+     when it does, the lookups since the old owner's last sighting are
+     re-attributed);
   2. for older moments, Pi-hole's network table: the device whose last sighting
      of that IP is the earliest one at or after the lookup (approximate);
   3. else the lookup is kept under `ip:<address>`."
@@ -52,18 +55,37 @@
            []))
     []))
 
+(def recheck-seconds
+  "How far back lookups are re-attributed after an IP changes hands."
+  86400)
+
+(defn- observe-lease!
+  "Observe a lease and, when the IP changed hands, add the span whose lookups
+  may now belong to another device to the volatile `recheck`."
+  [tx recheck {:keys [ip mac at] :as o}]
+  (let [prev (leases/latest-lease tx ip)]
+    (when (and (#{:opened :replaced} (leases/observe! tx o))
+               prev (not= mac (:mac prev)))
+      (vswap! recheck conj {:ip ip :from (max (:last_seen prev) (- at recheck-seconds))}))))
+
 (defn snapshot!
-  "Record the devices, names and leases seen now. Returns Pi-hole's sightings
-  as {ip [[last-seen mac] ...]} for attributing lookups older than our leases."
+  "Record the devices, names and leases seen now. Returns {:sightings
+  :recheck}: Pi-hole's sightings as {ip [[last-seen mac] ...]} for
+  attributing lookups older than our leases, and the spans [{:ip :from}]
+  whose lookups to re-attribute because the IP changed hands."
   [{:keys [ds pihole deco]} now]
   (let [deco-seen (deco-clients deco)
         ph-devs   (pihole/network-devices pihole)
-        deco-ips  (into #{} (keep :ip) deco-seen)]
+        deco-ips  (into #{} (keep :ip) deco-seen)
+        recheck   (volatile! [])]
     (jdbc/with-transaction [tx ds]
       (doseq [{:keys [mac ip name network ssid group deco]} deco-seen]
         (devices/seen! tx {:mac mac :vendor nil :at now})
         (when name (devices/named! tx {:mac mac :name name :source :deco :at now}))
-        (when ip (leases/observe! tx {:ip ip :mac mac :source :deco :at now}))
+        (when ip
+          (observe-lease! tx recheck {:ip ip :mac mac :source :deco :at now})
+          (doseq [{l-ip :ip last-seen :last_seen} (leases/close-other-ips! tx mac ip now)]
+            (vswap! recheck conj {:ip l-ip :from (max last-seen (- now recheck-seconds))})))
         ;; The network by its SSID when known; a group is unset when the
         ;; device leaves it; the unit is kept when the Deco did not say.
         (when-let [n (or ssid network)] (attrs/observe! tx {:mac mac :attr :network :value n :at now}))
@@ -76,14 +98,15 @@
         (doseq [{:keys [ip lastSeen]} ips
                 :when (and lastSeen (< (- now lastSeen) pihole-fresh-seconds)
                            (not (deco-ips ip)) (not (loopback-ips ip)))]
-          (leases/observe! tx {:ip ip :mac m :source :pihole :at now}))))
+          (observe-lease! tx recheck {:ip ip :mac m :source :pihole :at now}))))
     (log/info "Snapshot:" (count deco-seen) "Deco clients," (count ph-devs) "Pi-hole devices")
-    (reduce (fn [acc {:keys [hwaddr ips]}]
-              (if-let [m (mac/normalize hwaddr)]
-                (reduce (fn [a {:keys [ip lastSeen]}] (update a ip (fnil conj []) [(or lastSeen 0) m])) acc ips)
-                acc))
-            {}
-            ph-devs)))
+    {:sightings (reduce (fn [acc {:keys [hwaddr ips]}]
+                          (if-let [m (mac/normalize hwaddr)]
+                            (reduce (fn [a {:keys [ip lastSeen]}] (update a ip (fnil conj []) [(or lastSeen 0) m])) acc ips)
+                            acc))
+                        {}
+                        ph-devs)
+     :recheck   @recheck}))
 
 ;; ---------------------------------------------------------------------------
 ;; Attribution
@@ -136,14 +159,41 @@
 
 (def day-seconds 86400)
 
+(defn- repair-leases!
+  "Once per database: bring leases recorded before the end-at-last-sighting
+  rule in line with it (`leases/repair-history!`). Returns the spans to
+  re-attribute."
+  [ds now]
+  (when-not (state/get-number ds :leases-repaired-at)
+    (let [spans (jdbc/with-transaction [tx ds]
+                  (let [spans (leases/repair-history! tx)]
+                    (state/put! tx :leases-repaired-at now)
+                    (doall spans)))]
+      (log/info "Lease history repaired:" (count spans) "spans to re-attribute")
+      spans)))
+
+(defn- reattribute!
+  "Re-attribute the lookups in `spans` ([{:ip :from :to}], :to nil for now).
+  Returns the number of lookups moved to another device."
+  [{:keys [ds zone]} resolve now spans]
+  (let [moved (if (seq spans)
+                (jdbc/with-transaction [tx ds]
+                  (reduce + 0 (for [{:keys [ip from to]} spans]
+                                (lookups/reattribute! tx zone ip from (or to now) resolve))))
+                0)]
+    (when (pos? moved) (log/info "Re-attributed" moved "lookups after IP changes"))
+    moved))
+
 (defn ingest!
   "One ingest run at time `now` (epoch seconds). On an empty database it also
   reads `first-run-backfill-days` past days; `backfill-days` extends history
   further back on demand. Prunes raw lookups older than `raw-retention-days`
   once a day, and refreshes the TrackerDB once a month. Returns a summary map."
   [{:keys [ds raw-retention-days first-run-backfill-days trackerdb-url] :as ctx} now & {:keys [backfill-days]}]
-  (let [sightings (snapshot! ctx now)
+  (let [repairs   (repair-leases! ds now)
+        {:keys [sightings recheck]} (snapshot! ctx now)
         resolve   (device-resolver ds sightings)
+        moved     (reattribute! ctx resolve now (concat repairs recheck))
         until     (state/get-number ds :fetched-until)
         first-run? (nil? until)
         start     (if first-run? (- now day-seconds) (- until overlap-seconds))
@@ -164,5 +214,5 @@
                       (state/put! ds :pruned-at now)
                       (lookups/prune! ds (- now (* raw-retention-days day-seconds)))))
         trackers  (trackerdb/refresh-if-due! ds trackerdb-url now)]
-    (cond-> {:at now :inserted (:inserted recent) :backfilled backfill :pruned pruned}
+    (cond-> {:at now :inserted (:inserted recent) :backfilled backfill :pruned pruned :reattributed moved}
       trackers (assoc :trackerdb trackers))))

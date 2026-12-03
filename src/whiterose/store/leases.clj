@@ -3,7 +3,14 @@
 
   A lease is an interval [valid_from, valid_to) during which `ip` belonged to
   `mac`. Observing (ip, mac) at time t extends the open lease of `ip` when it
-  is the same MAC, or closes it at t and opens a new one when it is not.
+  is the same MAC, or replaces it when it is not.
+
+  The change of hands happened somewhere between the old owner's last
+  sighting and t, and nothing says the old owner used the IP after its last
+  sighting, so a replaced lease ends just after that sighting and the new one
+  starts there, at most `backdate-limit-seconds` before t. A longer gap is
+  left uncovered: no lease answers for it.
+
   Leases are never deleted, so `owner-at` answers for any past moment."
   (:require [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]))
@@ -15,6 +22,34 @@
   (jdbc/execute-one! ds ["SELECT ip, mac, source, valid_from, last_seen FROM ip_lease
                           WHERE ip = ? AND valid_to IS NULL" ip]
                      as-maps))
+
+(def backdate-limit-seconds
+  "How far before its first sighting a new lease may start, when the IP's
+  previous owner was last seen earlier: three runs at the default 5 minute
+  interval, so a failed run in between is covered."
+  (* 15 60))
+
+(def ^:private epsilon
+  "A lease ends this long after its last sighting, so the sighting itself
+  stays covered."
+  0.001)
+
+(defn latest-lease
+  "The most recent lease of `ip`, open or closed, or nil."
+  [ds ip]
+  (jdbc/execute-one! ds ["SELECT ip, mac, source, valid_from, last_seen, valid_to FROM ip_lease
+                          WHERE ip = ? ORDER BY valid_from DESC LIMIT 1" ip]
+                     as-maps))
+
+(defn- start-after
+  "When a new lease seen first at `at` starts, given the end of the IP's
+  previous lease."
+  [end at]
+  (min at (max end (- at backdate-limit-seconds))))
+
+(defn- open! [tx ip mac src start at]
+  (jdbc/execute! tx ["INSERT INTO ip_lease (ip, mac, source, valid_from, last_seen)
+                      VALUES (?, ?, ?, ?, ?)" ip mac src start at]))
 
 (def deco-precedence-seconds
   "A Deco observation outranks Pi-hole ones for this long: Pi-hole keeps
@@ -31,9 +66,11 @@
         src     (name source)]
     (cond
       (nil? current)
-      (do (jdbc/execute! tx ["INSERT INTO ip_lease (ip, mac, source, valid_from, last_seen)
-                              VALUES (?, ?, ?, ?, ?)" ip mac src at at])
-          :opened)
+      (let [prev (latest-lease tx ip)]
+        (if (and prev (< (:valid_to prev) at))
+          (open! tx ip mac src (start-after (:valid_to prev) at) at)
+          (open! tx ip mac src at at))
+        :opened)
 
       (= mac (:mac current))
       (do (jdbc/execute! tx ["UPDATE ip_lease SET last_seen = MAX(last_seen, ?),
@@ -50,10 +87,61 @@
       :ignored
 
       :else
-      (do (jdbc/execute! tx ["UPDATE ip_lease SET valid_to = ? WHERE ip = ? AND valid_to IS NULL" at ip])
-          (jdbc/execute! tx ["INSERT INTO ip_lease (ip, mac, source, valid_from, last_seen)
-                              VALUES (?, ?, ?, ?, ?)" ip mac src at at])
-          :replaced))))
+      (let [end (min at (+ (:last_seen current) epsilon))]
+        (jdbc/execute! tx ["UPDATE ip_lease SET valid_to = ? WHERE ip = ? AND valid_to IS NULL" end ip])
+        (open! tx ip mac src (start-after end at) at)
+        :replaced))))
+
+(defn close-other-ips!
+  "The Deco saw `mac` on `ip` at `at`: end its open Deco leases of other IPs
+  just after their last sighting. Returns the closed leases as
+  [{:ip :last_seen}]. Pi-hole leases are left alone: one device has several
+  addresses there (IPv6)."
+  [tx mac ip at]
+  (let [stale (jdbc/execute! tx ["SELECT ip, last_seen FROM ip_lease
+                                  WHERE mac = ? AND ip <> ? AND valid_to IS NULL
+                                    AND source = 'deco' AND last_seen < ?" mac ip at]
+                             as-maps)]
+    (doseq [{l-ip :ip last-seen :last_seen} stale]
+      (jdbc/execute! tx ["UPDATE ip_lease SET valid_to = ? WHERE ip = ? AND valid_to IS NULL"
+                         (+ last-seen epsilon) l-ip]))
+    stale))
+
+(defn repair-history!
+  "Apply the end-at-last-sighting rule to leases recorded before it: each
+  lease replaced by the next one on its IP ends just after its last sighting,
+  and the next one starts from there (at most `backdate-limit-seconds`
+  earlier than it did). Also closes open Deco leases of a MAC the Deco has
+  since seen on another IP. Returns the changed spans as [{:ip :from :to}]:
+  the lookups in them may belong to another device now."
+  [tx]
+  (let [leases  (jdbc/execute! tx ["SELECT ip, mac, source, valid_from, last_seen, valid_to FROM ip_lease
+                                    ORDER BY ip, valid_from"]
+                               as-maps)
+        handed  (for [[a b] (->> leases (partition-by :ip) (mapcat #(partition 2 1 %)))
+                      :let [end   (min (:valid_to a) (+ (:last_seen a) epsilon))
+                            start (min (:valid_from b) (max end (- (:valid_from b) backdate-limit-seconds)))]
+                      :when (and (= (:valid_to a) (:valid_from b)) (< end (:valid_to a)))]
+                  {:a a :b b :end end :start start})
+        latest  (->> leases
+                     (filter #(= "deco" (:source %)))
+                     (group-by :mac)
+                     (into {} (map (fn [[m ls]] [m (apply max-key :last_seen ls)]))))
+        stale   (for [l leases
+                      :let [newest (latest (:mac l))]
+                      :when (and (nil? (:valid_to l)) (= "deco" (:source l))
+                                 newest (not= (:ip newest) (:ip l)) (> (:last_seen newest) (:last_seen l)))]
+                  l)]
+    (doseq [{:keys [a b end start]} handed]
+      (jdbc/execute! tx ["UPDATE ip_lease SET valid_to = ? WHERE ip = ? AND valid_from = ?"
+                         end (:ip a) (:valid_from a)])
+      (jdbc/execute! tx ["UPDATE ip_lease SET valid_from = ? WHERE ip = ? AND valid_from = ?"
+                         start (:ip b) (:valid_from b)]))
+    (doseq [l stale]
+      (jdbc/execute! tx ["UPDATE ip_lease SET valid_to = ? WHERE ip = ? AND valid_from = ?"
+                         (+ (:last_seen l) epsilon) (:ip l) (:valid_from l)]))
+    (concat (for [{:keys [a b]} handed] {:ip (:ip a) :from (:last_seen a) :to (:valid_from b)})
+            (for [l stale] {:ip (:ip l) :from (:last_seen l) :to nil}))))
 
 (defn owner-at
   "The MAC that held `ip` at time `at`, from the leases, or nil when no lease

@@ -1,5 +1,6 @@
 (ns whiterose.store.leases-test
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
+            [next.jdbc :as jdbc]
             [whiterose.store.leases :as leases]
             [whiterose.test-db :refer [*ds* with-db]]))
 
@@ -18,10 +19,13 @@
   (is (= :replaced (observe master :deco 5000)))
   (testing "before any lease: unknown"
     (is (nil? (leases/owner-at *ds* ip 999))))
-  (testing "while the first device held it"
+  (testing "while the first device held it: up to its last sighting"
     (is (= elias (leases/owner-at *ds* ip 1000)))
-    (is (= elias (leases/owner-at *ds* ip 4999))))
-  (testing "from the change on"
+    (is (= elias (leases/owner-at *ds* ip 1300))))
+  (testing "a gap longer than the backdate limit: nobody"
+    (is (nil? (leases/owner-at *ds* ip 2000))))
+  (testing "the new owner from the backdate limit on"
+    (is (= master (leases/owner-at *ds* ip (- 5000 leases/backdate-limit-seconds))))
     (is (= master (leases/owner-at *ds* ip 5000)))
     (is (= master (leases/owner-at *ds* ip 9999999))))
   (is (= 1000.0 (leases/earliest-lease-start *ds* ip))))
@@ -38,3 +42,38 @@
   (observe master :deco 5000)
   (is (= :ignored (observe elias :deco 4000)))
   (is (= master (leases/owner-at *ds* ip 5000))))
+
+(deftest a-new-owner-starts-where-the-old-one-was-last-seen
+  ;; The Deco renumbers the network between two snapshots 10 minutes apart:
+  ;; the old owner was last seen at 1000, the new one first at 1600.
+  (observe elias :deco 400)
+  (observe elias :deco 1000)
+  (is (= :replaced (observe master :deco 1600)))
+  (is (= elias (leases/owner-at *ds* ip 1000)))
+  (is (= master (leases/owner-at *ds* ip 1001)) "the lookups in between are the new owner's")
+  (is (= master (leases/owner-at *ds* ip 1600))))
+
+(deftest a-device-seen-on-another-ip-leaves-its-old-one
+  (leases/observe! *ds* {:ip "192.168.68.102" :mac elias :source :deco :at 1000})
+  (leases/observe! *ds* {:ip "192.168.68.107" :mac elias :source :deco :at 1600})
+  (is (= [{:ip "192.168.68.102" :last_seen 1000.0}]
+         (leases/close-other-ips! *ds* elias "192.168.68.107" 1600)))
+  (is (= elias (leases/owner-at *ds* "192.168.68.102" 1000)))
+  (is (nil? (leases/owner-at *ds* "192.168.68.102" 1100)) "not after its last sighting there")
+  (testing "the next device on the old IP starts where it left"
+    (is (= :opened (leases/observe! *ds* {:ip "192.168.68.102" :mac master :source :deco :at 1600})))
+    (is (= master (leases/owner-at *ds* "192.168.68.102" 1100)))))
+
+(deftest repair-history-applies-the-rule-to-old-leases
+  ;; Leases written by the old rule: the change at the time it was seen.
+  (jdbc/execute! *ds* ["INSERT INTO ip_lease (ip, mac, source, valid_from, last_seen, valid_to) VALUES
+                        ('10.0.0.6', 'pool', 'deco', 0, 1000, 1600),
+                        ('10.0.0.6', 'phone', 'deco', 1600, 2000, NULL),
+                        ('10.0.0.2', 'mac', 'deco', 0, 1000, NULL),
+                        ('10.0.0.7', 'mac', 'deco', 1600, 2000, NULL)"])
+  (is (= #{{:ip "10.0.0.6" :from 1000.0 :to 1600.0} {:ip "10.0.0.2" :from 1000.0 :to nil}}
+         (set (leases/repair-history! *ds*))))
+  (is (= "pool" (leases/owner-at *ds* "10.0.0.6" 1000)))
+  (is (= "phone" (leases/owner-at *ds* "10.0.0.6" 1001)))
+  (is (nil? (leases/owner-at *ds* "10.0.0.2" 1500)) "the stale lease is closed")
+  (is (empty? (leases/repair-history! *ds*)) "a second repair changes nothing"))

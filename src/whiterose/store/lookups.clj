@@ -44,8 +44,38 @@
 (defn- count-columns [verdict]
   (case verdict :allowed [1 0 0] :blocked [0 1 0] [0 0 1]))
 
-(defn- add-counts [acc k verdict]
-  (update acc k #(mapv + (or % [0 0 0]) (count-columns verdict))))
+(defn- add-counts [acc k verdict sign]
+  (update acc k #(mapv + (or % [0 0 0]) (map (partial * sign) (count-columns verdict)))))
+
+(defn- count-lookup
+  "Add one lookup (`sign` 1) or take it away (-1) in the count deltas `acc`."
+  [acc zone at device domain-id verdict sign]
+  (-> acc
+      (update :minutes add-counts [device (long (quot (long at) 60))] verdict sign)
+      (update :days add-counts [(local-day zone at) device domain-id] verdict sign)))
+
+(defn- add-counts!
+  "Apply count deltas {:minutes {[device minute] [a b o]} :days {[day device
+  domain-id] [a b o]}} to `minute_count` and `daily_domain_count`."
+  [tx {:keys [minutes days]}]
+  (when (seq minutes)
+    (jdbc/execute-batch! tx "INSERT INTO minute_count (device, minute, allowed, blocked, other)
+                             VALUES (?, ?, ?, ?, ?)
+                             ON CONFLICT (device, minute) DO UPDATE SET
+                               allowed = allowed + excluded.allowed,
+                               blocked = blocked + excluded.blocked,
+                               other   = other   + excluded.other"
+                         (mapv (fn [[[device minute] counts]] (into [device minute] counts)) minutes)
+                         {}))
+  (when (seq days)
+    (jdbc/execute-batch! tx "INSERT INTO daily_domain_count (day, device, domain_id, allowed, blocked, other)
+                             VALUES (?, ?, ?, ?, ?, ?)
+                             ON CONFLICT (day, device, domain_id) DO UPDATE SET
+                               allowed = allowed + excluded.allowed,
+                               blocked = blocked + excluded.blocked,
+                               other   = other   + excluded.other"
+                         (mapv (fn [[[day device domain-id] counts]] (into [day device domain-id] counts)) days)
+                         {})))
 
 (defn insert!
   "Insert `lookups` (each with :id :at :client-ip :device :domain :qtype
@@ -67,30 +97,44 @@
                                    [id at client-ip device (domain (:domain l)) qtype status (name verdict)])
                                  fresh)
                            {})
-      (let [{:keys [minutes days]}
-            (reduce (fn [acc {:keys [at device verdict] :as l}]
-                      (-> acc
-                          (update :minutes add-counts [device (long (quot (long at) 60))] verdict)
-                          (update :days add-counts [(local-day zone at) device (domain (:domain l))] verdict)))
-                    {:minutes {} :days {}}
-                    fresh)]
-        (jdbc/execute-batch! tx "INSERT INTO minute_count (device, minute, allowed, blocked, other)
-                                 VALUES (?, ?, ?, ?, ?)
-                                 ON CONFLICT (device, minute) DO UPDATE SET
-                                   allowed = allowed + excluded.allowed,
-                                   blocked = blocked + excluded.blocked,
-                                   other   = other   + excluded.other"
-                             (mapv (fn [[[device minute] counts]] (into [device minute] counts)) minutes)
-                             {})
-        (jdbc/execute-batch! tx "INSERT INTO daily_domain_count (day, device, domain_id, allowed, blocked, other)
-                                 VALUES (?, ?, ?, ?, ?, ?)
-                                 ON CONFLICT (day, device, domain_id) DO UPDATE SET
-                                   allowed = allowed + excluded.allowed,
-                                   blocked = blocked + excluded.blocked,
-                                   other   = other   + excluded.other"
-                             (mapv (fn [[[day device domain-id] counts]] (into [day device domain-id] counts)) days)
-                             {})))
+      (add-counts! tx (reduce (fn [acc {:keys [at device verdict] :as l}]
+                                (count-lookup acc zone at device (domain (:domain l)) verdict 1))
+                              {:minutes {} :days {}}
+                              fresh)))
     (count fresh)))
+
+(defn reattribute!
+  "Re-resolve the device of every lookup from `ip` in [from, to] with
+  `resolve` (ip, at) -> device, moving the ones that change and their counts.
+  Returns the number moved."
+  [tx zone ip from to resolve]
+  (let [rows  (jdbc/execute! tx ["SELECT id, at, device, domain_id, verdict FROM lookup
+                                  WHERE at >= ? AND at <= ? AND client_ip = ?" from to ip]
+                             as-maps)
+        moves (keep (fn [{:keys [at device] :as r}]
+                      (let [d (resolve ip at)]
+                        (when (not= d device) (assoc r :to d))))
+                    rows)]
+    (when (seq moves)
+      (jdbc/execute-batch! tx "UPDATE lookup SET device = ? WHERE id = ?"
+                           (mapv (juxt :to :id) moves) {})
+      (let [deltas (reduce (fn [acc {:keys [at device to domain_id verdict]}]
+                             (let [v (keyword verdict)]
+                               (-> acc
+                                   (count-lookup zone at device domain_id v -1)
+                                   (count-lookup zone at to domain_id v 1))))
+                           {:minutes {} :days {}}
+                           moves)
+            moved  (set (map :device moves))]
+        (add-counts! tx deltas)
+        ;; Rows emptied by the move go, so the old device does not linger.
+        (doseq [[device minute] (keys (:minutes deltas)) :when (moved device)]
+          (jdbc/execute! tx ["DELETE FROM minute_count WHERE device = ? AND minute = ?
+                                AND allowed = 0 AND blocked = 0 AND other = 0" device minute]))
+        (doseq [[day device domain-id] (keys (:days deltas)) :when (moved device)]
+          (jdbc/execute! tx ["DELETE FROM daily_domain_count WHERE day = ? AND device = ? AND domain_id = ?
+                                AND allowed = 0 AND blocked = 0 AND other = 0" day device domain-id]))))
+    (count moves)))
 
 (defn prune!
   "Delete raw lookups older than `before` (epoch seconds); counts are kept.

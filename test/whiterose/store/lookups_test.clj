@@ -59,3 +59,21 @@
   (is (= {:allowed {:domains [] :count 0 :requests 0} :blocked {:domains [] :count 0 :requests 0}}
          (lookups/domain-counts *ds* "ip:10.0.0.9" 0 500 2)))
   (is (= 100.0 (lookups/oldest-at *ds*))))
+
+(deftest reattribute-moves-lookups-and-their-counts
+  (lookups/insert! *ds* zone [(lookup 1 60.0 "a.example" :allowed)
+                              (lookup 2 70.0 "slack.com" :allowed)
+                              (lookup 3 200.0 "ads.example" :blocked)])
+  ;; Everything after t=65 was the phone's.
+  (let [resolve (fn [_ip at] (if (> at 65) "phone" dev))]
+    (is (= 2 (lookups/reattribute! *ds* zone "192.168.68.102" 0 1000 resolve)))
+    (is (zero? (lookups/reattribute! *ds* zone "192.168.68.102" 0 1000 resolve)) "idempotent"))
+  (is (= [{:id 1 :device dev} {:id 2 :device "phone"} {:id 3 :device "phone"}]
+         (q "SELECT id, device FROM lookup ORDER BY id")))
+  (is (= [{:device dev :minute 1 :allowed 1 :blocked 0 :other 0}
+          {:device "phone" :minute 1 :allowed 1 :blocked 0 :other 0}
+          {:device "phone" :minute 3 :allowed 0 :blocked 1 :other 0}]
+         (sort-by (juxt :minute :device) (lookups/minute-counts *ds* 0 10)))
+      "the emptied minute of the old device is gone")
+  (is (= #{{:device dev :name "a.example"} {:device "phone" :name "slack.com"} {:device "phone" :name "ads.example"}}
+         (set (q "SELECT c.device, d.name FROM daily_domain_count c JOIN domain d ON d.id = c.domain_id")))))
