@@ -7,14 +7,29 @@
   - group:    the Deco parental-control group, named by `WHITEROSE_DECO_GROUPS`
   - deco:     the Deco unit the device is (or was last) connected to
   - isolated: the Deco's Device Isolation, from `WHITEROSE_ISOLATED_DEVICES`
+  - flag:     what the device did in the time window, from its lookups
+              (`flag:looked-up`: it looked up other home devices)
 
-  Tags are the current (or last known) values, whatever the time window."
+  Deco tags are the current (or last known) values, whatever the time
+  window; flags are for the window.
+  A tag with `:from-settings? true` was not observed: the Deco's local API
+  does not report group names or isolation, so they come from whiterose's
+  settings."
   (:require [clojure.spec.alpha :as s]))
 
-(def kinds [:network :group :deco :isolated])
+(def kinds [:network :group :deco :isolated :flag])
 
 (def kind-label
-  {:network "Wi-Fi" :group "Group" :deco "Deco" :isolated nil})
+  {:network "Wi-Fi" :group "Group" :deco "Deco" :isolated nil :flag nil})
+
+(def looked-up-flag
+  {:id "flag:looked-up" :kind :flag :label "Looked up home devices"})
+
+(defn flags
+  "The flag tags of `device` for its window: `looked-up-flag` when it looked
+  up other home devices (`:looked-up` edges). Pure."
+  [{:keys [looked-up]}]
+  (cond-> [] (seq looked-up) (conj looked-up-flag)))
 
 (defn tags
   "The tags of device `mac` from its current `attrs` ({attr {:value
@@ -23,11 +38,13 @@
   (let [{:keys [network group deco]} attrs]
     (cond-> []
       network (conj {:id (str "network:" (:value network)) :kind :network :label (:value network)})
-      group   (conj {:id    (str "group:" (:value group)) :kind :group
-                     :label (get group-names (:value group) (str "#" (:value group)))})
+      group   (conj (let [named (get group-names (:value group))]
+                      (cond-> {:id    (str "group:" (:value group)) :kind :group
+                               :label (or named (str "#" (:value group)))}
+                        named (assoc :from-settings? true))))
       deco    (conj {:id (str "deco:" (:value deco)) :kind :deco :label (:value deco)
                      :last-seen (:last-seen deco)})
-      (contains? isolated mac) (conj {:id "isolated:yes" :kind :isolated :label "Isolated"}))))
+      (contains? isolated mac) (conj {:id "isolated:yes" :kind :isolated :label "Isolated" :from-settings? true}))))
 
 (defn- kind-of [id] (keyword (subs id 0 (.indexOf ^String id ":"))))
 
@@ -42,17 +59,21 @@
 
 (defn facets
   "Every tag of `devices` once, with how many devices have it, plus each tag
-  of `selected` (ids) no device has (count 0, so it can still be removed), in
-  kind order then by label: [{:id :kind :label :count}]. Pure."
+  of `selected` (ids) no device has (count 0, so it can still be removed),
+  the window's flags first (the facet that matters most, and the first seen
+  on a narrow screen), then in kind order, then by label: [{:id :kind :label
+  :count :from-settings?}]. Pure."
   [devices selected]
-  (let [order   (zipmap kinds (range))
+  (let [order   (zipmap (cons :flag (remove #{:flag} kinds)) (range))
         present (->> devices
                      (mapcat :tags)
                      (group-by :id)
                      (map (fn [[_ ts]] (-> (first ts) (dissoc :last-seen) (assoc :count (count ts))))))
         known   (into #{} (map :id) present)
         absent  (for [id selected :when (not (known id))]
-                  {:id id :kind (kind-of id) :label (subs id (inc (.indexOf ^String id ":"))) :count 0})]
+                  (if (= id (:id looked-up-flag))
+                    (assoc looked-up-flag :count 0)
+                    {:id id :kind (kind-of id) :label (subs id (inc (.indexOf ^String id ":"))) :count 0}))]
     (->> (concat present absent)
          (sort-by (juxt (comp order :kind) :label))
          vec)))
@@ -60,12 +81,22 @@
 (s/def ::id string?)
 (s/def ::label string?)
 (s/def ::kind (set kinds))
+(s/def ::count nat-int?)
 (s/def ::tag (s/keys :req-un [::id ::kind ::label]))
 
 (s/fdef tags
   :args (s/cat :mac string? :attrs (s/nilable map?) :opts map?)
   :ret  (s/coll-of ::tag :kind vector?))
 
+(s/fdef flags
+  :args (s/cat :device map?)
+  :ret  (s/coll-of ::tag :kind vector?))
+
 (s/fdef matches?
   :args (s/cat :selected (s/coll-of string?) :device-tags (s/coll-of ::tag))
   :ret  boolean?)
+
+(s/fdef facets
+  :args (s/cat :devices (s/coll-of (s/keys :opt-un [::tags])) :selected (s/coll-of string?))
+  :ret  (s/coll-of (s/keys :req-un [::id ::kind ::label ::count]) :kind vector?))
+(s/def ::tags (s/coll-of ::tag))

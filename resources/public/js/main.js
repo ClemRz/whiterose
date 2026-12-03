@@ -14,13 +14,35 @@ function writePref(key, value) {
   try { window.localStorage.setItem(key, value); } catch { /* private mode: not remembered */ }
 }
 
+// The text filter (q) is in the URL and filters cards on the server. Typing
+// hides rows at once, writes q to the address bar, then (after a pause)
+// fetches the view so its links, tags and rows follow.
+const FILTER_DELAY_MS = 400;
+let filterTimer = null;
+
+const urlQuery = () => new URLSearchParams(window.location.search).get('q') || '';
+
 function applyFilter() {
   const input = document.getElementById('filter');
+  // Navigation patches leave the input alone: show the URL's q unless typing.
+  if (input && document.activeElement !== input && input.value.trim() !== urlQuery()) input.value = urlQuery();
   const q = (input ? input.value : '').trim().toLowerCase();
-  document.querySelectorAll('#devices .card').forEach(card => {
-    card.hidden = !!q && !(card.dataset.filter || '').includes(q);
+  document.querySelectorAll('#devices .row').forEach(row => {
+    row.hidden = !!q && !(row.dataset.filter || '').includes(q);
   });
   redrawAll();
+}
+
+function onFilterInput(e) {
+  if (!(e.target instanceof HTMLInputElement) || e.target.id !== 'filter') return;
+  applyFilter();
+  const params = new URLSearchParams(window.location.search);
+  const q = e.target.value.trim();
+  if (q) params.set('q', q); else params.delete('q');
+  const search = params.toString() ? '?' + params.toString() : '';
+  history.replaceState(null, '', '/' + search);
+  clearTimeout(filterTimer);
+  filterTimer = setTimeout(() => navigate(currentQuery(), 'none'), FILTER_DELAY_MS);
 }
 
 function applyScale(mode) {
@@ -40,24 +62,28 @@ async function fetchNow(button) {
       const s = await (await fetch('/ingest')).json();
       if (!s['running?']) break;
     }
-  } finally {
+  } catch {
+    // The view patch below cannot arrive either: say so in the freshness line.
     button.disabled = false;
-    navigate(currentQuery(), 'none');
+    if (status) status.textContent = 'Fetch now failed: whiterose did not answer. Try again in a moment.';
+    return;
   }
+  button.disabled = false;
+  navigate(currentQuery(), 'none');
 }
 
 installCharts();
 installNavigation();
 installDomainTip();
 
-document.getElementById('filter')?.addEventListener('input', applyFilter);
+document.addEventListener('input', onFilterInput);
 document.querySelectorAll('[data-scale]').forEach(b => b.addEventListener('click', () => {
   applyScale(b.dataset.scale);
   writePref(SCALE_KEY, b.dataset.scale);
 }));
 document.getElementById('fetch-now')?.addEventListener('click', e => fetchNow(e.currentTarget));
 
-// #view is morphed by navigation patches: re-apply the filter to new cards and
+// #view is morphed by navigation patches: re-apply the filter to new rows and
 // redraw when the time axis changes.
 new MutationObserver(applyFilter).observe(document.querySelector('main'), {
   childList: true, subtree: true,

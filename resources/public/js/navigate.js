@@ -1,12 +1,25 @@
 // Navigation: the address bar is the whole view state.
 //
 // Every control in #view is a plain link (or a GET form) so the page works
-// without JavaScript. This module turns them into in-place updates: it writes
+// without JavaScript; forms carry the rest of the view as hidden inputs. This module turns them into in-place updates: it writes
 // the address bar (push or replace), then dispatches `wr-navigate` on <body>,
 // whose Datastar expression fetches /view for that query and patches #view.
 // Back and Forward re-dispatch for the address bar's query without writing it.
 
 export const NAVIGATE_EVENT = 'wr-navigate';
+
+// While a view is on its way, #view is aria-busy (CSS dims it after a short
+// delay, so a quick patch never flickers). The patch morphs #view to the
+// server's markup, which has no aria-busy; the timer clears it if none comes.
+const BUSY_MAX_MS = 10000;
+let busyTimer = 0;
+function markBusy() {
+  const v = document.getElementById('view');
+  if (!v) return;
+  v.setAttribute('aria-busy', 'true');
+  clearTimeout(busyTimer);
+  busyTimer = setTimeout(() => v.removeAttribute('aria-busy'), BUSY_MAX_MS);
+}
 
 /** Show the view for query string `q` ('' or '?day=...'). mode: 'push' | 'replace' | 'none'. */
 export function navigate(q, mode = 'push') {
@@ -14,6 +27,7 @@ export function navigate(q, mode = 'push') {
   const current = window.location.pathname + window.location.search;
   if (mode === 'push' && url !== current) history.pushState(null, '', url);
   else if (mode === 'replace') history.replaceState(null, '', url);
+  markBusy();
   document.body.dispatchEvent(new CustomEvent(NAVIGATE_EVENT, {detail: {q: q || ''}}));
 }
 
@@ -30,11 +44,30 @@ function onClick(e) {
   navigate(new URL(a.href, window.location.href).search);
 }
 
+/** The query string a GET `form` submits, without empty fields; `q` is the address bar's (typing writes it there first). */
+function formQuery(form) {
+  const params = new URLSearchParams();
+  for (const [k, v] of new FormData(form)) {
+    if (k !== 'q' && typeof v === 'string' && v.trim() !== '') params.append(k, v);
+  }
+  const q = form.elements.namedItem('q') ? form.elements.namedItem('q').value.trim()
+                                         : new URLSearchParams(window.location.search).get('q');
+  if (q) params.append('q', q);
+  const s = params.toString();
+  return s ? '?' + s : '';
+}
+
 function onDateChange(e) {
   const input = e.target;
-  if (!(input instanceof HTMLInputElement) || input.name !== 'day' || !input.value) return;
-  const open = new URLSearchParams(window.location.search).get('open');
-  navigate('?day=' + encodeURIComponent(input.value) + (open ? '&open=' + encodeURIComponent(open) : ''));
+  if (!(input instanceof HTMLInputElement) || input.name !== 'day' || !input.value || !input.form) return;
+  navigate(formQuery(input.form));
+}
+
+function onSubmit(e) {
+  const form = e.target;
+  if (!(form instanceof HTMLFormElement) || !form.hasAttribute('data-nav')) return;
+  e.preventDefault();
+  navigate(formQuery(form));
 }
 
 /** Click the #view link matching `selector`, if it exists. */
@@ -59,6 +92,7 @@ function isLive() {
 export function install() {
   document.addEventListener('click', onClick);
   document.addEventListener('change', onDateChange);
+  document.addEventListener('submit', onSubmit);
   document.addEventListener('keydown', onKey);
   window.addEventListener('popstate', () => navigate(currentQuery(), 'none'));
   // Keep the rolling view current while it is on screen.

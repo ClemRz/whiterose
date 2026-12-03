@@ -7,11 +7,12 @@
 
 (deftest tags-of-a-device
   (is (= [{:id "network:home_iot" :kind :network :label "home_iot"}
-          {:id "group:616891162" :kind :group :label "IoT"}
+          {:id "group:616891162" :kind :group :label "IoT" :from-settings? true}
           {:id "deco:Library" :kind :deco :label "Library" :last-seen 100.0}
-          {:id "isolated:yes" :kind :isolated :label "Isolated"}]
+          {:id "isolated:yes" :kind :isolated :label "Isolated" :from-settings? true}]
          (tags/tags ac attrs {:group-names {"616891162" "IoT"} :isolated #{ac}})))
-  (is (= "#616891162" (:label (second (tags/tags ac attrs {})))) "an unnamed group shows its id")
+  (is (= {:id "group:616891162" :kind :group :label "#616891162"} (second (tags/tags ac attrs {})))
+      "an unnamed group shows its id, which the Deco reported: not from settings")
   (is (= [] (tags/tags ac nil {}))))
 
 (deftest filter-is-or-within-a-kind-and-across-kinds
@@ -33,3 +34,16 @@
   (is (= [{:id "deco:Den" :kind :deco :label "Den" :count 0}]
          (tags/facets [] ["deco:Den"]))
       "a selected tag no device has stays visible"))
+
+(deftest the-looked-up-flag-is-a-tag-of-the-window
+  (is (= [tags/looked-up-flag] (tags/flags {:looked-up [{:from "a" :ip "192.168.1.2"}]})))
+  (is (= [] (tags/flags {:looked-up []})))
+  (let [flagged [{:id "network:a" :kind :network :label "a"} tags/looked-up-flag]]
+    (is (tags/matches? ["flag:looked-up"] flagged))
+    (is (not (tags/matches? ["flag:looked-up"] [{:id "network:a" :kind :network :label "a"}])))
+    (is (= [(assoc tags/looked-up-flag :count 1)
+            {:id "network:a" :kind :network :label "a" :count 2}]
+           (tags/facets [{:tags flagged} {:tags [{:id "network:a" :kind :network :label "a"}]}] []))
+        "flags come first"))
+  (is (= [(assoc tags/looked-up-flag :count 0)] (tags/facets [] ["flag:looked-up"]))
+      "a selected flag no device has keeps its label"))

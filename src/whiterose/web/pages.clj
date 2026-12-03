@@ -1,13 +1,23 @@
 (ns whiterose.web.pages
   "Hiccup for the page and the `#view` region that navigation patches.
 
+  The page reads as a drum record: one shared time axis, then one row per
+  device, its name, addresses and tags in a fixed left column and its trace across
+  the rest, with red-pen picks (`whiterose.device-picks`) on the moments
+  worth a look.
+
   The page works without JavaScript (every control is a link or a GET form);
   with it, `js/navigate.js` turns those into Datastar requests that patch
-  `#view` in place and keep the browser history in step."
+  `#view` (and the header's `#status`) in place and keep the browser history
+  in step."
   (:require [clojure.string :as str]
             [hiccup2.core :as h]
             [jsonista.core :as json]
+            [whiterose.device-picks :as device-picks]
+            [whiterose.device-series :as device-series]
             [whiterose.device-tags :as device-tags]
+            [whiterose.lan-lookups :as lan-lookups]
+            [whiterose.mac :as mac]
             [whiterose.view-range :as vr])
   (:import (java.time Instant ZoneId ZonedDateTime)
            (java.time.format DateTimeFormatter)))
@@ -21,47 +31,49 @@
 (defn- fmt-num [n] (format "%,d" (long n)))
 
 (def ^:private short-dt (DateTimeFormatter/ofPattern "MMM d HH:mm"))
+(def ^:private short-day (DateTimeFormatter/ofPattern "MMM d"))
 
 (defn- fmt-time [^ZoneId zone epoch]
   (when epoch
     (.format short-dt (ZonedDateTime/ofInstant (Instant/ofEpochSecond (long epoch)) zone))))
 
+(defn- plural [n word] (str (fmt-num n) " " word (when-not (= 1 n) "s")))
+
+(defn- hidden-inputs
+  "Hidden inputs carrying `params` (see `whiterose.view-range/query-pairs`)
+  through a GET form."
+  [params]
+  (for [[k value] (vr/query-pairs params)]
+    [:input {:type "hidden" :name k :value value}]))
+
 (defn- nav-link
-  "An `<a>` to `/` + `query`, disabled-looking when `query` is nil."
+  "An `<a>` to `/` + `query`, or a disabled, non-link control when `query`
+  is nil."
   [query label attrs]
   (if query
     [:a.btn (merge {:href (str "/" query) :data-nav ""} attrs) label]
-    [:span.btn.disabled (merge {:aria-disabled "true"} attrs) label]))
+    [:span.btn.disabled (merge {:aria-disabled "true"} (dissoc attrs :title)) label]))
 
-(defn- toolbar
-  [{:keys [mode day today zoomed?] :as v} zone]
-  (let [links (vr/links v)]
-    [:nav.toolbar {:aria-label "Time range"}
-     (nav-link (:prev-day links) "◀" {:title "Previous day" :aria-label "Previous day"})
-     [:form.day {:method "get" :action "/"}
-      [:input {:type "date" :name "day" :value (str day) :max (str today) :aria-label "Day"}]
-      (when (:open v) [:input {:type "hidden" :name "open" :value (:open v)}])
-      [:noscript [:button.btn {:type "submit"} "Go"]]]
-     (nav-link (:next-day links) "▶" {:title "Next day" :aria-label "Next day"})
-     [:a.btn (cond-> {:href (str "/" (:last-24h links)) :data-nav ""} (= :last24 mode) (assoc :aria-current "true")) "Last 24 h"]
-     [:span.range (vr/range-label zone (:from v) (:to v))]
-     (when zoomed?
-       (list (nav-link (:zoom-out links) "Zoom out" {:title "Zoom out (or double-click a chart)"})
-             (nav-link (:reset links) "Reset zoom" {:title "Back to the whole range"})))
-     [:span.hint "Drag on a chart to zoom · double-click to zoom out"]]))
+(def ^:private arrow-left
+  [:svg.icon {:viewBox "0 0 16 16" :aria-hidden "true" :focusable "false"} [:path {:d "M10 3 5 8l5 5"}]])
 
-(defn- status-line
-  [{:keys [coverage ingest]} zone]
-  (let [{:keys [fetched-from fetched-until]} coverage
-        {:keys [running? last-error]} ingest]
-    [:span#status.status
-     (str/join " · "
-               (cond-> []
-                 fetched-from  (conj (str "history since " (fmt-time zone fetched-from)))
-                 fetched-until (conj (str "fetched up to " (fmt-time zone fetched-until)))
-                 (nil? fetched-until) (conj "nothing fetched yet")
-                 running?      (conj "fetching…")
-                 last-error    (conj (str "last fetch failed: " last-error))))]))
+(def ^:private arrow-right
+  [:svg.icon {:viewBox "0 0 16 16" :aria-hidden "true" :focusable "false"} [:path {:d "m6 3 5 5-5 5"}]])
+
+(defn- caret
+  "The disclosure caret, pointing down; `up?` points it up. A `<details>`
+  summary uses it down and CSS turns it when open."
+  [up?]
+  [:svg.icon.caret {:viewBox "0 0 16 16" :aria-hidden "true" :focusable "false"}
+   [:path {:d (if up? "m4 10 4-4 4 4" "m4 6 4 4 4-4")}]])
+
+(defn- legend []
+  [:span.legend {:aria-label "Bar colors"}
+   [:span.key [:i.swatch.blocked] "blocked"]
+   [:span.key [:i.swatch.allowed] "allowed"]
+   [:span.key {:title "Other: errors, no answer"} [:i.swatch.other] "other" [:span.wide " (errors, no answer)"]]
+   [:span.key {:title "Not fetched from Pi-hole yet, or before whiterose's history starts"}
+    [:i.swatch.nodata] "not fetched"]])
 
 (defn- blocked-share
   "\"12 blocked (3.4%)\", or nil when nothing was blocked."
@@ -69,28 +81,92 @@
   (when (pos? blocked)
     (format "%s blocked (%.1f%%)" (fmt-num blocked) (* 100.0 (/ blocked total)))))
 
-(defn- legend []
-  [:span.legend {:aria-label "Bar colors"}
-   [:span.key [:i.swatch.allowed] "allowed"]
-   [:span.key [:i.swatch.blocked] "blocked"]
-   [:span.key [:i.swatch.other] "other (errors, no answer)"]])
+(defn- toolbar
+  [{:keys [mode day today zoomed?] :as v} devices {:keys [zone coverage]}]
+  (let [links (vr/links v)
+        prev  (.minusDays ^java.time.LocalDate day 1)
+        live? (= :last24 mode)]
+    [:nav.toolbar {:aria-label "Time range"}
+     [:div.when
+      (nav-link (when-not (vr/before-history? prev zone (:fetched-from coverage)) (:prev-day links))
+                arrow-left {:title "Previous day" :aria-label "Previous day"})
+      [:form.day {:method "get" :action "/"}
+       [:input {:type "date" :name "day" :value (str day) :max (str today) :aria-label "Day"}]
+       (hidden-inputs (vr/day-form-params v))
+       [:noscript [:button.btn {:type "submit"} "Go"]]]
+      (nav-link (:next-day links) arrow-right {:title "Next day" :aria-label "Next day"})
+      [:a {:class    (str "btn" (when live? (if zoomed? " within" " on")))
+           :href     (str "/" (:last-24h links))
+           :data-nav ""
+           :aria-current (when (and live? (not zoomed?)) "true")
+           :title    (when (and live? zoomed?) "Zoomed inside the last 24 h: back to all of it")}
+       "Last 24 h"]
+      [:span.range (vr/range-label zone (:from v) (:to v))]
+      (when zoomed?
+        (list (nav-link (:zoom-out links) "Zoom out" {:title "Zoom out (or double-click a trace)"})
+              (nav-link (:reset links) "Reset zoom" {:title "Back to the whole range"})))]
+     (when (seq devices) (legend))]))
 
-(defn- plural [n word] (str (fmt-num n) " " word (when-not (= 1 n) "s")))
+(defn- nbsp
+  "`s` with no-break spaces, so a date and time never break apart."
+  [s]
+  (str/replace s " " " "))
+
+(defn status-line
+  "The header's freshness line (`#status`), patched with every view."
+  [{:keys [coverage ingest]} zone]
+  (let [{:keys [fetched-from fetched-until]} coverage
+        {:keys [running? last-error]} ingest]
+    [:p#status.status {:role "status"}
+     (interpose " · "
+                (cond-> []
+                  fetched-until (conj (list [:span.wide "fetched "] "up to " (nbsp (fmt-time zone fetched-until))))
+                  fetched-from  (conj (list [:span.wide "history "] "since " (nbsp (fmt-time zone fetched-from))))
+                  (nil? fetched-until) (conj "nothing fetched yet")
+                  running?      (conj "fetching…")
+                  last-error    (conj (str "last fetch failed: " last-error))))]))
+
+(defn- limits
+  "What whiterose cannot see, from PRODUCT.md's limits, behind a disclosure."
+  []
+  [:details.limits
+   [:summary (caret false) "What whiterose can't see"]
+   [:ul
+    [:li "Devices with hard-coded DNS servers bypass Pi-hole: their lookups never reach it, so they never appear here."]
+    [:li "Phones and computers that use a private, rotating MAC address reappear as a new device each time the address changes."]
+    [:li "Deco group names and Device Isolation come from whiterose's settings, not from the Deco: its local API does not report them."]
+    [:li "\"Looked up\" means a device asked for another home device's name: intent, not traffic."]
+    [:li "When no IP history covers a moment, the device behind an address is a best guess, marked \"(probably)\"."]
+    [:li "Periods not fetched from Pi-hole are hatched on the traces, never drawn as zero."]
+    [:li "Red marks are picks, not verdicts: the first lookup of another home device, a minute far busier than the device's usual one, and a short burst far above the page's usual peak."]]])
+
+(defn- domain-items
+  "The `<li>`s of a verdict's domains."
+  [domains]
+  (for [{:keys [domain] n :count} domains]
+    [:li [:span.domain {:tabindex "0"} domain] [:span.n (fmt-num n)]]))
 
 (defn- domain-list
-  "One verdict's column of a breakdown."
+  "One verdict's column of a breakdown. Reverse lookups (address to name)
+  fold into one expandable line."
   [verdict title {:keys [domains requests] n-domains :count}]
-  (let [listed (count domains)]
+  (let [listed             (count domains)
+        {rev true named false} (group-by #(lan-lookups/reverse-lookup? (:domain %)) domains)]
     [:div.domains
      [:h3 [:i {:class (str "swatch " verdict)}] title
-      [:span.count (str " · " (plural n-domains "domain") " · " (plural requests "request"))]]
+      [:span.count (str " · " (plural n-domains "domain") " · " (plural requests "lookup"))]]
      (if (seq domains)
-       [:ol (for [{:keys [domain] n :count} domains]
-              [:li [:span.domain {:tabindex "0"} domain] [:span.n (fmt-num n)]])]
+       [:ol (domain-items named)
+        (when (seq rev)
+          [:li.reverse
+           [:details
+            [:summary [:span (caret false) (str "Reverse lookups (address → name) · " (fmt-num (count rev)))]
+             [:span.n (fmt-num (reduce + (map :count rev)))]]
+            [:ol (domain-items rev)]]])]
        [:p.none "None."])
      (when (> n-domains listed)
        [:p.more (str "and " (plural (- n-domains listed) "more domain") ", "
-                     (plural (- requests (reduce + (map :count domains))) "request"))])]))
+                     (plural (- requests (reduce + (map :count domains))) "lookup"))])]))
 
 (def ^:private hm (DateTimeFormatter/ofPattern "HH:mm"))
 
@@ -107,15 +183,16 @@
 
 (defn- lan-list
   "One direction of a device's home-network lookups: `side` is :to (devices it
-  looked up) or :from (devices that looked it up)."
-  [title edges side zone]
+  looked up) or :from (devices that looked it up). With `all-approximate?`,
+  the rows leave out their own \"(probably)\": a note above says it once."
+  [title edges side zone all-approximate?]
   [:div.domains
    [:h3 title [:span.count (str " · " (plural (count edges) "device"))]]
    (if (seq edges)
      [:ol (for [{:keys [ip count first last] :as e} edges
                 :let [who (get e (if (= side :to) :to-name :from-name))]]
             [:li [:span.who (or who "Unknown device")
-                  (when (and who (:approximate? e))
+                  (when (and who (:approximate? e) (not all-approximate?))
                     [:span.ip {:title "No IP history covers that moment: the device that used this address closest in time"}
                      " (probably)"])
                   [:span.ip (str " " ip)]]
@@ -123,12 +200,29 @@
               (str (when-text zone first last) " · " (fmt-num count) "×")]])]
      [:p.none "None."])])
 
+(defn- lan-section
+  [looked-up looked-up-by zone]
+  (let [edges   (concat looked-up looked-up-by)
+        named   (filter #(or (:to-name %) (:from-name %)) edges)
+        approx? (and (seq named) (every? :approximate? named))]
+    (if (empty? edges)
+      [:p.lan-none "No home devices looked up by or looking up this device in this window."]
+      [:div.lan-lookups
+       (when approx?
+         [:p.note "(approximate) No IP history covers these moments: each name is the device that used the address closest in time."])
+       [:div.lists
+        (lan-list "Home devices it looked up" looked-up :to zone approx?)
+        (lan-list "Looked up by" looked-up-by :from zone approx?)]
+       [:p.note "Lookups of home addresses (who is 192.168.x.y?) other than its own: a device reaching
+                for another one, or mapping the network. Intent, not traffic."]])))
+
 (defn- breakdown-panel
   [{:keys [domains log-from from to looked-up looked-up-by]} v zone]
   [:div.breakdown
    (when (:sel v)
      [:p.selection
-      [:span (str "Bar " (when-text zone from (- to 60)) (when (> (- to from) 60) (str " (" (quot (- to from) 60) " min)"))
+      [:span (str "Bar " (when-text zone from (if (> (- to from) 60) to from))
+                  (when (> (- to from) 60) (str " (" (quot (- to from) 60) " min)"))
                   " only")]
       [:a.btn.clear {:href (str "/" (:unsel (vr/links v))) :data-nav ""} "Whole window"]])
    (when (and log-from (< from log-from))
@@ -137,11 +231,7 @@
    [:div.lists
     (domain-list "blocked" "Blocked" (:blocked domains))
     (domain-list "allowed" "Allowed" (:allowed domains))]
-   [:div.lists.lan
-    (lan-list "Home devices it looked up" looked-up :to zone)
-    (lan-list "Looked up by" looked-up-by :from zone)]
-   [:p.note "Reverse lookups of home addresses (who is 192.168.x.y?) other than its own: a device reaching
-            for another one, or mapping the network. Intent, not traffic."]])
+   (lan-section looked-up looked-up-by zone)])
 
 (def ^:private stale-seconds
   "A Deco unit last seen longer ago than this is shown as the last one."
@@ -150,7 +240,7 @@
 (defn- pill
   "A tag as a link that adds it to the filter, or removes it when selected.
   With `n`, the number of devices that have it."
-  [v {:keys [id kind label last-seen]} {:keys [now zone n]}]
+  [v {:keys [id kind label last-seen from-settings?]} {:keys [now zone n]}]
   (let [on?    (contains? (:tags v) id)
         stale? (and last-seen now (> (- now last-seen) stale-seconds))
         prefix (device-tags/kind-label kind)]
@@ -159,100 +249,163 @@
          :data-nav ""
          :title    (str (if on? "Stop filtering on " "Show only devices with ")
                         (if prefix (str prefix " " label) label)
-                        (when stale? (str " (last connected " (fmt-time zone last-seen) ")")))}
+                        (when (= :flag kind) " in this window")
+                        (when stale? (str " (last connected " (fmt-time zone last-seen) ")"))
+                        (when from-settings?
+                          (str ". " (if (= :isolated kind) "Isolation" "The group name")
+                               " comes from whiterose's settings: the Deco's local API does not report it.")))}
      (when prefix [:span.kind prefix])
      label
      (when stale? [:span.kind "last"])
+     (when from-settings? [:span.kind "settings"])
      (when n [:span.n (fmt-num n)])]))
 
-(defn- tag-bar
-  "Every tag of the view's devices, to filter on, and a way to clear the filter."
-  [v facets]
-  (when (seq facets)
-    [:nav.tagbar {:aria-label "Filter by tag"}
-     (for [f facets] (pill v f {:n (:count f)}))
-     (when (seq (:tags v))
-       [:a.btn.clear {:href (str "/" (vr/untagged-query v)) :data-nav ""} "Clear tags"])]))
+(defn- text-filter
+  "The text filter: a GET form for `q` that keeps the rest of the view. The
+  input is left alone by navigation patches, so typing is never disturbed."
+  [{:keys [q] :as v}]
+  [:form.filter {:method "get" :action "/" :role "search" :data-nav ""}
+   (hidden-inputs (vr/filter-form-params v))
+   [:input#filter {:type "search" :name "q" :value q :maxlength vr/max-query-length
+                   :placeholder "Filter by name, MAC or IP" :aria-label "Filter devices by name, MAC or IP"
+                   :autocomplete "off" :data-ignore-morph ""}]
+   [:noscript [:button.btn {:type "submit"} "Filter"]]
+   (when q
+     [:a.btn.clear {:href (str "/" (vr/unfiltered-query v)) :data-nav ""} "Clear filter"])])
 
-(defn- device-card
-  [{:keys [key name named? mac vendor ips total blocked peak bars tags looked-up]} per v
-   {:keys [breakdown zone now]}]
-  (let [share (blocked-share blocked total)
-        open? (= key (:key breakdown))
-        panel (str "domains-" (str/replace key #"[^0-9A-Za-z]" "-"))]
-    [:section.card {:data-filter (str/lower-case (str/join " " (remove nil? (concat [name mac vendor] ips (map :label tags)))))}
-     [:div.head
-      [:div.name name (when-not named? [:span.tag "no nickname"])
+(defn- tag-bar
+  "The text filter, then every tag of the view's devices to filter on (the
+  window's flags first), a way to clear the tag filter, and the limits."
+  [v facets]
+  [:div.tagbar
+   (text-filter v)
+   [:nav.tags {:aria-label "Filter by tag"}
+    (for [f facets] (pill v f {:n (:count f)}))
+    (when (seq (:tags v))
+      [:a.btn.clear {:href (str "/" (vr/untagged-query v)) :data-nav ""} "Clear tags"])]
+   (limits)])
+
+(def ^:private private-mac-note
+  (str "Private address: may reappear as a new device. This MAC address is locally administered "
+       "(a private Wi-Fi address); phones and computers can rotate it."))
+
+(defn- sub-line
+  "MAC · vendor · IPs in mono, the vendor left out when it is already the
+  name, then the private-address marker."
+  [{:keys [name mac vendor ips]}]
+  [:p.sub
+   (interpose " · "
+              (remove nil? [(when mac [:span.mac mac])
+                            (when (and (not (str/blank? vendor)) (not (str/includes? name vendor)))
+                              [:span.vendor vendor])
+                            (when (seq ips) [:span.ips (str/join ", " ips)])]))
+   (when (and mac (mac/randomized? mac))
+     [:span.private {:title private-mac-note}
+      " · private" [:span.vh (str ": " private-mac-note)]])])
+
+(defn- dom-id [prefix key] (str prefix (str/replace key #"[^0-9A-Za-z]" "-")))
+
+(defn- device-row
+  [{:keys [key name named? total blocked bars tags looked-up minutes] :as device} v
+   {:keys [breakdown zone now peak-median]}]
+  (let [share   (blocked-share blocked total)
+        picks   (device-picks/picks device zone peak-median)
+        ;; The trace's figures: its accessible label, and its text without JavaScript.
+        figures (str (plural total "lookup") (when share (str ", " share))
+                     ;; A peak pick says the peak itself, with its time.
+                     (when-not (some #(= :peak (:kind %)) picks)
+                       (str ", peak " (fmt-num (:peak minutes 0)) "/min"))
+                     (when (seq picks) (str "; " (str/join "; " (map :label picks)))))
+        open?   (= key (:key breakdown))
+        panel   (dom-id "domains-" key)
+        n-home  (device-picks/home-devices looked-up)
+        deco    (remove #(= :flag (:kind %)) tags)]
+    [:section.row {:id (dom-id "device-" key) :data-filter (device-series/search-text device)
+                   :class (when open? "open")}
+     [:div.lead
+      [:div.title
+       [:h2.name {:title (if named? name (str name " (no nickname in the Deco)"))} name]
        [:a.btn.toggle {:href          (str "/" (if open? (:close (vr/links v)) (vr/open-query v key)))
                        :data-nav      ""
                        :aria-expanded (str open?)
                        :aria-controls panel
                        :title         "Blocked and allowed domains in this time window"}
-        (if open? "Domains ▴" "Domains ▾")]]
-      [:div.stats (str/join " · " (remove nil? [(str (fmt-num total) " requests") share
-                                               (str "peak " (fmt-num peak) per)]))]]
-     [:div.sub (str/join " · " (remove str/blank? (concat [mac vendor] [(str/join ", " ips)])))]
-     (when (or (seq tags) (seq looked-up))
-       [:div.pills
-        (for [t tags] (pill v t {:now now :zone zone}))
-        (when (seq looked-up)
-          [:a.pill.lan {:href     (str "/" (vr/open-query v key))
-                        :data-nav ""
-                        :title    "It asked for the names of other home devices' addresses in this window"}
-           [:span.kind "Looked up"] (plural (count looked-up) "home device")])])
-     [:wr-chart {:data-device  key
-                 :data-blocked (str/join "," (:blocked bars))
-                 :data-allowed (str/join "," (:allowed bars))
-                 :data-other   (str/join "," (:other bars))
-                 :data-peak    peak
-                 :role         "img"
-                 :aria-label   (str name ": " total " requests" (when share (str ", " share))
-                                    ", peak " peak per)}]
+        "Domains" (caret open?)]]
+      (sub-line device)
+      (when (or (seq deco) (seq looked-up))
+        [:div.pills
+         (when (seq looked-up)
+           [:a.pill.lan {:href     (str "/" (vr/open-query v key))
+                         :data-nav ""
+                         :title    "It asked for the names of other home devices' addresses in this window: open its lookups"}
+            (str "Looked up " (plural n-home "home device"))])
+         (for [t deco] (pill v t {:now now :zone zone}))])]
+     [:wr-chart (cond-> {:data-device  key
+                         :data-blocked (str/join "," (:blocked bars))
+                         :data-allowed (str/join "," (:allowed bars))
+                         :data-other   (str/join "," (:other bars))
+                         :data-peak    (:peak device)
+                         :role         "group"
+                         :tabindex     "0"
+                         :aria-label   (str name ": " figures)}
+                  (seq picks) (assoc :data-picks (device-picks/encode picks)))
+      [:span.trace-text figures]]
      (when open?
-       [:div {:id panel} (breakdown-panel breakdown v zone)])]))
+       [:div.panel {:id panel} (breakdown-panel breakdown v zone)])]))
+
+(defn- empty-message
+  "Why the view has no device, and where to go when it is outside the
+  history."
+  [{:keys [from to q tags] :as v} {:keys [zone coverage]}]
+  (let [{:keys [fetched-from fetched-until]} coverage
+        start-day (when fetched-from (vr/today zone fetched-from))]
+    [:div.empty
+     (cond
+       (and q (seq tags)) [:p (str "No device with these tags matches “" q "” in this period.")]
+       q                  [:p (str "No device matches “" q "” in this period.")]
+       (seq tags)         [:p "No device has these tags in this period."]
+       (nil? fetched-from) [:p "No history fetched for this period: whiterose fetches from Pi-hole every 5 minutes, or now with Fetch now."]
+       (<= to fetched-from)
+       [:p (str "whiterose's history starts on " (fmt-time zone fetched-from) ". ")
+        [:a {:href (str "/" (vr/query-string (assoc (vr/day-form-params v) :day start-day))) :data-nav ""}
+         (str "Go to " (.format short-day start-day))]]
+       (and fetched-until (>= from fetched-until))
+       [:p (str "Nothing fetched after " (fmt-time zone fetched-until) " yet.")]
+       :else [:p "No lookups in this period."])]))
 
 (defn view-region
   "The `#view` region for view `v` and its `devices` (from
-  `whiterose.device-series/series`), with ingest `status` and `coverage`."
+  `whiterose.device-series/series`, with tags and home-network lookups)."
   [{:keys [from to bucket zoomed?] :as v} devices {:keys [zone] :as ctx}]
-  (let [per        (if (= 60 bucket) "/min" (str "/" (quot bucket 60) " min"))
-        total      (reduce + (map :total devices))
-        blocked    (reduce + (map :blocked devices))
-        {:keys [fetched-from fetched-until]} (:coverage ctx)]
-    [:div#view {:data-from    from
-                :data-to      to
-                :data-bucket  bucket
-                :data-zone    (str zone)
-                :data-zoomed  (str zoomed?)
-                :data-self    (:self (vr/links v))
-                :data-zoom-base (vr/zoom-prefix v)
-                :data-pick-base (vr/pick-prefix v)
-                :data-sel-from  (first (:sel v))
-                :data-sel-to    (second (:sel v))
-                :data-covered-from  (some-> fetched-from long)
-                :data-covered-until (some-> fetched-until long)
-                :data-ticks   (json/write-value-as-string (vr/ticks zone from to))}
-     (toolbar v zone)
-     [:p.meta
-      [:span (str/join " · " (remove nil? [(str (fmt-num total) " requests") (blocked-share blocked total)
-                                            (str (count devices) " devices")
-                                            (str "one bar per " (if (= 60 bucket) "minute" (str (quot bucket 60) " minutes")))]))]
-      (legend)
-      (status-line ctx zone)]
+  (let [{:keys [fetched-from fetched-until]} (:coverage ctx)
+        ticks (json/write-value-as-string (vr/ticks zone from to))
+        axis  {:data-from from :data-to to :data-bucket bucket :data-zone (str zone) :data-ticks ticks}]
+    [:div#view (merge axis
+                      {:data-zoomed  (str zoomed?)
+                       :data-self    (:self (vr/links v))
+                       :data-zoom-base (vr/zoom-prefix v)
+                       :data-pick-base (vr/pick-prefix v)
+                       :data-sel-from  (first (:sel v))
+                       :data-sel-to    (second (:sel v))
+                       :data-covered-from  (some-> fetched-from long)
+                       :data-covered-until (some-> fetched-until long)})
+     (toolbar v devices ctx)
      (tag-bar v (:facets ctx))
      (if (seq devices)
-       (into [:div#devices] (map #(device-card % per v ctx)) devices)
-       [:p.empty (cond
-                   (seq (:tags v)) "No device has these tags in this period."
-                   (and fetched-from (< from fetched-until) (> to fetched-from)) "No requests in this period."
-                   :else "No history fetched for this period.")])]))
+       [:div#devices.record
+        [:div.axis-row
+         [:p.axis-lead "Drag a trace to zoom · click a bar for its domains"]
+         [:wr-axis (assoc axis :aria-hidden "true")]]
+        (map #(device-row % v ctx) devices)]
+       (empty-message v ctx))]))
 
 (defn- module [src nonce]
   [:script {:type "module" :src src :nonce nonce}])
 
 (defn page
-  "The full HTML document around the `#view` region."
-  [view-hiccup {:keys [nonce]}]
+  "The full HTML document around the `#view` region, with the header's
+  freshness line `status`."
+  [view-hiccup {:keys [nonce status]}]
   (str "<!DOCTYPE html>\n"
        (h/html
         [:html {:lang "en"}
@@ -262,19 +415,20 @@
           [:meta {:name "color-scheme" :content "light dark"}]
           [:title "whiterose · DNS by device"]
           [:link {:rel "icon" :href "/favicon.svg" :type "image/svg+xml"}]
+          [:link {:rel "preload" :href "/fonts/archivo-latin.woff2" :as "font" :type "font/woff2" :crossorigin ""}]
           [:link {:rel "stylesheet" :href "/app.css"}]
           (module "/datastar.js" nonce)
           (module "/js/main.js" nonce)]
          [:body {"data-on:wr-navigate" navigate-bridge}
           [:main
            [:header.top
-            [:div
+            [:div.brand
              [:h1 "whiterose"]
-             [:p.tagline "DNS requests per device, per minute"]]
-            [:div.controls
-             [:input#filter {:type "search" :placeholder "Filter by name, MAC or IP" :aria-label "Filter devices"}]
+             [:p.tagline "DNS lookups per device, per minute"]]
+            status
+            [:div.controls.needs-js
              [:div.seg {:role "group" :aria-label "Y scale"}
-              [:button {:type "button" :data-scale "own" :aria-pressed "true"} "Scale per device"]
+              [:button {:type "button" :data-scale "own" :aria-pressed "true"} [:span.wide "Scale per device"] [:span.narrow "Own scale"]]
               [:button {:type "button" :data-scale "shared" :aria-pressed "false"} "Shared scale"]]
              [:button#fetch-now.btn {:type "button" :title "Fetch new lookups from Pi-hole now"} "Fetch now"]]]
            view-hiccup]

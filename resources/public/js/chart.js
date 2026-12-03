@@ -1,72 +1,182 @@
-// <wr-chart data-blocked="0,2,.." data-allowed="3,0,.." data-other="0,0,.." data-peak="12">:
-// one device's bars, stacked by verdict (blocked at the baseline, so the
-// blocked share reads against a common base from bar to bar).
+// <wr-chart data-blocked="0,2,.." data-allowed="3,0,.." data-other="0,0,.." data-peak="12"
+//           data-picks="unixSeconds|kind|label;...">:
+// one device's trace, a row of bars stacked by verdict (blocked at the
+// baseline, so the blocked share reads against a common base from bar to bar),
+// with red-pen picks marking events. <wr-axis> draws the one time axis shared
+// by every row; the rows keep only its grid hairlines and their y maximum.
 //
 // The time axis comes from the enclosing #view: data-from, data-to,
 // data-bucket (seconds per bar), data-ticks (JSON [{at, label}] computed by
 // the server in the configured zone), data-zone, data-covered-from/until.
 // The canvas lives in a shadow root, so Datastar morphing #view never
-// touches it; attribute changes trigger a redraw.
+// touches it; attribute changes trigger a redraw. Colours are the page's
+// tokens (--ink, --rule, --allowed, --pen, ...), read once per frame.
+//
+// When bars would be narrower than MIN_COL_DEVICE_PX device pixels (a 24 h
+// view of one-minute bars on a phone), adjacent bars share one column of k
+// bars, drawn on whole device pixels. Overlapping sub-pixel bars would
+// otherwise paint each bar's allowed segment over its neighbour's blocked one
+// and hide the blocked share. A column stands as tall as its busiest bar, so
+// the y axis stays per bar (per minute) at every width; its segments split
+// that height in proportion to the column's summed blocked / allowed / other,
+// so the blocked share stays honest. Hover, click and the keyboard cursor work
+// on these columns ("units": one bar, or one column of k bars).
 //
 // Interaction, shared by every chart: hovering shows the same instant on all
 // charts; dragging selects a range and zooms all charts to it (a navigation,
 // so Back undoes it); a click on a bar opens that device's domains for that
-// bar; double-click zooms out.
+// bar; double-click zooms out. From the keyboard, a focused chart takes
+// Left/Right/Home/End to move a cursor, Shift to extend a range, Enter to zoom
+// to the range (or open the bar's domains) and Escape to drop the cursor.
 
 import {navigate, follow} from './navigate.js';
 
-const PAD = {l: 34, r: 4, t: 4, b: 16};
+// The plot fills the element's width; the top PAD.t pixels are headroom for
+// picks and the y maximum. <wr-axis> uses the same left/right padding, so its
+// ticks line up with every row.
+const PAD = {l: 0, r: 0, t: 14, b: 1};
 const MIN_DRAG_PX = 4;
+const MIN_COL_DEVICE_PX = 2;   // narrower bars share columns at least this wide
 const CLICK_DELAY = 250;   // wait this long for a second click (zoom out) before picking a bar
+const HATCH_PX = 5;        // spacing of the not-fetched hatch, CSS pixels
+const MONO = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
 const SEGMENTS = [
-  {key: 'blocked', label: 'blocked', color: '--blocked'},
-  {key: 'allowed', label: 'allowed', color: '--series-1'},
-  {key: 'other', label: 'other', color: '--other'},
+  {key: 'blocked', label: 'blocked', color: 'blocked'},
+  {key: 'allowed', label: 'allowed', color: 'allowed'},
+  {key: 'other', label: 'other', color: 'other'},
 ];
+const KEYS = 'ArrowLeft ArrowRight Home End Shift+ArrowLeft Shift+ArrowRight Enter Escape';
 
 const shared = {
   charts: new Set(),
-  hover: null,          // bar index under the pointer, or null
+  axes: new Set(),
+  hover: null,          // {t0, t1}: the unit under the pointer or keyboard cursor, or null
   drag: null,           // {chart, x0, t0, t1, moved}
+  cursor: null,         // keyboard cursor {chart, u, anchor}; anchor is a unit index or null
   sharedScale: false,
   frame: 0,
   pickTimer: 0,
+  palette: null,
 };
+
+/** The time window from a dataset (#view's, or a <wr-axis>'s own). */
+function windowFrom(d, base = {}) {
+  const num = (v, dflt) => (v === undefined || v === '' ? dflt : Number(v));
+  let ticks = base.ticks || [];
+  if (d.ticks) {
+    try { ticks = JSON.parse(d.ticks); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
+  }
+  return {
+    from: num(d.from, base.from), to: num(d.to, base.to), bucket: num(d.bucket, base.bucket),
+    zone: d.zone || base.zone, ticks,
+    zoomBase: d.zoomBase || base.zoomBase || '?', pickBase: d.pickBase || base.pickBase || '?',
+    selFrom: num(d.selFrom, base.selFrom ?? null), selTo: num(d.selTo, base.selTo ?? null),
+    coveredFrom: num(d.coveredFrom, base.coveredFrom ?? null),
+    coveredUntil: num(d.coveredUntil, base.coveredUntil ?? null),
+  };
+}
 
 const viewData = () => {
   const v = document.getElementById('view');
-  if (!v) return null;
-  const d = v.dataset;
-  let ticks = [];
-  try { ticks = JSON.parse(d.ticks || '[]'); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
-  return {
-    from: Number(d.from), to: Number(d.to), bucket: Number(d.bucket),
-    zone: d.zone, ticks, zoomBase: d.zoomBase || '?', pickBase: d.pickBase || '?',
-    selFrom: d.selFrom ? Number(d.selFrom) : null, selTo: d.selTo ? Number(d.selTo) : null,
-    coveredFrom: d.coveredFrom ? Number(d.coveredFrom) : null,
-    coveredUntil: d.coveredUntil ? Number(d.coveredUntil) : null,
-  };
+  return v ? windowFrom(v.dataset) : null;
 };
 
-const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-const fmtNum = n => n.toLocaleString();
+// Colours come from the page's tokens, read once per frame (so a theme change
+// is picked up on the next redraw). The fallbacks are DESIGN.md's light values.
+const TOKENS = {
+  ground: ['--ground', '#f1f2ef'],
+  ink: ['--ink', '#161a1f'],
+  ink3: ['--ink-3', '#5f646b'],
+  rule: ['--rule', '#d3d6d0'],
+  ruleStrong: ['--rule-strong', '#80858b'],
+  allowed: ['--allowed', '#2b5fa8'],
+  blocked: ['--blocked', '#c06a12'],
+  other: ['--other', '#868a8f'],
+  nodata: ['--nodata', '#c9ccc6'],
+  pen: ['--pen', '#c0262d'],
+  focus: ['--focus', '#2b5fa8'],
+};
+function readPalette() {
+  const cs = getComputedStyle(document.documentElement);
+  const out = {};
+  for (const [k, [name, fallback]] of Object.entries(TOKENS)) out[k] = cs.getPropertyValue(name).trim() || fallback;
+  return out;
+}
 
+const fmtNum = n => n.toLocaleString();
+const plural = (n, word) => `${fmtNum(n)} ${word}${n === 1 ? '' : 's'}`;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
+
+/** data-picks: "unixSeconds|kind|label;..." → [{t, kind, label}], sorted by time. */
+export function parsePicks(raw) {
+  if (!raw) return [];
+  return raw.split(';').map(entry => {
+    const [t, kind, ...rest] = entry.split('|');
+    return {t: Number(t), kind: (kind || '').trim(), label: rest.join('|').trim()};
+  }).filter(p => Number.isFinite(p.t) && p.label).sort((a, b) => a.t - b.t);
+}
+
+/** `text` cut to fit `width` with "…": [text, its width]. A trailing
+ *  " · HH:MM" is kept whole, so a cut label still says when. */
+function truncate(g, text, width) {
+  const m = text.match(/^(.*?)( · \d{1,2}:\d{2})$/);
+  const head = m ? m[1] : text, tail = m ? m[2] : '';
+  let lo = 0, hi = head.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (g.measureText(head.slice(0, mid).trimEnd() + '…' + tail).width <= width) lo = mid; else hi = mid - 1;
+  }
+  let out = lo ? head.slice(0, lo).trimEnd() + '…' + tail : '…' + tail;
+  if (g.measureText(out).width > width) out = tail.replace(/^ · /, '');
+  return [out, g.measureText(out).width];
+}
+
+/** A round axis maximum >= v whose midpoint is a whole number of lookups. */
 function niceMax(v) {
-  if (v <= 0) return 1;
+  if (v <= 1) return 1;
+  if (v < 10) return 2 * Math.ceil(v / 2);
   const p = Math.pow(10, Math.floor(Math.log10(v)));
-  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p;
+  for (const m of p >= 100 ? [1, 2, 2.5, 5, 10] : [1, 2, 5, 10]) if (m * p >= v) return m * p;
   return 10 * p;
 }
 
-const visibleCharts = () => [...shared.charts].filter(c => c.isConnected && c.offsetParent !== null);
+/**
+ * Bars grouped k at a time, one entry per column: the summed {blocked,
+ * allowed, other, counts}, and `busiest`, the largest single bar in the
+ * column (the column's drawn height). With k = 1, busiest is the bar itself.
+ */
+function aggregate(series, counts, k) {
+  const n = counts.length, units = Math.ceil(n / k);
+  const out = {blocked: new Array(units).fill(0), allowed: new Array(units).fill(0),
+               other: new Array(units).fill(0), counts: new Array(units).fill(0),
+               busiest: new Array(units).fill(0)};
+  for (const {key} of SEGMENTS) {
+    const src = series[key], dst = out[key];
+    for (let i = 0; i < n; i++) dst[Math.floor(i / k)] += src[i] || 0;
+  }
+  for (let i = 0; i < n; i++) {
+    const u = Math.floor(i / k);
+    out.counts[u] += counts[i];
+    if (counts[i] > out.busiest[u]) out.busiest[u] = counts[i];
+  }
+  return out;
+}
+
+const visible = set => [...set].filter(c => c.isConnected && c.offsetParent !== null);
 
 export function redrawAll() {
   cancelAnimationFrame(shared.frame);
   shared.frame = requestAnimationFrame(() => {
     const view = viewData();
-    if (!view) return;
-    const peak = Math.max(1, ...visibleCharts().map(c => c.peak));
-    visibleCharts().forEach(c => c.draw(view, peak));
+    shared.palette = readPalette();
+    const axes = visible(shared.axes);
+    if (!view) { axes.forEach(a => a.draw(null)); return; }
+    const charts = visible(shared.charts);
+    charts.forEach(c => c.layout(view));
+    // The axis maximum is the busiest single bar, the same at every width.
+    const peak = Math.max(1, ...charts.map(c => c.colPeak));
+    charts.forEach(c => c.draw(view, peak));
+    axes.forEach(a => a.draw(view));
   });
 }
 
@@ -76,7 +186,7 @@ export function setSharedScale(on) {
 }
 
 let timeFormats = {};
-function fmtWhen(zone, t, bucket) {
+function formats(zone) {
   if (!timeFormats[zone]) {
     timeFormats = {
       [zone]: {
@@ -85,45 +195,140 @@ function fmtWhen(zone, t, bucket) {
       },
     };
   }
-  const f = timeFormats[zone];
+  return timeFormats[zone];
+}
+function fmtWhen(zone, t, span) {
+  const f = formats(zone);
   const start = f.dt.format(new Date(t * 1000));
-  return bucket === 60 ? start : `${start}–${f.hm.format(new Date((t + bucket) * 1000))}`;
+  return span <= 60 ? start : `${start}–${f.hm.format(new Date((t + span) * 1000))}`;
+}
+function fmtHM(zone, t, span) {
+  const f = formats(zone);
+  const start = f.hm.format(new Date(t * 1000));
+  return span <= 60 ? start : `${start}–${f.hm.format(new Date((t + span) * 1000))}`;
 }
 
 const tip = () => document.getElementById('tip');
-function showTip(e, html) {
+/** Shows the tooltip above the pointer `at`, or, with `at.below`, under that y (the keyboard cursor's, so the focused trace and the axis reading stay visible). */
+function showTip(at, html) {
   const el = tip();
   if (!el) return;
   el.innerHTML = html;
   el.style.display = 'block';
-  el.style.left = Math.min(e.clientX + 12, window.innerWidth - el.offsetWidth - 8) + 'px';
-  el.style.top = Math.max(8, e.clientY - el.offsetHeight - 10) + 'px';
+  el.style.left = Math.max(8, Math.min(at.clientX + 12, window.innerWidth - el.offsetWidth - 8)) + 'px';
+  const top = at.below === undefined ? at.clientY - el.offsetHeight - 10
+    : Math.min(at.below + 6, window.innerHeight - el.offsetHeight - 8);
+  el.style.top = Math.max(8, top) + 'px';
 }
 function hideTip() { const el = tip(); if (el) el.style.display = 'none'; }
 
-// A constructable stylesheet: the CSP (style-src 'self') blocks inline <style>.
+// Crisp hairlines: one device pixel, drawn in device space (the caller has
+// reset the transform). `v` is a CSS-pixel coordinate.
+const hair = (v, dpr) => Math.round(v * dpr) + 0.5;
+
+/** The not-fetched hatch: thin diagonals, one pattern per colour and pixel ratio. */
+let hatchCache = {key: '', pattern: null};
+function hatch(g, color, dpr) {
+  const key = `${color}@${dpr}`;
+  if (hatchCache.key !== key) {
+    const s = Math.max(4, Math.round(HATCH_PX * dpr));
+    const c = document.createElement('canvas');
+    c.width = c.height = s;
+    const h = c.getContext('2d');
+    h.strokeStyle = color; h.lineWidth = Math.max(1, Math.round(dpr * 0.75));
+    h.beginPath();
+    // One diagonal per tile, plus its wrap-around corners, so tiles join seamlessly.
+    h.moveTo(-1, s + 1); h.lineTo(s + 1, -1);
+    h.moveTo(-1, 1); h.lineTo(1, -1);
+    h.moveTo(s - 1, s + 1); h.lineTo(s + 1, s - 1);
+    h.stroke();
+    hatchCache = {key, pattern: g.createPattern(c, 'repeat')};
+  }
+  return hatchCache.pattern;
+}
+
+/**
+ * Tick labels, clamped inside [left, right] and thinned so none touch. Date
+ * labels (the day boundary, e.g. "Wed, Dec 2") are placed first, so a narrow
+ * axis keeps the date and drops the clock times beside it; the rest fill in
+ * left to right wherever they fit. Returned left to right.
+ */
+function placeTicks(g, ticks, x, left, right) {
+  const isDate = label => !/^\d{1,2}:\d{2}$/.test(label);
+  const candidates = [];
+  for (const {at, label} of ticks) {
+    const tx = x(at);
+    if (tx < left - 0.5 || tx > right + 0.5) continue;
+    const half = g.measureText(label).width / 2;
+    const cx = Math.min(Math.max(tx, left + half), right - half);
+    candidates.push({tx, cx, half, label, date: isDate(label)});
+  }
+  const out = [];
+  const fits = c => out.every(o => Math.abs(c.cx - o.cx) >= c.half + o.half + 10);
+  for (const c of [...candidates.filter(c => c.date), ...candidates.filter(c => !c.date)]) {
+    if (fits(c)) out.push(c);
+  }
+  return out.sort((a, b) => a.cx - b.cx).map(({tx, cx, label}) => ({tx, cx, label}));
+}
+
+// Constructable stylesheets: the CSP (style-src 'self') blocks inline <style>.
 const chartSheet = new CSSStyleSheet();
-chartSheet.replaceSync(':host{display:block}canvas{display:block;width:100%;height:96px;cursor:crosshair;touch-action:pan-y;user-select:none}');
+chartSheet.replaceSync([
+  ':host{display:block;position:relative;height:80px}',
+  '@media (max-width:720px){:host{height:64px}}',
+  ':host(:focus){outline:none}',
+  ':host(:focus-visible){outline:1px solid var(--focus,currentColor);outline-offset:1px}',
+  'canvas{display:block;width:100%;height:100%;cursor:crosshair;touch-action:pan-y;user-select:none}',
+  '.live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}',
+].join(''));
+const axisSheet = new CSSStyleSheet();
+axisSheet.replaceSync([
+  ':host{display:block;height:22px}',
+  'canvas{display:block;width:100%;height:100%}',
+].join(''));
 
 class WrChart extends HTMLElement {
-  static observedAttributes = ['data-blocked', 'data-allowed', 'data-other', 'data-peak'];
+  // role and tabindex are watched because morphing #view resets them to the server's markup.
+  static observedAttributes = ['data-blocked', 'data-allowed', 'data-other', 'data-peak', 'data-picks', 'role', 'tabindex'];
 
   constructor() {
     super();
     const root = this.attachShadow({mode: 'open'});
     root.adoptedStyleSheets = [chartSheet];
     this.canvas = document.createElement('canvas');
-    root.appendChild(this.canvas);
+    this.live = document.createElement('div');
+    this.live.className = 'live';
+    this.live.setAttribute('aria-live', 'polite');
+    this.live.setAttribute('aria-atomic', 'true');
+    root.append(this.canvas, this.live);
     this.series = {blocked: [], allowed: [], other: []};
     this.counts = [];
     this.peak = 0;
+    this.picks = [];
+    this.cols = null;
+    this.colPeak = 0;
     this.geom = null;
     this.bindPointer();
+    this.bindKeys();
   }
 
-  connectedCallback() { shared.charts.add(this); this.readData(); redrawAll(); }
-  disconnectedCallback() { shared.charts.delete(this); }
-  attributeChangedCallback() { this.readData(); redrawAll(); }
+  connectedCallback() { shared.charts.add(this); this.ensureA11y(); this.readData(); redrawAll(); }
+  disconnectedCallback() {
+    shared.charts.delete(this);
+    if (shared.cursor && shared.cursor.chart === this) shared.cursor = null;
+  }
+  attributeChangedCallback(name) {
+    if (name === 'role' || name === 'tabindex') { this.ensureA11y(); return; }
+    this.readData(); redrawAll();
+  }
+
+  /** Focusable, and a group (not an img, whose children are hidden) so the live region is heard. */
+  ensureA11y() {
+    if (this.getAttribute('tabindex') !== '0') this.setAttribute('tabindex', '0');
+    if (this.getAttribute('role') !== 'group') this.setAttribute('role', 'group');
+    if (!this.hasAttribute('aria-roledescription')) this.setAttribute('aria-roledescription', 'chart');
+    if (!this.hasAttribute('aria-keyshortcuts')) this.setAttribute('aria-keyshortcuts', KEYS);
+  }
 
   readData() {
     const read = name => {
@@ -133,98 +338,292 @@ class WrChart extends HTMLElement {
     this.series = {blocked: read('data-blocked'), allowed: read('data-allowed'), other: read('data-other')};
     this.counts = this.series.allowed.map((a, i) => a + (this.series.blocked[i] || 0) + (this.series.other[i] || 0));
     this.peak = Number(this.getAttribute('data-peak') || 0);
+    this.picks = parsePicks(this.getAttribute('data-picks'));
+  }
+
+  /** Plot geometry and the drawn units (bars, or columns of k bars) for `view`. */
+  layout(view) {
+    const dpr = window.devicePixelRatio || 1;
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+    if (!w || !h) { this.geom = null; this.colPeak = 0; return; }
+    const pw = w - PAD.l - PAD.r, ph = h - PAD.t - PAD.b;
+    const n = this.counts.length || 1, bw = pw / n;
+    const k = Math.max(1, Math.ceil(MIN_COL_DEVICE_PX / (bw * dpr)));
+    this.cols = k === 1 ? {...this.series, counts: this.counts, busiest: this.counts}
+      : aggregate(this.series, this.counts, k);
+    // The busiest bar does not depend on k, so the y maximum is the same at every width.
+    this.colPeak = this.counts.length ? Math.max(...this.counts) : this.peak;
+    this.geom = {dpr, w, h, pw, ph, n, bw, k, units: Math.max(1, Math.ceil(n / k)), view};
+  }
+
+  /** [t0, t1) of units u0..u1 (inclusive). */
+  spanOf(u0, u1 = u0) {
+    const {k, view} = this.geom;
+    const t0 = view.from + Math.min(u0, u1) * k * view.bucket;
+    const t1 = Math.min(view.to, view.from + (Math.max(u0, u1) + 1) * k * view.bucket);
+    return {t0, t1};
+  }
+
+  unitAt(px) {
+    const {pw, n, k, units} = this.geom;
+    return Math.min(units - 1, Math.max(0, Math.floor(((px - PAD.l) / pw) * n / k)));
+  }
+
+  unitCenter(u) {
+    const {n, k, bw} = this.geom;
+    return PAD.l + ((u * k + Math.min(n, (u + 1) * k)) / 2) * bw;
+  }
+
+  /** Summed counts of units u0..u1 (inclusive), their busiest bar, and how many bars they span. */
+  sumOf(u0, u1 = u0) {
+    const s = {blocked: 0, allowed: 0, other: 0, total: 0, busiest: 0};
+    const a = Math.min(u0, u1), b = Math.max(u0, u1);
+    for (let u = a; u <= b; u++) {
+      for (const {key} of SEGMENTS) s[key] += this.cols[key][u] || 0;
+      s.busiest = Math.max(s.busiest, this.cols.busiest[u] || 0);
+    }
+    s.total = s.blocked + s.allowed + s.other;
+    s.bars = Math.min(this.geom.n, (b + 1) * this.geom.k) - a * this.geom.k;
+    return s;
+  }
+
+  /** "busiest minute 165" for a span of several bars, or '' for one bar. */
+  busiestText(s) {
+    if (s.bars <= 1) return '';
+    const bucket = this.geom.view.bucket;
+    return `busiest ${bucket === 60 ? 'minute' : 'bar'} ${fmtNum(s.busiest)}`;
+  }
+
+  /** Picks whose time falls in [t0, t1). */
+  picksIn(t0, t1) { return this.picks.filter(p => p.t >= t0 && p.t < t1); }
+
+  tipHtml(u0, u1, hint) {
+    const {view} = this.geom;
+    const {t0, t1} = this.spanOf(u0, u1);
+    const s = this.sumOf(u0, u1);
+    const rows = [...SEGMENTS].reverse()
+      .filter(seg => s[seg.key])
+      .map(seg => `<br><i class="swatch ${seg.key}"></i> ${fmtNum(s[seg.key])} ${seg.label}`)
+      .join('');
+    const picks = this.picksIn(t0, t1).map(p => `<br><span class="tip-pick">${esc(p.label)}</span>`).join('');
+    return `<span class="tip-when">${fmtWhen(view.zone, t0, t1 - t0)}</span>`
+      + `<br><b>${fmtNum(s.total)}</b> lookup${s.total === 1 ? '' : 's'}${rows}`
+      + (this.busiestText(s) ? `<br>${this.busiestText(s)}` : '') + picks
+      + `<br><span class="tip-hint">${hint}</span>`;
   }
 
   draw(view, globalPeak) {
-    const dpr = window.devicePixelRatio || 1;
-    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
-    if (!w || !h) return;
+    if (!this.geom) return;
+    const {dpr, w, h, pw, ph, n, bw, k, units} = this.geom;
+    const pal = shared.palette || readPalette();
     if (this.canvas.width !== Math.round(w * dpr) || this.canvas.height !== Math.round(h * dpr)) {
       this.canvas.width = Math.round(w * dpr); this.canvas.height = Math.round(h * dpr);
     }
     const g = this.canvas.getContext('2d');
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.clearRect(0, 0, w, h);
-    const pw = w - PAD.l - PAD.r, ph = h - PAD.t - PAD.b;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, this.canvas.width, this.canvas.height);
     const span = view.to - view.from;
     const x = t => PAD.l + ((t - view.from) / span) * pw;
-    const n = this.counts.length || 1, bw = pw / n;
-    const max = niceMax(shared.sharedScale ? globalPeak : this.peak);
-    this.geom = {pw, ph, n, bw, view};
+    const max = niceMax(shared.sharedScale ? globalPeak : this.colPeak);
+    const base = PAD.t + ph;
+    const W = this.canvas.width, H = this.canvas.height;
 
-    // Not-yet-fetched periods are shaded, so they never read as zero.
-    g.fillStyle = css('--nodata');
-    if (view.coveredFrom === null) g.fillRect(PAD.l, PAD.t, pw, ph);
+    // Not-yet-fetched periods are hatched, so they never read as zero.
+    const gaps = [];
+    if (view.coveredFrom === null) gaps.push([PAD.l, PAD.l + pw]);
     else {
-      if (view.coveredFrom > view.from) g.fillRect(PAD.l, PAD.t, Math.min(pw, x(view.coveredFrom) - PAD.l), ph);
-      if (view.coveredUntil < view.to) {
-        const s = Math.max(PAD.l, x(view.coveredUntil));
-        g.fillRect(s, PAD.t, PAD.l + pw - s, ph);
+      if (view.coveredFrom > view.from) gaps.push([PAD.l, Math.min(PAD.l + pw, x(view.coveredFrom))]);
+      if (view.coveredUntil < view.to) gaps.push([Math.max(PAD.l, x(view.coveredUntil)), PAD.l + pw]);
+    }
+    if (gaps.length) {
+      g.fillStyle = hatch(g, pal.nodata, dpr);
+      for (const [a, b] of gaps) {
+        const l = Math.round(a * dpr), r = Math.round(b * dpr);
+        if (r > l) g.fillRect(l, Math.round(PAD.t * dpr), r - l, Math.round(base * dpr) - Math.round(PAD.t * dpr));
       }
     }
 
-    // The bar whose domains are listed, on every chart.
+    // The drum grid: a hairline at every axis tick, the full height of the row,
+    // so the grid reads continuous down the page; a dashed hairline at the y maximum.
+    g.lineWidth = 1;
+    g.strokeStyle = pal.rule;
+    g.beginPath();
+    for (const {at} of view.ticks) {
+      if (at <= view.from || at >= view.to) continue;
+      const tx = hair(x(at), dpr);
+      g.moveTo(tx, 0); g.lineTo(tx, H);
+    }
+    g.stroke();
+    const ymax = hair(PAD.t, dpr);
+    g.setLineDash([2 * dpr, 3 * dpr]);
+    g.beginPath(); g.moveTo(Math.round(PAD.l * dpr), ymax); g.lineTo(Math.round((PAD.l + pw) * dpr), ymax); g.stroke();
+    g.setLineDash([]);
+
+    // Bars on whole device pixels. Each unit (one bar, or a column of k bars)
+    // owns its pixels, so none paints over its neighbour. A unit stands as
+    // tall as its busiest bar; its segments split that height by the unit's
+    // summed counts (for one bar, exactly its counts). Segment edges are
+    // rounded from the running total, so the stack's height stays true; a
+    // non-zero segment keeps at least one device pixel. Wide bars get a gap.
+    const colors = SEGMENTS.map(seg => pal[seg.color]);
+    const baseD = Math.round(base * dpr), phd = ph * dpr;
+    const edge = u => Math.round((PAD.l + Math.min(n, u * k) * bw) * dpr);
+    const gapD = k === 1 ? Math.round((bw >= 8 ? 2 : bw >= 4 ? 1 : 0) * dpr) : 0;
+    const {counts, busiest} = this.cols;
+    const tops = new Array(units).fill(baseD);
+    for (let u = 0; u < units; u++) {
+      if (!counts[u]) continue;
+      const scale = busiest[u] / counts[u];
+      const left = edge(u), width = Math.max(1, edge(u + 1) - left - gapD);
+      let sum = 0, top = baseD;
+      for (let j = 0; j < SEGMENTS.length; j++) {
+        const v = this.cols[SEGMENTS[j].key][u];
+        if (!v) continue;
+        sum += v;
+        const next = Math.min(top - 1, Math.round(baseD - ((sum * scale) / max) * phd));
+        g.fillStyle = colors[j];
+        g.fillRect(left, next, width, top - next);
+        top = next;
+      }
+      tops[u] = top;
+    }
+    const barTop = u => tops[u] / dpr;
+
+    // Baseline.
+    g.strokeStyle = pal.ruleStrong;
+    g.beginPath(); g.moveTo(0, H - 0.5); g.lineTo(W, H - 0.5); g.stroke();
+
+    // The bar whose domains are listed, on every chart: an outline just outside it.
     if (view.selFrom !== null && view.selTo > view.from && view.selFrom < view.to) {
-      const a = Math.max(PAD.l, x(view.selFrom)), b = Math.min(PAD.l + pw, x(view.selTo));
-      g.fillStyle = css('--select');
-      g.fillRect(a - 1, PAD.t, Math.max(2, b - a + 2), ph);
+      const lw = Math.max(1, Math.round(dpr));
+      const a = Math.round(Math.max(PAD.l, x(view.selFrom)) * dpr);
+      const b = Math.max(a + 1, Math.round(Math.min(PAD.l + pw, x(view.selTo)) * dpr) - gapD);
+      const top = Math.round(PAD.t * dpr);
+      g.fillStyle = pal.focus;
+      g.fillRect(a - lw, top - lw, lw, baseD - top + lw);
+      g.fillRect(b, top - lw, lw, baseD - top + lw);
+      g.fillRect(a - lw, top - lw, b - a + 2 * lw, lw);
     }
 
-    g.font = '10px system-ui, -apple-system, sans-serif';
-    g.fillStyle = css('--text-muted'); g.strokeStyle = css('--grid'); g.lineWidth = 1;
-    g.textAlign = 'right'; g.textBaseline = 'middle';
-    for (const f of [0, 0.5, 1]) {
-      const y = Math.round(PAD.t + ph - f * ph) + 0.5;
-      g.beginPath(); g.moveTo(PAD.l, y); g.lineTo(PAD.l + pw, y); g.stroke();
-      g.fillText(fmtNum(Math.round(f * max)), PAD.l - 4, y);
-    }
-
-    g.textBaseline = 'top';
-    let lastRight = -Infinity;
-    for (const {at, label} of view.ticks) {
-      const tx = x(at), half = g.measureText(label).width / 2;
-      // Keep labels inside the plot, and skip any that would touch the previous one.
-      const cx = Math.min(Math.max(tx, PAD.l + half), PAD.l + pw - half);
-      if (cx - half < lastRight + 8) continue;
-      g.textAlign = 'center';
-      g.fillText(label, cx, PAD.t + ph + 3);
-      lastRight = cx + half;
-    }
-
-    // Stacked segments, bottom to top. A non-zero segment is at least 1 px,
-    // so a single blocked lookup stays visible; wide bars get a 1 px surface
-    // gap between segments.
-    const gap = bw >= 8 ? 2 : bw >= 4 ? 1 : 0;
-    const segGap = bw >= 4 ? 1 : 0;
-    const colors = SEGMENTS.map(s => css(s.color));
-    for (let i = 0; i < this.counts.length; i++) {
-      if (!this.counts[i]) continue;
-      let y = PAD.t + ph;
-      SEGMENTS.forEach((s, k) => {
-        const v = this.series[s.key][i] || 0;
-        if (!v) return;
-        const bh = Math.max(1, (v / max) * ph);
-        g.fillStyle = colors[k];
-        g.fillRect(PAD.l + i * bw, y - bh, Math.max(1, bw - gap), bh);
-        y -= bh + (bh >= 2 ? segGap : 0);
-      });
-    }
-
+    // Drag or keyboard range: a faint ink wash with ink edges.
     const d = shared.drag;
-    if (d && d.moved) {
-      const a = x(Math.min(d.t0, d.t1)), b = x(Math.max(d.t0, d.t1));
-      g.fillStyle = css('--select'); g.fillRect(a, PAD.t, b - a, ph);
-      g.strokeStyle = css('--series-1');
-      g.beginPath();
-      g.moveTo(Math.round(a) + 0.5, PAD.t); g.lineTo(Math.round(a) + 0.5, PAD.t + ph);
-      g.moveTo(Math.round(b) + 0.5, PAD.t); g.lineTo(Math.round(b) + 0.5, PAD.t + ph);
-      g.stroke();
-    } else if (shared.hover !== null) {
-      const hx = Math.round(PAD.l + (shared.hover + 0.5) * bw) + 0.5;
-      g.strokeStyle = css('--text-primary'); g.globalAlpha = 0.45;
-      g.beginPath(); g.moveTo(hx, PAD.t); g.lineTo(hx, PAD.t + ph); g.stroke();
+    const range = d && d.moved ? {t0: Math.min(d.t0, d.t1), t1: Math.max(d.t0, d.t1)} : shared.cursor && shared.cursor.anchor !== null
+      ? shared.cursor.chart.spanOf(shared.cursor.anchor, shared.cursor.u) : null;
+    if (range) {
+      const a = Math.round(x(range.t0) * dpr), b = Math.round(x(range.t1) * dpr);
+      g.fillStyle = pal.ink; g.globalAlpha = 0.08;
+      g.fillRect(a, 0, b - a, H);
       g.globalAlpha = 1;
+      g.strokeStyle = pal.ink;
+      g.beginPath();
+      g.moveTo(a + 0.5, 0); g.lineTo(a + 0.5, H);
+      g.moveTo(b - 0.5, 0); g.lineTo(b - 0.5, H);
+      g.stroke();
     }
+    if (!(d && d.moved) && shared.hover !== null) {
+      const hx = hair(x((shared.hover.t0 + shared.hover.t1) / 2), dpr);
+      g.strokeStyle = pal.ink;
+      g.beginPath(); g.moveTo(hx, 0); g.lineTo(hx, H); g.stroke();
+    }
+
+    // Text in CSS pixels from here on.
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.textBaseline = 'alphabetic';
+    const marks = this.drawPicks(g, pal, x, barTop);
+    this.drawYMax(g, pal, fmtNum(max), marks);
+  }
+
+  /**
+   * The y maximum, inside the headroom: top left, or top right when a pick's
+   * tick or label would touch it on the left, or not at all when picks hold
+   * both ends. Picks win: the label never overlaps their text or ticks.
+   */
+  drawYMax(g, pal, label, marks) {
+    const {pw} = this.geom;
+    g.font = `400 9.5px ${MONO}`;
+    const tw = g.measureText(label).width;
+    const PADX = 2, CLEAR = 4;
+    const clear = l => {
+      const r = l + tw;
+      return marks.ticks.every(t => t < l - CLEAR || t > r + CLEAR)
+        && marks.labels.every(o => o.y !== 0 || o.r < l - CLEAR || o.l > r + CLEAR);
+    };
+    const l = [PAD.l + PADX, PAD.l + pw - PADX - tw].find(clear);
+    if (l === undefined) return;
+    g.fillStyle = pal.ink3; g.textAlign = 'left';
+    g.fillText(label, l, PAD.t - 3);
+  }
+
+  /**
+   * Red-pen picks: a 1 px tick from the top of the plot down to the bar at
+   * that time, capped, with its label wholly beside it (right of the tick, or
+   * left when the right has no room), never across it. A label that would
+   * touch another is tried on the other side, then dropped one line lower; a
+   * label too long for either side is cut short with "…". Returns the tick
+   * x positions and label boxes {l, r, y} drawn, in CSS pixels.
+   */
+  drawPicks(g, pal, x, barTop) {
+    const {dpr, pw, view} = this.geom;
+    const marks = {ticks: [], labels: []};
+    const picks = this.picks.filter(p => p.t >= view.from && p.t < view.to);
+    if (!picks.length) return marks;
+    const left = PAD.l, right = PAD.l + pw;
+    const LINE = 12, CAP = 3, GAP = 4, SEP = 6;
+    g.font = `500 11px ${MONO}`;
+    g.textAlign = 'left';
+    const taken = marks.labels;
+    for (const p of picks) {
+      const u = Math.min(this.geom.units - 1, Math.max(0, Math.floor((p.t - view.from) / (this.geom.k * view.bucket))));
+      const cx = this.unitCenter(u);
+      const tx = Math.round(cx * dpr) + 0.5;
+      const bottom = Math.max(1, Math.round(barTop(u) * dpr));
+      // The tick and its cap, in device pixels.
+      g.save();
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.strokeStyle = pal.pen; g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(tx, Math.round(dpr)); g.lineTo(tx, bottom);
+      g.moveTo(tx - Math.round(CAP * dpr), Math.round(dpr) + 0.5); g.lineTo(tx + Math.round(CAP * dpr) + 1, Math.round(dpr) + 0.5);
+      g.stroke();
+      g.restore();
+      marks.ticks.push(tx / dpr);
+
+      // Room on each side of the tick (past its cap and a GAP), within the plot.
+      const nearR = cx + CAP + GAP, nearL = cx - CAP - GAP;
+      const room = {1: right - 1 - nearR, [-1]: nearL - (left + 1)};
+      let text = p.label, tw = g.measureText(text).width;
+      if (tw > room[1] && tw > room[-1]) {
+        [text, tw] = truncate(g, text, Math.max(room[1], room[-1]));
+      }
+      const first = tw <= room[1] ? 1 : -1;
+      const sides = tw <= room[-first] ? [first, -first] : [first];
+      const at = (side, line) => ({l: side > 0 ? nearR : nearL - tw, y: line, side});
+      const hits = c => taken.filter(o => o.y === c.y && c.l < o.r + SEP && c.l + tw + SEP > o.l);
+      // Slid away from the tick, just past whatever it hits on the top line, when that stays near the tick.
+      const slid = side => {
+        const c = at(side, 0), hit = hits(c);
+        if (!hit.length) return c;
+        const l = side > 0 ? Math.max(...hit.map(o => o.r + SEP)) : Math.min(...hit.map(o => o.l - SEP)) - tw;
+        const near = side > 0 ? l - nearR <= 48 && l + tw <= right - 1 : nearL - (l + tw) <= 48 && l >= left + 1;
+        return near ? {l, y: 0, side} : c;
+      };
+      const candidates = [];
+      for (const side of sides) candidates.push(at(side, 0), slid(side));
+      for (const line of [1, 2]) for (const side of sides) candidates.push(at(side, line));
+      const spot = candidates.find(c => !hits(c).length) || at(first, 2);
+      spot.r = spot.l + tw;
+      taken.push(spot);
+      const baseY = 10 + spot.y * LINE;
+      if (spot.y > 0) {
+        // Lowered labels sit over the plot: give them a ground-coloured backing.
+        g.fillStyle = pal.ground; g.globalAlpha = 0.85;
+        g.fillRect(spot.l - 2, baseY - 9, tw + 4, LINE);
+        g.globalAlpha = 1;
+      }
+      g.fillStyle = pal.pen;
+      g.fillText(text, spot.l, baseY);
+    }
+    return marks;
   }
 
   timeAt(px) {
@@ -242,6 +641,7 @@ class WrChart extends HTMLElement {
       const px = local(e);
       if (e.button !== 0 || !inPlot(px)) return;
       cv.setPointerCapture(e.pointerId);
+      shared.cursor = null;
       shared.drag = {chart: this, x0: px, t0: this.timeAt(px), t1: this.timeAt(px), moved: false};
     });
     cv.addEventListener('pointermove', e => {
@@ -255,15 +655,10 @@ class WrChart extends HTMLElement {
         return;
       }
       if (!inPlot(px)) { this.leave(); return; }
-      const {pw, n, view} = this.geom;
-      const i = Math.min(n - 1, Math.floor(((px - PAD.l) / pw) * n));
-      shared.hover = i;
-      const v = this.counts[i] || 0;
-      const rows = v ? [...SEGMENTS].reverse()
-        .filter(s => this.series[s.key][i])
-        .map(s => `<br><i class="swatch ${s.key}"></i> ${fmtNum(this.series[s.key][i])} ${s.label}`)
-        .join('') : '';
-      showTip(e, `${fmtWhen(view.zone, view.from + i * view.bucket, view.bucket)}<br><b>${fmtNum(v)}</b> request${v === 1 ? '' : 's'}${rows}<br><span class="tip-hint">Click for its domains</span>`);
+      const u = this.unitAt(px);
+      shared.cursor = null;
+      shared.hover = this.spanOf(u);
+      showTip(e, this.tipHtml(u, u, 'Click for its domains'));
       redrawAll();
     });
     cv.addEventListener('pointerup', () => {
@@ -286,28 +681,190 @@ class WrChart extends HTMLElement {
     });
   }
 
+  bindKeys() {
+    this.addEventListener('keydown', e => this.onKey(e));
+    this.addEventListener('blur', () => { if (shared.cursor && shared.cursor.chart === this) this.clearCursor(); });
+  }
+
+  onKey(e) {
+    if (!this.geom || e.metaKey || e.ctrlKey || e.altKey) return;
+    const c = shared.cursor && shared.cursor.chart === this ? shared.cursor : null;
+    const last = this.geom.units - 1;
+    let u;
+    switch (e.key) {
+      case 'ArrowLeft': u = c ? c.u - 1 : last; break;
+      case 'ArrowRight': u = c ? c.u + 1 : 0; break;
+      case 'Home': u = 0; break;
+      case 'End': u = last; break;
+      case 'Enter':
+        if (!c) return;
+        e.preventDefault(); e.stopPropagation();
+        this.activate(c);
+        return;
+      case 'Escape':
+        // Without a cursor, Escape is the page's zoom-out shortcut.
+        if (!c) return;
+        e.preventDefault(); e.stopPropagation();
+        this.clearCursor();
+        return;
+      default: return;
+    }
+    // Arrows here move the cursor; they must not reach the page's previous/next day keys.
+    e.preventDefault(); e.stopPropagation();
+    u = Math.min(last, Math.max(0, u));
+    const anchor = e.shiftKey ? (c ? (c.anchor ?? c.u) : u) : null;
+    this.moveCursor(u, anchor);
+  }
+
+  moveCursor(u, anchor) {
+    const {view} = this.geom;
+    shared.cursor = {chart: this, u, anchor};
+    shared.hover = this.spanOf(u);
+    const ranged = anchor !== null;
+    const a = ranged ? Math.min(anchor, u) : u, b = ranged ? Math.max(anchor, u) : u;
+    const {t0, t1} = this.spanOf(a, b);
+    const s = this.sumOf(a, b);
+    const rect = this.canvas.getBoundingClientRect();
+    showTip({clientX: rect.left + this.unitCenter(u), below: rect.bottom},
+            this.tipHtml(a, b, ranged ? 'Enter to zoom in' : 'Enter for its domains · Shift+arrows select a range'));
+    const picks = this.picksIn(t0, t1).map(p => `. Pick: ${p.label}`).join('');
+    const busiest = this.busiestText(s);
+    this.live.textContent = `${fmtHM(view.zone, t0, t1 - t0)} · ${plural(s.total, 'lookup')}, ${fmtNum(s.blocked)} blocked`
+      + (busiest ? ` · ${busiest}` : '') + picks + (ranged ? '. Enter to zoom in.' : '');
+    redrawAll();
+  }
+
+  clearCursor() {
+    shared.cursor = null;
+    this.leave();
+  }
+
+  /** Enter: zoom to the cursor's range, the way a drag does, or open the unit's domains, the way a click does. */
+  activate(c) {
+    const {view} = this.geom;
+    const ranged = c.anchor !== null;
+    const {t0, t1} = this.spanOf(ranged ? c.anchor : c.u, c.u);
+    shared.cursor = null; shared.hover = null; hideTip();
+    if (ranged) { navigate(`${view.zoomBase}from=${t0}&to=${t1}`); return; }
+    const key = this.getAttribute('data-device');
+    if (key) navigate(`${view.pickBase}open=${encodeURIComponent(key)}&sel=${t0}-${t1}`);
+    else redrawAll();
+  }
+
   leave() { shared.hover = null; hideTip(); redrawAll(); }
 
-  /** Open this device's domains for the bar at plot x `px`, unless a double-click follows. */
+  /** Open this device's domains for the unit (bar or column) at plot x `px`, unless a double-click follows. */
   pickLater(px) {
     const key = this.getAttribute('data-device');
     if (!key || !this.geom) return;
-    const {pw, n, view} = this.geom;
-    const i = Math.min(n - 1, Math.max(0, Math.floor(((px - PAD.l) / pw) * n)));
-    const f = view.from + i * view.bucket, t = Math.min(view.to, f + view.bucket);
+    const {view} = this.geom;
+    const {t0, t1} = this.spanOf(this.unitAt(px));
     clearTimeout(shared.pickTimer);
     shared.pickTimer = setTimeout(() => {
       hideTip();
-      navigate(`${view.pickBase}open=${encodeURIComponent(key)}&sel=${f}-${t}`);
+      navigate(`${view.pickBase}open=${encodeURIComponent(key)}&sel=${t0}-${t1}`);
     }, CLICK_DELAY);
+  }
+}
+
+/**
+ * <wr-axis>: the one time axis shared by every row, drawn with the charts'
+ * padding so its ticks sit over their grid hairlines. It reads the window from
+ * its own data-from, data-to, data-bucket, data-zone, data-ticks (the same
+ * names #view carries), falling back to #view for any it lacks. While the
+ * pointer or keyboard cursor is on a chart, it marks that time.
+ */
+class WrAxis extends HTMLElement {
+  static observedAttributes = ['data-from', 'data-to', 'data-bucket', 'data-zone', 'data-ticks'];
+
+  constructor() {
+    super();
+    const root = this.attachShadow({mode: 'open'});
+    root.adoptedStyleSheets = [axisSheet];
+    this.canvas = document.createElement('canvas');
+    root.append(this.canvas);
+  }
+
+  connectedCallback() {
+    shared.axes.add(this);
+    if (!this.hasAttribute('aria-hidden')) this.setAttribute('aria-hidden', 'true');
+    redrawAll();
+  }
+  disconnectedCallback() { shared.axes.delete(this); }
+  attributeChangedCallback() { redrawAll(); }
+
+  draw(pageView) {
+    const view = windowFrom(this.dataset, pageView || {});
+    const dpr = window.devicePixelRatio || 1;
+    const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+    if (!w || !h || !(view.to > view.from)) return;
+    const W = Math.round(w * dpr), H = Math.round(h * dpr);
+    if (this.canvas.width !== W || this.canvas.height !== H) { this.canvas.width = W; this.canvas.height = H; }
+    const pal = shared.palette || readPalette();
+    const g = this.canvas.getContext('2d');
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, W, H);
+    const pw = w - PAD.l - PAD.r;
+    const x = t => PAD.l + ((t - view.from) / (view.to - view.from)) * pw;
+    const TICK = 4;
+
+    // The axis line along the bottom, and a short mark at every tick.
+    g.lineWidth = 1;
+    g.strokeStyle = pal.ruleStrong;
+    g.beginPath();
+    g.moveTo(Math.round(PAD.l * dpr), H - 0.5); g.lineTo(Math.round((PAD.l + pw) * dpr), H - 0.5);
+    for (const {at} of view.ticks) {
+      if (at < view.from || at > view.to) continue;
+      const tx = hair(Math.min(x(at), PAD.l + pw - 1 / dpr), dpr);
+      g.moveTo(tx, H); g.lineTo(tx, H - Math.round(TICK * dpr));
+    }
+    g.stroke();
+
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.font = `400 10.5px ${MONO}`;
+    g.textBaseline = 'alphabetic'; g.textAlign = 'center';
+    const labelY = h - TICK - 4;
+    const placed = placeTicks(g, view.ticks, x, PAD.l, PAD.l + pw);
+
+    // The hovered instant, as a reading on the axis; tick labels it covers are dropped.
+    let mark = null;
+    if (shared.hover && view.zone && !(shared.drag && shared.drag.moved)) {
+      const {t0, t1} = shared.hover;
+      const label = fmtHM(view.zone, t0, t1 - t0);
+      const tw = g.measureText(label).width;
+      const cx = Math.min(Math.max(x((t0 + t1) / 2), PAD.l + tw / 2 + 3), PAD.l + pw - tw / 2 - 3);
+      mark = {cx, tw, label, hx: x((t0 + t1) / 2)};
+    }
+
+    g.fillStyle = pal.ink3;
+    for (const {cx, label} of placed) {
+      if (mark && Math.abs(cx - mark.cx) < (g.measureText(label).width + mark.tw) / 2 + 8) continue;
+      g.fillText(label, cx, labelY);
+    }
+    if (mark) {
+      g.fillStyle = pal.ground;
+      g.fillRect(mark.cx - mark.tw / 2 - 3, labelY - 10, mark.tw + 6, 13);
+      g.fillStyle = pal.ink;
+      g.fillText(mark.label, mark.cx, labelY);
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.strokeStyle = pal.ink;
+      const hx = hair(mark.hx, dpr);
+      g.beginPath(); g.moveTo(hx, H); g.lineTo(hx, H - Math.round(TICK * dpr)); g.stroke();
+    }
   }
 }
 
 export function install() {
   customElements.define('wr-chart', WrChart);
+  customElements.define('wr-axis', WrAxis);
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && shared.drag) { shared.drag = null; redrawAll(); e.stopImmediatePropagation(); }
   }, true);
   window.addEventListener('resize', redrawAll);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', redrawAll);
+  // Canvas text uses JetBrains Mono once it has loaded.
+  if (document.fonts) {
+    document.fonts.ready.then(redrawAll);
+    document.fonts.addEventListener('loadingdone', redrawAll);
+  }
 }

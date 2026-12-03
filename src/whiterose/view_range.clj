@@ -10,6 +10,8 @@
                        listed for (a click on a chart), inside the window
   - `tag=KIND:VALUE`   repeated: show only devices with these tags (see
                        `whiterose.device-tags`)
+  - `q=TEXT`           show only devices whose nickname, MAC, vendor or IP
+                       contains TEXT (case-insensitive)
 
   The URL is the whole state, so every view can be bookmarked, reloaded and
   reached with the browser's Back and Forward."
@@ -32,6 +34,12 @@
   [^LocalDate day ^ZoneId zone]
   [(epoch (.atStartOfDay day zone)) (epoch (.atStartOfDay (.plusDays day 1) zone))])
 
+(defn before-history?
+  "Whether local date `day` in `zone` ends at or before epoch second
+  `history-from`, when whiterose's history starts (nil: nothing fetched)."
+  [^LocalDate day ^ZoneId zone history-from]
+  (or (nil? history-from) (<= (second (day-bounds day zone)) history-from)))
+
 (defn today [^ZoneId zone now]
   (LocalDate/ofInstant (Instant/ofEpochSecond (long now)) zone))
 
@@ -45,7 +53,7 @@
   (when (and (string? s) (re-matches #"[0-9a-f]{2}(:[0-9a-f]{2}){5}|ip:[0-9A-Fa-f.:]{2,45}" s))
     s))
 
-(def tag-kinds #{"network" "group" "deco" "isolated"})
+(def tag-kinds #{"network" "group" "deco" "isolated" "flag"})
 
 (defn parse-tags
   "The valid `kind:value` tags of a `tag` parameter (one string or several),
@@ -57,6 +65,17 @@
                       (when-let [[_ kind value] (re-matches #"([a-z]+):(.+)" %)]
                         (and (tag-kinds kind) (not (re-find #"[\x00-\x1f]" value))))))
         (if (sequential? v) v [v])))
+
+(def max-query-length 100)
+
+(defn parse-query
+  "The trimmed text of a `q` parameter, or nil when it is blank, too long
+  (over `max-query-length`) or holds control characters."
+  [s]
+  (when (string? s)
+    (let [q (str/trim s)]
+      (when (and (seq q) (<= (count q) max-query-length) (not (re-find #"[\x00-\x1f]" q)))
+        q))))
 
 (defn- parse-epoch [s]
   (some-> (when (string? s) (re-matches #"\d{1,11}" s)) parse-long))
@@ -80,7 +99,7 @@
   "The view for query params `params` (string keys or keywords), in `zone`
   at epoch second `now`:
   {:mode :day|:last24 :day LocalDate :base [from to] :from :to :zoomed?
-   :bucket :bars :open :sel :tags}. `:sel` is [from to] or nil. Bad or out-of-range parameters fall back to the unzoomed
+   :bucket :bars :open :sel :tags :q}. `:sel` is [from to] or nil. Bad or out-of-range parameters fall back to the unzoomed
   base; a future day falls back to the last 24 h."
   [params ^ZoneId zone now]
   (let [p        #(or (get params %) (get params (keyword %)))
@@ -108,33 +127,44 @@
      :bars    (long (Math/ceil (/ (- t f) (double bucket))))
      :open    (parse-device-key (p "open"))
      :sel     (when (parse-device-key (p "open")) (parse-sel (p "sel") f t))
-     :tags    (parse-tags (p "tag"))}))
+     :tags    (parse-tags (p "tag"))
+     :q       (parse-query (p "q"))}))
 
 ;; ---------------------------------------------------------------------------
 ;; Links
 ;; ---------------------------------------------------------------------------
 
+(defn query-pairs
+  "The [name value] pairs, in URL order, for {:day :from :to :open :sel :tags
+  :q}: what a link's query string or a GET form's hidden inputs carry."
+  [{:keys [day from to open sel tags q]}]
+  (cond-> []
+    day  (conj ["day" (str day)])
+    from (conj ["from" (str from)])
+    to   (conj ["to" (str to)])
+    open (conj ["open" open])
+    sel  (conj ["sel" (str (first sel) "-" (second sel))])
+    true (into (map (fn [t] ["tag" t])) tags)
+    q    (conj ["q" q])))
+
+(defn- encode [^String s] (URLEncoder/encode s StandardCharsets/UTF_8))
+
 (defn query-string
   "The query string (with `?`, or \"\" when empty) for {:day :from :to :open
-  :sel :tags}."
-  [{:keys [day from to open sel tags]}]
-  (let [parts (cond-> []
-                day  (conj (str "day=" day))
-                from (conj (str "from=" from))
-                to   (conj (str "to=" to))
-                open (conj (str "open=" open))
-                sel  (conj (str "sel=" (first sel) "-" (second sel)))
-                true (into (map #(str "tag=" (URLEncoder/encode ^String % StandardCharsets/UTF_8))) tags))]
+  :sel :tags :q}."
+  [params]
+  (let [parts (map (fn [[k v]] (str k "=" (if (#{"tag" "q"} k) (encode v) v))) (query-pairs params))]
     (if (seq parts) (str "?" (str/join "&" parts)) "")))
 
 (defn- base-params
   "The parameters every link of view `v` keeps: the day, the open device, the
-  tag filter."
-  [{:keys [mode day open tags]}]
+  tag filter, the text filter."
+  [{:keys [mode day open tags q]}]
   (cond-> {}
     (= :day mode) (assoc :day day)
     open          (assoc :open open)
-    (seq tags)    (assoc :tags tags)))
+    (seq tags)    (assoc :tags tags)
+    q             (assoc :q q)))
 
 (defn links
   "The query strings of the navigation controls for view `v`. `:next-day` is
@@ -155,7 +185,7 @@
         here    (cond-> (base-params v) zoomed? (assoc :from from :to to))
         self    (cond-> here (:sel v) (assoc :sel (:sel v)))
         here-closed (dissoc here :open)
-        keep    (select-keys (base-params v) [:open :tags])]
+        keep    (select-keys (base-params v) [:open :tags :q])]
     {:prev-day (query-string (assoc keep :day prev))
      :next-day (when (and (= :day mode) (.isBefore day today))
                  (query-string (assoc keep :day nxt)))
@@ -192,6 +222,23 @@
   [{:keys [tags] :as v} tag]
   (query-string (assoc (here v)
                        :tags (if (contains? tags tag) (disj tags tag) (conj (or tags (sorted-set)) tag)))))
+
+(defn day-form-params
+  "The parameters the day picker's form carries besides the day: those a
+  move to another day keeps."
+  [v]
+  (select-keys (base-params v) [:open :tags :q]))
+
+(defn filter-form-params
+  "The parameters the text filter's form carries besides `q`: the view as it
+  is."
+  [v]
+  (dissoc (here v) :q))
+
+(defn unfiltered-query
+  "The query string of view `v` without its text filter."
+  [v]
+  (query-string (dissoc (here v) :q)))
 
 (defn untagged-query
   "The query string of view `v` without its tag filter."
@@ -262,6 +309,18 @@
 (s/fdef view
   :args (s/cat :params (s/nilable map?) :zone #(instance? ZoneId %) :now nat-int?)
   :ret  ::view)
+
+(s/fdef before-history?
+  :args (s/cat :day #(instance? LocalDate %) :zone #(instance? ZoneId %) :history-from (s/nilable number?))
+  :ret  boolean?)
+
+(s/fdef parse-query
+  :args (s/cat :s any?)
+  :ret  (s/nilable string?))
+
+(s/fdef query-string
+  :args (s/cat :params map?)
+  :ret  string?)
 
 (s/fdef ticks
   :args (s/cat :zone #(instance? ZoneId %) :from int? :to int? :max-ticks (s/? pos-int?))

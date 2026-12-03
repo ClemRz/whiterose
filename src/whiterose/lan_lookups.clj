@@ -10,7 +10,8 @@
   the asker's own address, and public addresses. This shows intent (wanted to
   know who X is), not traffic; tools can skip reverse lookups, and devices
   that bypass Pi-hole are not seen."
-  (:require [clojure.string :as str]
+  (:require [clojure.spec.alpha :as s]
+            [clojure.string :as str]
             [whiterose.store.leases :as leases]
             [whiterose.store.lookups :as lookups]))
 
@@ -23,6 +24,12 @@
     (let [octets (map parse-long [d c b a])]
       (when (every? #(<= 0 % 255) octets)
         (str/join "." octets)))))
+
+(defn reverse-lookup?
+  "Whether `domain` is a reverse lookup (address to name: `*.in-addr.arpa`,
+  `*.ip6.arpa`) or a resolver discovery name (`*.resolver.arpa`). Pure."
+  [domain]
+  (boolean (re-find #"(?i)(^|\.)(in-addr|ip6|resolver)\.arpa\.?$" domain)))
 
 (defn private-ip?
   "Whether `ip` is a home-network (RFC 1918) address. Pure."
@@ -65,3 +72,7 @@
                  :last  (:at (last ls))}))
          (sort-by (juxt (comp - :count) :from :ip))
          vec)))
+
+(s/fdef reverse-lookup?
+  :args (s/cat :domain string?)
+  :ret  boolean?)

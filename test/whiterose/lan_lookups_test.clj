@@ -19,6 +19,14 @@
   (is (not (lan/private-ip? "172.32.1.1")))
   (is (not (lan/private-ip? "8.8.8.8"))))
 
+(deftest reverse-lookup-names
+  (is (lan/reverse-lookup? "121.68.168.192.in-addr.arpa"))
+  (is (lan/reverse-lookup? "b.a.9.8.ip6.arpa"))
+  (is (lan/reverse-lookup? "_dns.resolver.arpa"))
+  (is (lan/reverse-lookup? "1.0.0.10.IN-ADDR.ARPA."))
+  (is (not (lan/reverse-lookup? "in-addr.arpa.example.com")))
+  (is (not (lan/reverse-lookup? "example.com"))))
+
 (def mac-book "86:91:de:5a:d0:f5")
 (def iphone "b2:27:2e:8d:ce:7a")
 

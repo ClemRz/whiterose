@@ -76,6 +76,74 @@
     (is (str/includes? same "<wr-chart"))
     (is (str/includes? same "Clear tags"))))
 
+(deftest the-text-filter-narrows-the-cards-on-the-server
+  (seed!)
+  (let [now (quot (System/currentTimeMillis) 1000)]
+    (attrs/observe! *ds* {:mac mac :attr :deco :value "Living Room" :at now}))
+  (let [body #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))
+        hit  (body {"q" "macbook" "tag" "deco:Living Room" "day" (str (java.time.LocalDate/now zone))})
+        miss (body {"q" "pixel"})]
+    (is (str/includes? hit "<wr-chart") "nickname, any case")
+    (is (str/includes? (body {"q" "D0:F5"}) "<wr-chart") "MAC")
+    (is (str/includes? (body {"q" "68.102"}) "<wr-chart") "IP")
+    (is (not (str/includes? miss "<wr-chart")))
+    (is (str/includes? miss "No device matches \u201cpixel\u201d in this period."))
+    (testing "the filter is a GET form that keeps the view; links keep the filter"
+      (is (str/includes? hit "<input name=\"q\""))
+      (is (re-find #"<form[^>]*class=\"filter\"[^>]*>.*?<input name=\"tag\" type=\"hidden\" value=\"deco:Living Room\" />" hit))
+      (is (str/includes? hit "value=\"macbook\""))
+      (is (str/includes? hit "Clear filter"))
+      (is (str/includes? hit "&amp;q=macbook\"") "prev and next day")
+      (is (str/includes? hit "href=\"/?tag=deco%3ALiving+Room&amp;q=macbook\"") "Last 24 h"))
+    (testing "the day picker carries the tags and the text filter"
+      (is (re-find #"<form[^>]*class=\"day\".*?<input name=\"tag\" type=\"hidden\" value=\"deco:Living Room\" /><input name=\"q\" type=\"hidden\" value=\"macbook\" />" hit)))))
+
+(deftest shared-nicknames-are-told-apart
+  (seed!)
+  (let [now  (quot (System/currentTimeMillis) 1000)
+        twin "aa:bb:cc:11:22:33"]
+    (devices/seen! *ds* {:mac twin :vendor "Apple, Inc." :at now})
+    (devices/named! *ds* {:mac twin :name "MacBook <Pro>" :source :deco :at now})
+    (lookups/insert! *ds* zone [{:id 2 :at (- now 90.0) :client-ip "192.168.68.110" :device twin
+                                 :domain "b.example" :qtype "A" :status "FORWARDED" :verdict :allowed}
+                                {:id 3 :at (- now 60.0) :client-ip "192.168.68.102" :device mac
+                                 :domain "110.68.168.192.in-addr.arpa" :qtype "PTR" :status "CACHE" :verdict :allowed}])
+    (let [body (:body ((handlers/page (deps)) {:query-params {"open" mac} :csp-nonce "n"}))]
+      (is (str/includes? body "MacBook &lt;Pro&gt; ·5a:d0:f5"))
+      (is (str/includes? body "MacBook &lt;Pro&gt; ·11:22:33"))
+      (is (str/includes? body "<span class=\"who\">MacBook &lt;Pro&gt; ·11:22:33")
+          "the home-lookups list names it as its card does"))))
+
+(deftest the-page-is-honest-about-its-limits
+  (seed!)
+  (let [now (quot (System/currentTimeMillis) 1000)]
+    (attrs/observe! *ds* {:mac mac :attr :group :value "616891162" :at now}))
+  (let [body (:body ((handlers/page (assoc (deps) :group-names {"616891162" "IoT"} :isolated #{mac}))
+                     {:query-params {} :csp-nonce "n"}))]
+    (is (re-find #"<summary><svg [^>]*class=\"icon caret\"[^>]*>.*?</svg>What whiterose can&apos;t see</summary>" body)
+        "the authored caret, not the browser's marker")
+    (is (not (str/includes? body "bar-note")) "no page totals line")
+    (is (re-find #"since Dec&nbsp;|since [A-Z][a-z]{2}\u00a0\d" body) "a date never breaks")
+    (is (str/includes? body "hard-coded DNS"))
+    (is (str/includes? body "Private address: may reappear as a new device") "86:… is locally administered")
+    (is (str/includes? body " · private<span class=\"vh\">") "a short marker, explained to screen readers")
+    (is (str/includes? body "IoT<span class=\"kind\">settings</span>"))
+    (is (str/includes? body "Isolated<span class=\"kind\">settings</span>"))
+    (is (str/includes? body "not fetched"))
+    (is (str/includes? body "DNS lookups per device"))
+    (is (not (str/includes? body "class=\"stats\"")) "no per-row stats line")
+    (is (str/includes? body "1 lookup, peak 1/min") "the chart's label keeps the figures")
+    (is (not (re-find #"(?i)\brequests?\b" body)) "the product's word is lookup")))
+
+(deftest the-chart-label-reads-well
+  (seed!)
+  (let [now (quot (System/currentTimeMillis) 1000)]
+    (lookups/insert! *ds* zone (for [i (range 1234)]
+                                 {:id (+ 100 i) :at (- now 300.0) :client-ip "192.168.68.102" :device mac
+                                  :domain "c.example" :qtype "A" :status "FORWARDED" :verdict :allowed})))
+  (let [body (:body ((handlers/page (deps)) {:query-params {} :csp-nonce "n"}))]
+    (is (str/includes? body "aria-label=\"MacBook &lt;Pro&gt;: 1,235 lookups, peak 1,234/min\""))))
+
 (deftest domain-info-validates-and-answers-json
   (let [h (handlers/domain-info (deps))]
     (is (= 400 (:status (h {:query-params {:d "not a domain"}}))))
@@ -90,7 +158,12 @@
                                  :domain "123.68.168.192.in-addr.arpa" :qtype "PTR" :status "CACHE"
                                  :verdict :allowed}]))
   (let [body #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))]
-    (is (str/includes? (body {}) "<span class=\"kind\">Looked up</span>1 home device"))
+    (is (str/includes? (body {}) ">Looked up 1 home device</a>"))
+    (is (re-find #"data-picks=\"\d+\|probe\|looked up 1 home device · \d\d:\d\d\"" (body {})))
+    (testing "the facet filters on the window's flag"
+      (is (str/includes? (body {}) "href=\"/?tag=flag%3Alooked-up\""))
+      (is (str/includes? (body {"tag" "flag:looked-up"}) "<wr-chart"))
+      (is (str/includes? (body {"tag" "flag:looked-up"}) "Looked up home devices<span class=\"n\">1</span>")))
     (let [open (body {"open" mac})]
       (is (str/includes? open "Home devices it looked up"))
       (is (str/includes? open "Unknown device<span class=\"ip\"> 192.168.68.123</span>")))))
@@ -106,11 +179,55 @@
       (is (str/includes? body "picked.example"))
       (is (not (str/includes? body ">a.example<")) "the lookup two minutes ago is outside the bar")
       (is (str/includes? body "Whole window"))
-      (is (str/includes? body (str "data-sel-from=\"" m "\""))))))
+      (is (str/includes? body (str "data-sel-from=\"" m "\""))))
+    (let [body (:body ((handlers/page (deps)) {:query-params {"open" mac "sel" (str m "-" (+ m 120))}
+                                               :csp-nonce "n"}))
+          hm   #(.format (java.time.format.DateTimeFormatter/ofPattern "HH:mm")
+                         (java.time.ZonedDateTime/ofInstant (java.time.Instant/ofEpochSecond %) zone))]
+      (is (str/includes? body (str (hm m) "–" (hm (+ m 120)) " (2 min) only"))
+          "a column of bars reads from its start to its end, as the trace's tooltip does"))))
 
 (deftest empty-history-says-so
   (let [{:keys [body]} ((handlers/page (deps)) {:query-params {} :csp-nonce "n"})]
-    (is (str/includes? body "No history fetched for this period."))))
+    (is (str/includes? body "No history fetched for this period"))
+    (is (str/includes? body "<span aria-disabled=\"true\" aria-label=\"Previous day\" class=\"btn disabled\">")
+        "nothing before the history: no way back")
+    (is (not (str/includes? body "class=\"legend\"")) "no legend without traces")))
+
+(deftest a-day-before-the-history-says-when-it-starts
+  (seed!)
+  (let [body (:body ((handlers/page (deps)) {:query-params {"day" "2020-01-01"} :csp-nonce "n"}))]
+    (is (str/includes? body "whiterose&apos;s history starts on"))
+    (is (re-find #"data-nav=\"\" href=\"/\?day=\d{4}-\d\d-\d\d\">Go to " body))
+    (is (str/includes? body "<span aria-disabled=\"true\" aria-label=\"Previous day\" class=\"btn disabled\">"))
+    (is (not (str/includes? body "href=\"/?day=2019-12-31\"")) "no link further back")))
+
+(deftest the-page-has-one-axis-and-a-row-per-device
+  (seed!)
+  (let [body #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))
+        live (body {})]
+    (is (= 1 (count (re-seq #"<wr-axis " live))))
+    (is (str/includes? live "<h1>whiterose</h1>"))
+    (is (re-find #"<h2 class=\"name\"[^>]*>MacBook &lt;Pro&gt;</h2>" live))
+    (is (str/includes? live "class=\"btn on\"") "Last 24 h pressed")
+    (let [now  (quot (System/currentTimeMillis) 1000)
+          zoom (body {"from" (str (- now 3600)) "to" (str now)})]
+      (is (str/includes? zoom "class=\"btn within\"") "zoomed inside the last 24 h: outlined, not pressed")
+      (is (not (str/includes? zoom "aria-current=\"true\""))))))
+
+(deftest the-status-line-is-patched-with-the-view
+  (seed!)
+  (let [{:keys [body]} ((handlers/view (deps)) {:query-params {}})]
+    (is (str/includes? body "id=\"status\""))))
+
+(deftest reverse-lookups-fold-into-one-line
+  (seed!)
+  (let [now (quot (System/currentTimeMillis) 1000)]
+    (lookups/insert! *ds* zone [{:id 31 :at (- now 60.0) :client-ip "192.168.68.102" :device mac
+                                 :domain "1.0.0.10.in-addr.arpa" :qtype "PTR" :status "FORWARDED" :verdict :allowed}]))
+  (let [body (:body ((handlers/page (deps)) {:query-params {"open" mac} :csp-nonce "n"}))]
+    (is (str/includes? body "Reverse lookups (address → name) · 1"))
+    (is (str/includes? body "<li class=\"reverse\"><details>"))))
 
 (deftest healthz
   (let [{:keys [status body]} ((handlers/healthz (deps)) {})]

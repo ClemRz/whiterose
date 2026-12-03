@@ -6,6 +6,7 @@
             [starfederation.datastar.clojure.api :as d*]
             [starfederation.datastar.clojure.api.sse :as sse]
             [starfederation.datastar.clojure.protocols :as d*-protocols]
+            [whiterose.device-picks :as device-picks]
             [whiterose.device-series :as device-series]
             [whiterose.device-tags :as device-tags]
             [whiterose.domain-info :as domain-info]
@@ -40,10 +41,10 @@
   "The open device of view `v`: its domains and home-network lookups in the
   selected bar (or the whole window), and since when the raw log is complete
   (older lookups were pruned)."
-  [ds {:keys [open from to sel]}]
+  [ds {:keys [open from to sel]} view-keys]
   (when open
     (let [[f t] (or sel [from to])
-          es    (labeled-edges ds f t)]
+          es    (labeled-edges ds f t view-keys)]
       {:key          open
        :from         f
        :to           t
@@ -62,12 +63,13 @@
 
 (defn- labeled-edges
   "`whiterose.lan-lookups/edges` in [from, to), each with `:from-name` and
-  `:to-name`."
-  [ds from to]
+  `:to-name`, named as the cards of the view's devices (`view-keys`) are, so
+  shared nicknames carry the same short MAC."
+  [ds from to view-keys]
   (let [es     (lan-lookups/edges ds from to)
-        keys   (into #{} (comp (mapcat (juxt :from :to)) (remove nil?)) es)
-        labels (devices/labels ds (filterv mac/normalize keys) nil)
-        label  #(:name (device-series/device-label % (get labels %)))]
+        keys   (into (set view-keys) (comp (mapcat (juxt :from :to)) (remove nil?)) es)
+        labels (device-series/device-labels keys (devices/labels ds (filterv mac/normalize keys) nil))
+        label  #(:name (get labels %))]
     (mapv #(cond-> (assoc % :from-name (label (:from %)))
              (:to %) (assoc :to-name (label (:to %))))
           es)))
@@ -76,33 +78,45 @@
   "`devices` with `:looked-up` (home devices each one looked up in the window)
   and `:looked-up-by`."
   [ds devices {:keys [from to]}]
-  (let [es     (labeled-edges ds from to)
+  (let [es     (labeled-edges ds from to (map :key devices))
         out    (group-by :from es)
         in     (group-by :to es)]
     (mapv #(assoc % :looked-up (get out (:key %) []) :looked-up-by (get in (:key %) [])) devices)))
 
+(defn- with-flags
+  "`devices` with their window's flag tags (`whiterose.device-tags/flags`)."
+  [devices]
+  (mapv #(update % :tags into (device-tags/flags %)) devices))
+
 (defn- render-view
+  "{:view hiccup :status hiccup}: the `#view` region and the freshness line
+  in the header for the view in `query-params`."
   [{:keys [ds zone] :as deps} query-params]
   (let [now     (now-seconds)
         v       (vr/view query-params zone now)
-        devices (-> (device-series/series ds v)
+        all     (-> (device-series/series ds v)
                     (#(with-tags ds % (select-keys deps [:group-names :isolated])))
-                    (#(with-lan-lookups ds % v)))]
-    (pages/view-region v
-                       (filterv #(device-tags/matches? (:tags v) (:tags %)) devices)
-                       (assoc (view-context deps)
-                              :now       now
-                              :facets    (device-tags/facets devices (:tags v))
-                              :breakdown (breakdown ds v)))))
+                    (#(with-lan-lookups ds % v))
+                    with-flags)
+        found   (filterv #(device-series/matches-query? (:q v) %) all)
+        ctx     (view-context deps)]
+    {:view   (pages/view-region v
+                                (filterv #(device-tags/matches? (:tags v) (:tags %)) found)
+                                (assoc ctx
+                                       :now       now
+                                       :peak-median (device-picks/page-median (map :minutes all))
+                                       :facets    (device-tags/facets found (:tags v))
+                                       :breakdown (breakdown ds v (map :key all))))
+     :status (pages/status-line ctx zone)}))
 
 (defn page
   "GET / : the full page for the view in the query string."
   [deps]
   (fn [request]
-    {:status  200
-     :headers {"Content-Type" "text/html; charset=utf-8" "Cache-Control" "no-store"}
-     :body    (pages/page (render-view deps (:query-params request))
-                          {:nonce (:csp-nonce request)})}))
+    (let [{:keys [view status]} (render-view deps (:query-params request))]
+      {:status  200
+       :headers {"Content-Type" "text/html; charset=utf-8" "Cache-Control" "no-store"}
+       :body    (pages/page view {:nonce (:csp-nonce request) :status status})})))
 
 (defn- event-buffer
   "An SSE generator writing events, in wire format, into `sb`."
@@ -126,12 +140,15 @@
      :body    (str sb)}))
 
 (defn view
-  "GET /view : a Datastar patch of `#view` for the view in the query string."
+  "GET /view : Datastar patches of `#view` and the header's `#status` for
+  the view in the query string."
   [deps]
   (fn [request]
     (sse-response
      (fn [gen]
-       (d*/patch-elements! gen (pages/fragment (render-view deps (:query-params request))))))))
+       (let [{:keys [view status]} (render-view deps (:query-params request))]
+         (d*/patch-elements! gen (pages/fragment view))
+         (d*/patch-elements! gen (pages/fragment status)))))))
 
 (defn ingest-now
   "POST /ingest : queue an ingest run. 202 when queued, 409 when one runs."

@@ -1,5 +1,6 @@
 (ns whiterose.view-range-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
             [whiterose.view-range :as vr])
   (:import (java.time LocalDate ZoneId)))
 
@@ -86,6 +87,39 @@
     (is (= "?day=2026-12-01" (vr/untagged-query v))))
   (is (= #{"deco:Office"} (:tags (vr/view {"tag" "deco:Office"} zone now))) "a single tag is a string"))
 
+(deftest the-text-filter-is-in-the-url-and-follows-every-link
+  (let [mac "86:91:de:5a:d0:f5"
+        f   (+ dec-1 36000)
+        t   (+ dec-1 39600)
+        v   (vr/view {"day" "2026-12-01" "from" (str f) "to" (str t) "open" mac
+                      "tag" "deco:Office" "q" "  Kid's iPhone "} zone now)
+        l   (vr/links v)
+        tail "&tag=deco%3AOffice&q=Kid%27s+iPhone"]
+    (is (= "Kid's iPhone" (:q v)) "trimmed")
+    (is (= (str "?day=2026-11-30&open=" mac tail) (:prev-day l)))
+    (is (= (str "?day=2026-12-02&open=" mac tail) (:next-day l)))
+    (is (= (str "?open=" mac tail) (:last-24h l)))
+    (is (= (str "?day=2026-12-01&open=" mac tail) (:reset l)))
+    (is (str/ends-with? (:zoom-out l) tail))
+    (is (= (str "?day=2026-12-01&open=" mac tail "&") (vr/zoom-prefix v)) "drag-zoom keeps it")
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t tail "&") (vr/pick-prefix v)) "a bar click keeps it")
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac "&q=Kid%27s+iPhone") (vr/tag-query v "deco:Office"))
+        "tag pills keep it")
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac "&q=Kid%27s+iPhone") (vr/untagged-query v)))
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac "&tag=deco%3AOffice") (vr/unfiltered-query v)))
+    (testing "the forms carry the rest of the view"
+      (is (= [["open" mac] ["tag" "deco:Office"] ["q" "Kid's iPhone"]]
+             (vr/query-pairs (vr/day-form-params v)))
+          "the day picker keeps the device, tags and text filter")
+      (is (= [["day" "2026-12-01"] ["from" (str f)] ["to" (str t)] ["open" mac] ["tag" "deco:Office"]]
+             (vr/query-pairs (vr/filter-form-params v)))
+          "the text filter keeps the whole view but its own q")))
+  (testing "a blank, too long or control-character q is no filter"
+    (is (nil? (:q (vr/view {"q" "   "} zone now))))
+    (is (nil? (:q (vr/view {"q" (apply str (repeat 101 "a"))} zone now))))
+    (is (nil? (:q (vr/view {"q" "a\nb"} zone now))))
+    (is (= "" (:last-24h (vr/links (vr/view {"q" ""} zone now)))))))
+
 (deftest a-picked-bar-narrows-the-open-device
   (let [mac "86:91:de:5a:d0:f5"
         m   (+ dec-1 36000)
@@ -120,3 +154,12 @@
   (is (= 60 (vr/bucket-seconds 86400)))
   (is (= 120 (vr/bucket-seconds 86401)))
   (is (= 420 (vr/bucket-seconds (* 7 86400)))))
+
+(deftest a-day-before-the-history
+  (let [zone (java.time.ZoneId/of "UTC")
+        day  (java.time.LocalDate/parse "2026-11-24")
+        end  (second (vr/day-bounds day zone))]
+    (is (vr/before-history? day zone end) "ends exactly when the history starts")
+    (is (not (vr/before-history? day zone (dec end))))
+    (is (vr/before-history? day zone nil) "nothing fetched")
+    (is (= #{"flag:looked-up"} (vr/parse-tags "flag:looked-up")))))
