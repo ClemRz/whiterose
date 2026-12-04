@@ -129,7 +129,9 @@
         (doseq [{:keys [ip lastSeen]} ips
                 :when (and lastSeen (< (- now lastSeen) pihole-fresh-seconds)
                            (not (deco-ips ip)) (not (loopback-ips ip)))]
-          (observe-lease! tx recheck {:ip ip :mac m :source :pihole :at now}))))
+          (observe-lease! tx recheck {:ip ip :mac m :source :pihole :at now})))
+      ;; Sightings are only complete from here: device presence counts from it.
+      (state/put! tx :snapshot-at now))
     (log/info "Snapshot:" (count deco-seen) "Deco clients," (count ph-devs) "Pi-hole devices")
     {:sightings (reduce (fn [acc {:keys [hwaddr ips]}]
                           (if-let [m (mac/normalize hwaddr)]

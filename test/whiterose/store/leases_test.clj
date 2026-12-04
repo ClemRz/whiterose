@@ -105,6 +105,17 @@
           {:ip ip :from 1000.001 :to (- 5000.0 leases/backdate-limit-seconds) :mac master}]
          (leases/uncovered-before-leases *ds*))))
 
+(deftest last-seen-is-the-latest-sighting-of-each-device
+  (leases/observe! *ds* {:ip ip :mac elias :source :deco :at 1000})
+  (leases/observe! *ds* {:ip ip :mac elias :source :deco :at 1300})
+  (leases/observe! *ds* {:ip "fe80::1" :mac elias :source :pihole :at 1200})
+  (leases/observe! *ds* {:ip "192.168.68.121" :mac master :source :pihole :at 900})
+  (leases/record! *ds* {:ip "192.168.68.130" :mac "aa:bb:cc:dd:ee:ff" :from 1000 :to 2000})
+  (is (= {elias 1300.0 master 900.0}
+         (leases/last-seen *ds* [elias master "aa:bb:cc:dd:ee:ff" "00:11:22:33:44:55"]))
+      "across addresses and sources; a lease entered by hand, or no lease, is no sighting")
+  (is (= {} (leases/last-seen *ds* []))))
+
 (deftest online-lists-the-devices-sighted-in-a-window
   (leases/observe! *ds* {:ip ip :mac elias :source :deco :at 1000})
   (leases/observe! *ds* {:ip ip :mac elias :source :deco :at 1300})

@@ -452,6 +452,33 @@
      [:span.private {:title private-mac-note}
       " · private" [:span.vh (str ": " private-mac-note)]])])
 
+(defn- presence-text
+  "What a device's presence dot says (`whiterose.presence/state`), in words:
+  its tooltip and screen-reader text."
+  [zone {:keys [state last-seen why]} stale-since]
+  (let [seen (if last-seen
+               (str "last seen online " (fmt-time zone last-seen))
+               "never seen online by whiterose")]
+    (case state
+      :online  (str "Online: seen in the last run, " (fmt-time zone last-seen))
+      :offline (str "Offline: not seen by the Deco in the last run, " seen)
+      :unknown (str "Online status unknown: "
+                    (case why
+                      :stale        (str "no ingest since " (fmt-time zone stale-since))
+                      :no-snapshot  "the last run could not read Pi-hole's network table"
+                      :deco-failing "the Deco was not reached in the last run"
+                      :deco-off     "Pi-hole did not see it in the last run and the Deco is not configured")
+                    ", " seen))))
+
+(defn- presence-dot
+  "A device's presence: a filled dot when online, a ring when offline, a
+  dashed ring when unknown, as the source lights draw reached, unreachable
+  and not configured. Nil without a presence."
+  [{:keys [presence]} {:keys [zone sources]}]
+  (when presence
+    (let [text (presence-text zone presence (:stale-since sources))]
+      [:span {:class (str "presence " (name (:state presence))) :role "img" :aria-label text :title text}])))
+
 (defn- new-pills
   "The card's first sightings in the window: a link to the domains when it
   looked up domains or reached companies for the first time, and a mark when
@@ -475,7 +502,7 @@
 
 (defn- device-row
   [{:keys [key name named? total blocked bars tags looked-up minutes] :as device} v
-   {:keys [breakdown zone now peak-median]}]
+   {:keys [breakdown zone now peak-median] :as ctx}]
   (let [share   (blocked-share blocked total)
         picks   (device-picks/picks device zone peak-median)
         ;; The trace's figures: its accessible label, and its text without JavaScript.
@@ -493,6 +520,7 @@
      [:div.lead
       [:div.title
        [:h2.name {:title (if named? name (str name " (no nickname in the Deco)"))} name]
+       (presence-dot device ctx)
        [:a.btn.toggle {:href          (str "/" (if open? (:close (vr/links v)) (vr/open-query v key)))
                        :data-nav      ""
                        :aria-expanded (str open?)
@@ -548,10 +576,12 @@
 (defn- silent-row
   "A silent device: its name, addresses and tags, when it was last seen online
   and when it last looked anything up."
-  [{:keys [key name named? tags last-seen last-lookup] :as device} v {:keys [zone now]}]
+  [{:keys [key name named? tags last-seen last-lookup] :as device} v {:keys [zone now] :as ctx}]
   [:li {:id (dom-id "silent-" key) :data-filter (device-series/search-text device)}
    [:div.lead
-    [:h3.name {:title (if named? name (str name " (no nickname in the Deco)"))} name]
+    [:div.title
+     [:h3.name {:title (if named? name (str name " (no nickname in the Deco)"))} name]
+     (presence-dot device ctx)]
     (sub-line device)
     (when (or (seq tags) (new? device))
       [:div.pills (new-pills device v zone) (for [t tags] (pill v t {:now now :zone zone}))])]

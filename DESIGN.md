@@ -270,6 +270,9 @@ The signature component: a canvas per device, drawn on whole device pixels. Hair
 ### Source lights
 At the start of the freshness line, one per source: a 13px icon (a shield for Pi-hole, a squat cylinder for the Deco) and a 6px dot. Reached in the last run: a filled ink-secondary dot. Not reached: the icon in ink and a hollow ink ring. Not configured: a muted icon and a dashed ring. The words ("Deco: unreachable since Dec 3 19:56 (timed out)", the time being the last success) are the tooltip and screen-reader text, never on the line. When no run has happened for three ingest intervals, "no ingest since …" follows in 600-weight ink. Shape carries the state, never colour: the lights are not pen.
 
+### Presence dot
+Before each device's name (trace cards and silent devices), the source lights' 6px marks for the device itself: online now, a filled ink-secondary dot; offline (the Deco read and did not list it), a hollow ink-secondary ring; unknown (the Deco not read, no snapshot, or no recent run), a dashed muted ring. It follows the name in the markup, so screen readers reach the name first. The words ("Offline: not seen by the Deco in the last run, last seen online Dec 4 13:40") are its tooltip and accessible name.
+
 ### Red-pen pick
 A 1px pen tick from the top of the plot down to the bar, capped with a 6px crossbar, labelled in mono wholly beside it, never across the tick (right by default, left when the right has no room). A label that would collide moves to the other side, then down a line onto a paper backing; a label too long for either side is cut with an ellipsis that keeps its trailing " · HH:MM", so a cut label still says when. Two kinds only:
 - **Probe:** the first lookup of another home device in the window, labelled with how many home devices were looked up and when.

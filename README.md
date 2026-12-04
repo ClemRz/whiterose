@@ -17,6 +17,8 @@ history so you can go back to any day and zoom in on any minute.
 - What is new: the domains a device looked up and the TrackerDB companies it
   reached for the first time, and the devices that joined the network, in
   the window on screen.
+- Whether each device is online now: seen in the last run, missed by the
+  Deco, or unknown when the Deco was not read.
 - Tags from the Deco on each device (Wi-Fi network, parental-control group,
   the Deco unit it is connected to, Device Isolation); click one to filter.
 - Move day by day, or watch the rolling last 24 hours.
@@ -160,6 +162,9 @@ java -jar whiterose.jar check-config               # validate the environment
   anything up.
 - Phones and computers using rotating private Wi-Fi addresses appear as a new
   device after each rotation. Set the address to *Fixed* for your home network.
+- "Offline" needs the Deco: Pi-hole sees only the devices that talk to the
+  Pi, so without the Deco a device it misses is shown as unknown. Presence
+  is as fresh as the last run (5 minutes by default).
 - The Deco's local API lists online clients only, so a device's nickname is
   learned the first time it is seen online.
 - The Deco's local API gives parental-control groups by id and does not

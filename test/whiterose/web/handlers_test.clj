@@ -370,3 +370,31 @@
         (is (not (str/includes? open ">New: ")))
         (is (not (str/includes? open "class=\"new\"")))
         (is (str/includes? open "whiterose&apos;s records begin in this window"))))))
+
+(deftest each-device-shows-whether-it-is-online-now
+  (seed!)
+  (seed-silent!)
+  (let [now  (quot (System/currentTimeMillis) 1000)
+        body #(:body ((handlers/page (assoc (deps) :pihole-ips #{"192.168.68.129"}))
+                      {:query-params {} :csp-nonce "n"}))
+        run! (fn [deco]
+               (state/record-source! *ds* :pihole {:at now :outcome "ok"})
+               (state/record-source! *ds* :deco {:at now :outcome deco})
+               (state/put! *ds* :snapshot-at now))]
+    (testing "before the first run: no dot"
+      (is (not (str/includes? (body) "class=\"presence"))))
+    (leases/observe! *ds* {:ip "192.168.68.102" :mac mac :source :deco :at now})
+    (run! "ok")
+    (let [b (body)]
+      (is (re-find #"<span aria-label=\"Online: seen in the last run, \w{3} \d+ \d\d:\d\d\" class=\"presence online\" role=\"img\"" b)
+          "the MacBook, seen in this run")
+      (is (re-find #"<span aria-label=\"Offline: not seen by the Deco in the last run, last seen online \w{3} \d+ \d\d:\d\d\" class=\"presence offline\"" b)
+          "the silent Echo, last seen a minute before")
+      (is (re-find #"</h2><span aria-label=\"Online:[^\"]*\" class=\"presence online\"" b)
+          "after the name, for screen readers"))
+    (testing "missed while the Deco failed: unknown, a dashed ring"
+      (run! "failed")
+      (is (re-find #"<span aria-label=\"Online status unknown: the Deco was not reached in the last run, last seen online [^\"]+\" class=\"presence unknown\"" (body))))
+    (testing "without the Deco"
+      (run! "not-configured")
+      (is (str/includes? (body) "Online status unknown: Pi-hole did not see it in the last run and the Deco is not configured")))))

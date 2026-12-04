@@ -13,12 +13,14 @@
             [whiterose.first-seen :as first-seen]
             [whiterose.lan-lookups :as lan-lookups]
             [whiterose.mac :as mac]
+            [whiterose.presence :as presence]
             [whiterose.silent-devices :as silent-devices]
             [whiterose.source-status :as source-status]
             [whiterose.store.devices :as devices]
             [whiterose.store.device-attrs :as device-attrs]
             [whiterose.ingest-schedule :as schedule]
             [whiterose.store.ingest-state :as ingest-state]
+            [whiterose.store.leases :as leases]
             [whiterose.store.lookups :as lookups]
             [whiterose.view-range :as vr]
             [whiterose.web.pages :as pages])
@@ -28,12 +30,16 @@
 
 (defn- sources
   "The status lights of Pi-hole and the Deco at `now`
-  (`whiterose.source-status`): {:lights {source light} :stale-since}."
+  (`whiterose.source-status`): {:lights {source light} :stale-since
+  :presence}, `:presence` being what device presence needs
+  (`whiterose.presence/context`)."
   [ds ingest now]
   (let [records (into {} (keep (fn [src] (some->> (ingest-state/source-record ds src) (vector src))))
-                      source-status/sources)]
+                      source-status/sources)
+        stale   (source-status/stale-since records now (schedule/interval-seconds ingest))]
     {:lights      (into {} (map (juxt identity #(source-status/light (get records %)))) source-status/sources)
-     :stale-since (source-status/stale-since records now (schedule/interval-seconds ingest))}))
+     :stale-since stale
+     :presence    (presence/context records (ingest-state/get-number ds :snapshot-at) stale)}))
 
 (defn- view-context
   "What the `#view` region needs besides the series."
@@ -106,6 +112,13 @@
                           (get new-devices key) (assoc :device (get new-devices key)))))
         devices))
 
+(defn- with-presence
+  "`devices` with `:presence`, whether each is online now
+  (`whiterose.presence/state`); nil for a card that is not a device's MAC."
+  [ds devices ctx]
+  (let [seen (leases/last-seen ds (into [] (keep :mac) devices))]
+    (mapv #(assoc % :presence (when-let [m (:mac %)] (presence/state (get seen m) ctx))) devices)))
+
 (defn- with-flags
   "`devices` with their window's flag tags (`whiterose.device-tags/flags`)."
   [devices]
@@ -125,12 +138,14 @@
                     (#(with-tags ds % (select-keys deps [:group-names :isolated])))
                     (#(with-lan-lookups ds % v))
                     (with-firsts firsts)
-                    with-flags)
+                    with-flags
+                    (#(with-presence ds % (get-in ctx [:sources :presence]))))
         found   (filterv #(device-series/matches-query? (:q v) %) all)
         silent  (-> (silent-devices/for-view ds v (map :key all) (:pihole-ips deps))
                     (#(with-tags ds % (select-keys deps [:group-names :isolated])))
                     (#(filterv (partial device-series/matches-query? (:q v)) %))
-                    (with-firsts firsts))
+                    (with-firsts firsts)
+                    (#(with-presence ds % (get-in ctx [:sources :presence]))))
         tagged? #(device-tags/matches? (:tags v) (:tags %))]
     {:view   (pages/view-region v
                                 (filterv tagged? found)

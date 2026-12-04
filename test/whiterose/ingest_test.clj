@@ -77,7 +77,8 @@
     (is (= {:outcome "ok" :attempt-at (double now) :ok-at (double now) :error nil}
            (state/source-record *ds* :pihole)))
     (is (= {:outcome "ok" :attempt-at (double now) :ok-at (double now) :error nil}
-           (state/source-record *ds* :deco))))
+           (state/source-record *ds* :deco)))
+    (is (= (double now) (state/get-number *ds* :snapshot-at)) "the run's sightings were stored"))
   (testing "a failing Deco keeps its last success and says why"
     (with-redefs [pihole/network-devices (constantly pihole-devices)
                   pihole/reduce-queries  fake-pihole-queries
@@ -92,7 +93,9 @@
                   deco/snapshot          (constantly [])]
       (is (thrown? java.net.ConnectException (ingest/ingest! (ctx) (+ now 600))))
       (is (= {:outcome "failed" :attempt-at (double (+ now 600)) :ok-at (double (+ now 300)) :error "connection-refused"}
-             (state/source-record *ds* :pihole)))))
+             (state/source-record *ds* :pihole)))
+      (is (= (double (+ now 300)) (state/get-number *ds* :snapshot-at))
+          "no snapshot was stored: the last stored one stands")))
   (testing "a Pi-hole failure while fetching is recorded too"
     (with-redefs [pihole/network-devices (constantly pihole-devices)
                   pihole/reduce-queries  (fn [& _] (throw (java.net.http.HttpTimeoutException. "timed out")))

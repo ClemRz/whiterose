@@ -38,6 +38,7 @@ whiterose joins Pi-hole's query log with the Deco's device nicknames over time: 
 
 - One card per device with a per-minute bar chart, each bar split into blocked, allowed and other; day navigation, rolling last 24 h, drag-to-zoom on any chart.
 - Per device: blocked and allowed domains for the window on screen, busiest first; hovering a domain explains it from Ghostery's TrackerDB (service, company, category) with search links.
+- Whether each device is online now (seen in the last run), offline (missed by the Deco) or unknown (the Deco not read, or no recent run).
 - Tags from the Deco: Wi-Fi network (SSID), parental-control group, the Deco unit a device is connected to, Device Isolation; filtering on them.
 - Flags devices that look up other home devices' addresses, and lists who looked up whom.
 - Marks what is new in the window: domains a device looked up and TrackerDB companies it reached for the first time (with when), and devices that joined the network; a count on each card leads to them. The first 24 hours of records mark nothing ("since records began").

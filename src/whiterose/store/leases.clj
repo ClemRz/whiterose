@@ -13,7 +13,8 @@
 
   Leases are never deleted, so `owner-at` answers for any past moment. Leases
   from before whiterose observed an IP can be entered by hand (`record!`)."
-  (:require [next.jdbc :as jdbc]
+  (:require [clojure.string :as str]
+            [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]))
 
 (def ^:private as-maps {:builder-fn rs/as-unqualified-lower-maps})
@@ -204,6 +205,21 @@
                                 ORDER BY min(abs(valid_from - ?), abs(coalesce(valid_to, last_seen) - ?)) LIMIT 1"
                                ip (+ at window) (- at window) at at]
                            as-maps)))
+
+(defn last-seen
+  "{mac epoch-seconds}: the latest sighting of each of `macs` by the Deco or
+  Pi-hole. Leases entered by hand are not sightings; devices never sighted
+  are left out."
+  [ds macs]
+  (if (empty? macs)
+    {}
+    (->> (jdbc/execute! ds (into [(str "SELECT mac, MAX(last_seen) AS seen FROM ip_lease
+                                        WHERE source <> 'user' AND mac IN ("
+                                       (str/join "," (repeat (count macs) "?")) ")
+                                        GROUP BY mac")]
+                                 macs)
+                        as-maps)
+         (into {} (map (juxt :mac :seen))))))
 
 (defn online
   "The devices the Deco or Pi-hole saw online in [from, to):

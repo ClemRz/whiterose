@@ -265,6 +265,14 @@ h2.name, h3.name {
   font-size: 16.5px; font-weight: 700; line-height: 22px; letter-spacing: -.01em;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+/* Online now: the source lights' marks (filled, ring, dashed), before the
+   name on screen but after it for screen readers, which reach the name first. */
+.presence {
+  order: -1; flex: none; width: 6px; height: 6px; margin-right: -2px;
+  border-radius: 50%; border: 1px solid var(--ink-2); background: var(--ink-2);
+}
+.presence.offline { background: transparent; }
+.presence.unknown { border: 1px dashed var(--ink-3); background: transparent; }
 .btn.toggle {
   position: relative; flex: none; height: 20px; padding: 0 6px; gap: 3px;
   font-size: 12px; color: var(--ink-2);
