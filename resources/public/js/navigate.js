@@ -80,6 +80,8 @@ function onKey(e) {
   if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'ArrowLeft') follow('a[aria-label="Previous day"]');
   else if (e.key === 'ArrowRight') follow('a[aria-label="Next day"]');
+  // Escape first collapses the open domains (dropping any selected bar), then zooms out.
+  else if (e.key === 'Escape' && document.querySelector('#view .row.open a.toggle')) follow('.row.open a.toggle');
   else if (e.key === 'Escape' || e.key === '-') follow('a[title^="Zoom out"]');
 }
 

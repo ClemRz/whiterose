@@ -799,7 +799,7 @@ class WrChart extends HTMLElement {
         this.activate(c);
         return;
       case 'Escape':
-        // Without a cursor, Escape is the page's zoom-out shortcut.
+        // Without a cursor, Escape is the page's: collapse the open domains, else zoom out.
         if (!c) return;
         e.preventDefault(); e.stopPropagation();
         this.clearCursor();
