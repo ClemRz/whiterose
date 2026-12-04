@@ -76,13 +76,24 @@ export function follow(selector) {
   if (a && a.tagName === 'A') a.click();
 }
 
+/** The traces shown, top to bottom: those of rows the filter hides are left out. */
+export function traces() {
+  return [...document.querySelectorAll('#view .row:not([hidden]) wr-chart')];
+}
+
 function onKey(e) {
   if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === 'ArrowLeft') follow('a[aria-label="Previous day"]');
+  // No trace focused (a focused one takes its own arrows): Down selects the first, Up the last.
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.shiftKey) {
+    const all = traces();
+    const t = e.key === 'ArrowDown' ? all[0] : all[all.length - 1];
+    if (t) { e.preventDefault(); t.focus(); }
+  }
+  else if (e.key === 'ArrowLeft') follow('a[aria-label="Previous day"]');
   else if (e.key === 'ArrowRight') follow('a[aria-label="Next day"]');
-  // Escape first collapses the open domains (dropping any selected bar), then zooms out.
-  else if (e.key === 'Escape' && document.querySelector('#view .row.open a.toggle')) follow('.row.open a.toggle');
-  else if (e.key === 'Escape' || e.key === '-') follow('a[title^="Zoom out"]');
+  // Escape collapses the open domains (dropping any selected bar); only - zooms out.
+  else if (e.key === 'Escape') follow('.row.open a.toggle');
+  else if (e.key === '-') follow('a[title^="Zoom out"]');
 }
 
 /** True when the view is the rolling last 24 h: no day, no moved range, no zoom. */

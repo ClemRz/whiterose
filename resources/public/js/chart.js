@@ -29,12 +29,15 @@
 // grabbing the trace: every trace and the axis follow the pointer, and the
 // whole range (the day, or the day-long `base` dragged off the calendar) moves
 // by the dragged time with any zoom inside it, across midnight if need be,
-// never past now, so Zoom out and Reset zoom keep the move; a click on a bar opens that device's domains for that bar;
-// double-click zooms out. From the keyboard, a focused chart takes
+// never past now, so Zoom out and Reset zoom keep the move; a click on a bar opens that device's domains for that bar.
+// From the keyboard, a focused chart takes
 // Left/Right/Home/End to move a cursor, Shift to extend a range, Enter to zoom
-// to the range (or open the bar's domains) and Escape to drop the cursor.
+// to the range (or open the bar's domains), Up/Down to move to the trace
+// above or below (the cursor follows, at the same time), Shift+Down to open its device's
+// domains (for the cursor's bar or range, else the whole window), Shift+Up to close them and
+// Escape to drop the cursor.
 
-import {navigate, follow} from './navigate.js';
+import {navigate, traces} from './navigate.js';
 
 // The plot fills the element's width; the top PAD.t pixels are headroom for
 // picks and the y maximum. <wr-axis> uses the same left/right padding, so its
@@ -43,7 +46,6 @@ const PAD = {l: 0, r: 0, t: 14, b: 1};
 const MIN_DRAG_PX = 4;
 const PAN_WAIT_MS = 10000;  // after a pan, hold the traces where they were dropped this long at most
 const MIN_COL_DEVICE_PX = 2;   // narrower bars share columns at least this wide
-const CLICK_DELAY = 250;   // wait this long for a second click (zoom out) before picking a bar
 const HATCH_PX = 5;        // spacing of the not-fetched hatch, CSS pixels
 const MONO = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
 const SEGMENTS = [
@@ -55,7 +57,7 @@ const SEGMENTS = [
 // userAgentData says "macOS" (Chromium), navigator.platform "MacIntel" (Safari, Firefox).
 const APPLE = /mac|iphone|ipad/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '');
 const isZoomKey = e => (APPLE ? e.metaKey : e.ctrlKey);
-const KEYS = 'ArrowLeft ArrowRight Home End Shift+ArrowLeft Shift+ArrowRight Enter Escape';
+const KEYS = 'ArrowLeft ArrowRight Home End Shift+ArrowLeft Shift+ArrowRight Enter ArrowDown ArrowUp Shift+ArrowDown Shift+ArrowUp Escape';
 
 const shared = {
   charts: new Set(),
@@ -67,7 +69,6 @@ const shared = {
   cursor: null,         // keyboard cursor {chart, u, anchor}; anchor is a unit index or null
   sharedScale: false,
   frame: 0,
-  pickTimer: 0,
   palette: null,
 };
 
@@ -752,7 +753,7 @@ class WrChart extends HTMLElement {
       const d = shared.drag;
       if (!d || d.chart !== this) return;
       shared.drag = null;
-      if (!d.moved) { redrawAll(); this.pickLater(d.x0); return; }
+      if (!d.moved) { redrawAll(); this.pick(d.x0); return; }
       if (d.mode === 'pan') {
         const {go} = this.panTo(d.x1 - d.x0);
         shared.hover = null; hideTip(); redrawAll();
@@ -771,11 +772,6 @@ class WrChart extends HTMLElement {
     });
     cv.addEventListener('pointercancel', () => { shared.drag = null; slide(0); hideTip(); redrawAll(); });
     cv.addEventListener('pointerleave', () => { if (!shared.drag) this.leave(); });
-    cv.addEventListener('dblclick', e => {
-      e.preventDefault();
-      clearTimeout(shared.pickTimer);
-      follow('a[title^="Zoom out"]');
-    });
   }
 
   bindKeys() {
@@ -798,8 +794,16 @@ class WrChart extends HTMLElement {
         e.preventDefault(); e.stopPropagation();
         this.activate(c);
         return;
+      case 'ArrowDown':
+        if (e.shiftKey ? !this.openDomains(c) : !this.moveTrace(c, 1)) return;
+        e.preventDefault(); e.stopPropagation();
+        return;
+      case 'ArrowUp':
+        if (e.shiftKey ? !this.closeDomains() : !this.moveTrace(c, -1)) return;
+        e.preventDefault(); e.stopPropagation();
+        return;
       case 'Escape':
-        // Without a cursor, Escape is the page's: collapse the open domains, else zoom out.
+        // Without a cursor, Escape is the page's: collapse the open domains.
         if (!c) return;
         e.preventDefault(); e.stopPropagation();
         this.clearCursor();
@@ -823,7 +827,7 @@ class WrChart extends HTMLElement {
     const s = this.sumOf(a, b);
     const rect = this.getBoundingClientRect();
     showTip({clientX: rect.left + this.unitCenter(u), below: rect.bottom},
-            this.tipHtml(a, b, ranged ? 'Enter to zoom in' : 'Enter for its domains · Shift+arrows select a range'));
+            this.tipHtml(a, b, ranged ? 'Enter to zoom in · Shift+↓ for its domains' : 'Enter or Shift+↓ for its domains · Shift+←/→ select a range'));
     const picks = this.picksIn(t0, t1).map(p => `. Pick: ${p.label}`).join('');
     const busiest = this.busiestText(s);
     this.live.textContent = `${fmtHM(view.zone, t0, t1 - t0)} · ${plural(s.total, 'lookup')}, ${fmtNum(s.blocked)} blocked`
@@ -848,19 +852,64 @@ class WrChart extends HTMLElement {
     else redrawAll();
   }
 
+  /**
+   * Up/Down: focus the trace above (`step` -1) or below (1), taking the
+   * cursor `c` along to the same bar or range. False at the first or last trace.
+   */
+  moveTrace(c, step) {
+    const all = traces();
+    const next = all[all.indexOf(this) + step];
+    if (!next) return false;
+    next.focus();  // this one's blur drops the cursor
+    if (c && next.geom) {
+      const last = next.geom.units - 1;
+      next.moveCursor(Math.min(c.u, last), c.anchor === null ? null : Math.min(c.anchor, last));
+    }
+    return true;
+  }
+
+  /**
+   * Shift+Down: open this device's domains for the cursor's bar or range, or, with
+   * no cursor, its Domains toggle (the whole window) unless already open.
+   * False when there is nothing to do, so the key keeps its default.
+   */
+  openDomains(c) {
+    const key = this.getAttribute('data-device');
+    if (!key || !this.geom) return false;
+    if (c) {
+      const {view} = this.geom;
+      const {t0, t1} = this.spanOf(c.anchor ?? c.u, c.u);
+      shared.cursor = null; shared.hover = null; hideTip();
+      navigate(`${view.pickBase}open=${encodeURIComponent(key)}&sel=${t0}-${t1}`);
+      return true;
+    }
+    const row = this.closest('.row');
+    const toggle = row && row.querySelector('a.toggle');
+    if (!toggle || row.classList.contains('open')) return false;
+    toggle.click();
+    return true;
+  }
+
+  /** Shift+Up: close this device's open domains, the way its Domains toggle does. False when they are not open. */
+  closeDomains() {
+    const row = this.closest('.row');
+    const toggle = row && row.querySelector('a.toggle');
+    if (!toggle || !row.classList.contains('open')) return false;
+    shared.cursor = null; shared.hover = null; hideTip();
+    toggle.click();
+    return true;
+  }
+
   leave() { shared.hover = null; hideTip(); redrawAll(); }
 
-  /** Open this device's domains for the unit (bar or column) at plot x `px`, unless a double-click follows. */
-  pickLater(px) {
+  /** Open this device's domains for the unit (bar or column) at plot x `px`. */
+  pick(px) {
     const key = this.getAttribute('data-device');
     if (!key || !this.geom) return;
     const {view} = this.geom;
     const {t0, t1} = this.spanOf(this.unitAt(px));
-    clearTimeout(shared.pickTimer);
-    shared.pickTimer = setTimeout(() => {
-      hideTip();
-      navigate(`${view.pickBase}open=${encodeURIComponent(key)}&sel=${t0}-${t1}`);
-    }, CLICK_DELAY);
+    hideTip();
+    navigate(`${view.pickBase}open=${encodeURIComponent(key)}&sel=${t0}-${t1}`);
   }
 }
 

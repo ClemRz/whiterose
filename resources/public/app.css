@@ -204,9 +204,28 @@ input[type="search"] { width: 240px; max-width: 100%; }
   display: grid; grid-template-columns: var(--lead) minmax(0, 1fr); column-gap: var(--gap);
 }
 .axis-row { align-items: end; height: 24px; border-bottom: 1px solid var(--ink); }
-.axis-lead {
-  color: var(--ink-2); font-size: 12px; padding-bottom: 4px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.axis-lead { position: relative; align-self: center; color: var(--ink-2); font-size: 12px; }
+.shortcuts { display: inline-flex; padding: 3px; cursor: help; }
+.shortcuts .icon { width: 16px; height: 16px; stroke-width: 1.5; }
+.shortcuts:hover { color: var(--ink); }
+.shortcuts-tip {
+  position: absolute; left: 0; top: calc(100% + 2px); z-index: 8; display: none;
+  width: max-content; max-width: min(46ch, calc(100vw - 32px)); margin: 0; padding: 8px 12px;
+  grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-items: baseline;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--ink); line-height: 1.4;
+}
+.shortcuts:hover + .shortcuts-tip, .shortcuts:focus-visible + .shortcuts-tip { display: grid; }
+/* Both lists share the tooltip's two columns: keys left, what they do right. */
+.shortcuts-tip dl { display: contents; }
+.shortcuts-tip .tip-section {
+  grid-column: 1 / -1; margin: 6px 0 0; padding-top: 6px; border-top: 1px solid var(--rule);
+  font-weight: 600; color: var(--ink);
+}
+.shortcuts-tip dt { white-space: nowrap; }
+.shortcuts-tip dd { margin: 0; color: var(--ink-2); }
+.shortcuts-tip kbd {
+  font: 11px/1 var(--mono); padding: 1px 4px; border: 1px solid var(--rule-strong); border-radius: 2px;
+  background: var(--ground);
 }
 wr-axis { display: block; height: 23px; min-width: 0; }
 
@@ -357,7 +376,7 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
 }
 
 /* Without JavaScript the traces, the scale toggle and Fetch now cannot work:
-   hide the controls and the drag hint, and show each trace's figures as text
+   hide the controls and the shortcuts icon, and show each trace's figures as text
    (with JavaScript the chart's shadow root hides it). */
 .trace-text { display: none; }
 @media (scripting: none) {

@@ -68,6 +68,35 @@
    :group   "M6 7a2.25 2.25 0 1 0 0-4.5A2.25 2.25 0 0 0 6 7ZM1.5 13.5a4.5 4.5 0 0 1 9 0M10.5 2.6a2.25 2.25 0 0 1 0 4.3M12 9.2a4.5 4.5 0 0 1 2.5 4.3"
    :deco    "M8 14.5S3.25 10 3.25 6.25a4.75 4.75 0 0 1 9.5 0C12.75 10 8 14.5 8 14.5ZM8 8a1.75 1.75 0 1 0 0-3.5A1.75 1.75 0 0 0 8 8Z"})
 
+(def ^:private shortcuts
+  "A keyboard icon in the axis row whose tooltip lists the pointer and
+  keyboard shortcuts. CSS shows the list on hover or focus; the tooltip only
+  describes what JavaScript does, so it hides with the rest without it."
+  (let [kbds (fn [& ks] (interpose " " (map (fn [k] [:kbd k]) ks)))]
+    (list
+     [:span.shortcuts {:tabindex "0" :role "img" :aria-label "Shortcuts" :aria-describedby "shortcuts-tip"}
+      [:svg.icon {:viewBox "0 0 16 16" :aria-hidden "true" :focusable "false"}
+       [:path {:d "M1.5 4.5h13v7h-13ZM4 7h.01M6.67 7h.01M9.33 7h.01M12 7h.01M5 9.5h6"}]]]
+     [:div#shortcuts-tip.shortcuts-tip {:role "tooltip"}
+      [:dl
+       [:dt "Drag a trace"] [:dd "move in time"]
+       [:dt (kbds "⌘/Ctrl") "-drag"] [:dd "zoom to the range"]
+       [:dt "Click a bar"] [:dd "its domains"]
+       [:dt (kbds "-")] [:dd "zoom out"]
+       [:dt (kbds "Esc")] [:dd "close the open domains"]
+       [:dt (kbds "←" "→")] [:dd "previous / next day"]
+       [:dt (kbds "↓" "↑")] [:dd "select the first / last trace"]]
+      [:p.tip-section "On a focused trace"]
+      [:dl
+       [:dt (kbds "←" "→")] [:dd "move the cursor"]
+       [:dt (kbds "↑" "↓")] [:dd "the trace above / below"]
+       [:dt (kbds "Home" "End")] [:dd "first / last bar"]
+       [:dt (kbds "Shift") "+" (kbds "←" "→")] [:dd "select a range"]
+       [:dt (kbds "Enter")] [:dd "zoom to the range, or open the bar's domains"]
+       [:dt (kbds "Shift") "+" (kbds "↓")] [:dd "open its domains, for the bar or range if any"]
+       [:dt (kbds "Shift") "+" (kbds "↑")] [:dd "close its domains"]
+       [:dt (kbds "Esc")] [:dd "drop the cursor"]]])))
+
 (defn- caret
   "The disclosure caret, pointing down; `up?` points it up. A `<details>`
   summary uses it down and CSS turns it when open."
@@ -111,7 +140,7 @@
        "Last 24 h"]
       [:span.range (vr/range-label zone (:from v) (:to v))]
       (when zoomed?
-        (list (nav-link (:zoom-out links) "Zoom out" {:title "Zoom out (or double-click a trace)"})
+        (list (nav-link (:zoom-out links) "Zoom out" {:title "Zoom out (or press -)"})
               (nav-link (:reset links) "Reset zoom" {:title "Back to the whole range"})))]
      (when (seq devices) (legend))]))
 
@@ -409,7 +438,7 @@
      (if (seq devices)
        [:div#devices.record
         [:div.axis-row
-         [:p.axis-lead "Drag a trace to move in time · ⌘/Ctrl-drag to zoom · click a bar for its domains"]
+         [:div.axis-lead shortcuts]
          [:wr-axis (assoc axis :aria-hidden "true")]]
         (map #(device-row % v ctx) devices)]
        (empty-message v ctx))]))
