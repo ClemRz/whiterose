@@ -4,7 +4,11 @@
 
   Query parameters:
   - `day=YYYY-MM-DD`  a whole day in the configured zone; absent = the last 24 h
-  - `from`, `to`      epoch seconds: a zoomed window inside the day (or the 24 h)
+  - `base=FROM-TO`    epoch seconds: a day-long window dragged off the
+                       calendar (it may cross midnight, never past now); it
+                       replaces `day`, and the day it shows is that of its middle
+  - `from`, `to`      epoch seconds: a zoomed window inside the day, the
+                       24 h, or the `base`
   - `open=KEY`        the device (MAC or `ip:<address>`) whose domains are listed
   - `sel=FROM-TO`     epoch seconds: the bar the open device's domains are
                        listed for (a click on a chart), inside the window
@@ -26,6 +30,8 @@
 (def minute 60)
 (def max-bars 1440)
 (def min-zoom-seconds (* 5 minute))
+(def min-base-seconds (* 23 3600))     ; a day's length, whatever DST does to it
+(def max-base-seconds (* 25 3600))
 
 (defn- epoch [^ZonedDateTime zdt] (.toEpochSecond zdt))
 
@@ -95,18 +101,44 @@
   [span]
   (* minute (max 1 (long (Math/ceil (/ span (* minute max-bars)))))))
 
+(defn- parse-base
+  "[from to] from a `base` value \"FROM-TO\": whole minutes, a day long (see
+  `min-base-seconds`), slid back to end at `latest` at the latest; else nil."
+  [s latest]
+  (when-let [[_ a b] (when (string? s) (re-matches #"(\d{1,11})-(\d{1,11})" s))]
+    (let [f    (* minute (quot (parse-long a) minute))
+          t    (* minute (quot (parse-long b) minute))
+          late (max 0 (- t latest))]
+      (when (<= min-base-seconds (- t f) max-base-seconds)
+        [(- f late) (- t late)]))))
+
+(defn- day-of-middle [[f t] ^ZoneId zone]
+  (LocalDate/ofInstant (Instant/ofEpochSecond (quot (+ f t) 2)) zone))
+
 (defn view
   "The view for query params `params` (string keys or keywords), in `zone`
   at epoch second `now`:
-  {:mode :day|:last24 :day LocalDate :base [from to] :from :to :zoomed?
-   :bucket :bars :open :sel :tags :q}. `:sel` is [from to] or nil. Bad or out-of-range parameters fall back to the unzoomed
-  base; a future day falls back to the last 24 h."
+  {:mode :day|:last24 :day LocalDate :base [from to] :moved? :latest :from :to
+   :zoomed? :bucket :bars :open :sel :tags :q}. `:base` is the whole range
+  the page is about: the day, the last 24 h, or a day-long window dragged off
+  the calendar (`:moved?`, its `:day` the day of its middle). `:latest` is the
+  end of the current minute, past which no base goes. A zoom stays inside the
+  base. `:sel` is [from to] or nil. Bad or out-of-range parameters fall back
+  to the unzoomed base; a future day falls back to the last 24 h; a moved base
+  that lands on a calendar day or on the last 24 h is that day or the last 24 h."
   [params ^ZoneId zone now]
   (let [p        #(or (get params %) (get params (keyword %)))
         today    (today zone now)
-        day      (some-> (parse-day (p "day")) (#(when-not (.isAfter ^LocalDate % today) %)))
-        end-min  (* minute (inc (quot (long now) minute)))
-        [bf bt]  (if day (day-bounds day zone) [(- end-min 86400) end-min])
+        latest   (* minute (inc (quot (long now) minute)))
+        last24   [(- latest 86400) latest]
+        asked    (some-> (parse-day (p "day")) (#(when-not (.isAfter ^LocalDate % today) %)))
+        dragged  (parse-base (p "base") latest)
+        [day moved] (cond
+                      (nil? dragged)      [asked nil]
+                      (= dragged last24)  [nil nil]
+                      :else (let [d (day-of-middle dragged zone)]
+                              (if (= dragged (day-bounds d zone)) [d nil] [d dragged])))
+        [bf bt]  (cond moved moved day (day-bounds day zone) :else last24)
         zf       (parse-epoch (p "from"))
         zt       (parse-epoch (p "to"))
         zoom     (when (and zf zt)
@@ -120,6 +152,8 @@
      :day     (or day today)
      :today   today
      :base    [bf bt]
+     :moved?  (some? moved)
+     :latest  latest
      :from    f
      :to      t
      :zoomed? (some? zoom)
@@ -135,11 +169,12 @@
 ;; ---------------------------------------------------------------------------
 
 (defn query-pairs
-  "The [name value] pairs, in URL order, for {:day :from :to :open :sel :tags
-  :q}: what a link's query string or a GET form's hidden inputs carry."
-  [{:keys [day from to open sel tags q]}]
+  "The [name value] pairs, in URL order, for {:day :base :from :to :open :sel
+  :tags :q}: what a link's query string or a GET form's hidden inputs carry."
+  [{:keys [day base from to open sel tags q]}]
   (cond-> []
     day  (conj ["day" (str day)])
+    base (conj ["base" (str (first base) "-" (second base))])
     from (conj ["from" (str from)])
     to   (conj ["to" (str to)])
     open (conj ["open" open])
@@ -150,18 +185,19 @@
 (defn- encode [^String s] (URLEncoder/encode s StandardCharsets/UTF_8))
 
 (defn query-string
-  "The query string (with `?`, or \"\" when empty) for {:day :from :to :open
-  :sel :tags :q}."
+  "The query string (with `?`, or \"\" when empty) for {:day :base :from :to
+  :open :sel :tags :q}."
   [params]
   (let [parts (map (fn [[k v]] (str k "=" (if (#{"tag" "q"} k) (encode v) v))) (query-pairs params))]
     (if (seq parts) (str "?" (str/join "&" parts)) "")))
 
 (defn- base-params
-  "The parameters every link of view `v` keeps: the day, the open device, the
-  tag filter, the text filter."
-  [{:keys [mode day open tags q]}]
+  "The parameters every link of view `v` keeps: the day (or the moved base),
+  the open device, the tag filter, the text filter."
+  [{:keys [mode day moved? base open tags q]}]
   (cond-> {}
-    (= :day mode) (assoc :day day)
+    moved?        (assoc :base base)
+    (and (= :day mode) (not moved?)) (assoc :day day)
     open          (assoc :open open)
     (seq tags)    (assoc :tags tags)
     q             (assoc :q q)))
@@ -250,6 +286,14 @@
   [v from to]
   (query-string (assoc (base-params v) :from from :to to)))
 
+(defn pan-prefix
+  "The start of the query string a drag that moves view `v` in time leads to,
+  to which the client appends `base=FROM-TO` (and the moved zoom's
+  `&from=..&to=..`): what a move to another day keeps."
+  [v]
+  (let [base (query-string (select-keys (base-params v) [:open :tags :q]))]
+    (if (str/blank? base) "?" (str base "&"))))
+
 (defn zoom-prefix
   "The start of a zoom query string for view `v`, to which the client appends
   `from=..&to=..`: \"?day=2026-11-29&\", \"?open=..&\" or \"?\"."
@@ -302,7 +346,8 @@
 (s/def ::bucket pos-int?)
 (s/def ::bars pos-int?)
 (s/def ::zoomed? boolean?)
-(s/def ::view (s/and (s/keys :req-un [::mode ::from ::to ::bucket ::bars ::zoomed?])
+(s/def ::moved? boolean?)
+(s/def ::view (s/and (s/keys :req-un [::mode ::from ::to ::bucket ::bars ::zoomed? ::moved?])
                      #(< (:from %) (:to %))
                      #(<= (:bars %) max-bars)))
 

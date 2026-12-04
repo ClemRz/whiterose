@@ -388,12 +388,15 @@
 (defn view-region
   "The `#view` region for view `v` and its `devices` (from
   `whiterose.device-series/series`, with tags and home-network lookups)."
-  [{:keys [from to bucket zoomed?] :as v} devices {:keys [zone] :as ctx}]
+  [{:keys [from to bucket latest base] :as v} devices {:keys [zone] :as ctx}]
   (let [{:keys [fetched-from fetched-until]} (:coverage ctx)
         ticks (json/write-value-as-string (vr/ticks zone from to))
         axis  {:data-from from :data-to to :data-bucket bucket :data-zone (str zone) :data-ticks ticks}]
     [:div#view (merge axis
-                      {:data-zoomed  (str zoomed?)
+                      {:data-base-from (first base)
+                       :data-base-to   (second base)
+                       :data-latest    latest
+                       :data-pan-base  (vr/pan-prefix v)
                        :data-self    (:self (vr/links v))
                        :data-zoom-base (vr/zoom-prefix v)
                        :data-pick-base (vr/pick-prefix v)
@@ -406,7 +409,7 @@
      (if (seq devices)
        [:div#devices.record
         [:div.axis-row
-         [:p.axis-lead "Drag a trace to zoom · click a bar for its domains"]
+         [:p.axis-lead "Drag a trace to move in time · ⌘/Ctrl-drag to zoom · click a bar for its domains"]
          [:wr-axis (assoc axis :aria-hidden "true")]]
         (map #(device-row % v ctx) devices)]
        (empty-message v ctx))]))

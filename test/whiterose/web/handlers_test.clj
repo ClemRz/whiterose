@@ -219,6 +219,15 @@
       (is (str/includes? zoom "class=\"btn within\"") "zoomed inside the last 24 h: outlined, not pressed")
       (is (not (str/includes? zoom "aria-current=\"true\""))))))
 
+(deftest the-view-carries-the-latest-end-a-drag-may-reach
+  (seed!)
+  (let [now  (quot (System/currentTimeMillis) 1000)
+        body (:body ((handlers/page (deps)) {:query-params {} :csp-nonce "n"}))
+        [_ latest] (re-find #"data-latest=\"(\d+)\"" body)]
+    (is (some? latest))
+    (is (zero? (mod (parse-long latest) 60)))
+    (is (< now (parse-long latest) (+ now 61)) "the end of the current minute")))
+
 (deftest the-status-line-is-patched-with-the-view
   (seed!)
   (let [{:keys [body]} ((handlers/view (deps)) {:query-params {}})]

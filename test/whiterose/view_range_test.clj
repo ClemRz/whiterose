@@ -45,6 +45,53 @@
     (let [v (vr/view {"day" "2026-12-01" "from" (str (- dec-1 999)) "to" (str (+ dec-1 600))} zone now)]
       (is (= dec-1 (:from v))))))
 
+(deftest a-dragged-day-is-a-moved-base
+  (let [b0   (- dec-1 10800)
+        b1   (+ dec-1 75600)
+        base (str b0 "-" b1)]
+    (testing "a whole day dragged 3 hours back is its own range, on the day of its middle"
+      (let [v (vr/view {"base" base} zone now)
+            l (vr/links v)]
+        (is (:moved? v))
+        (is (false? (:zoomed? v)) "still zoomed out")
+        (is (= [b0 b1] [(:from v) (:to v)] (:base v)))
+        (is (= :day (:mode v)))
+        (is (= (LocalDate/parse "2026-12-01") (:day v)))
+        (is (= "Mon, Nov 30 21:00 – Tue, Dec 1 21:00" (vr/range-label zone (:from v) (:to v))))
+        (is (= (str "?base=" base) (:self l)))
+        (is (nil? (:zoom-out l)) "nothing to zoom out of")
+        (is (nil? (:reset l)) "nor to reset")
+        (is (= "?day=2026-11-30" (:prev-day l)) "the day links go back to the calendar")
+        (is (= "?" (vr/pan-prefix v)))))
+    (testing "a zoom inside it keeps it, so Zoom out and Reset zoom keep the move"
+      (let [v (vr/view {"base" base "from" (str (- dec-1 3600)) "to" (str dec-1)} zone now)
+            l (vr/links v)]
+        (is (:zoomed? v))
+        (is (= [(- dec-1 3600) dec-1] [(:from v) (:to v)]) "across midnight")
+        (is (= (str "?base=" base) (:reset l)))
+        (is (= (str "?base=" base "&from=" (- dec-1 5400) "&to=" (+ dec-1 1800)) (:zoom-out l)))
+        (is (= (str "?base=" base "&") (vr/zoom-prefix v)))))
+    (testing "a zoom is clamped to it"
+      (is (= b0 (:from (vr/view {"base" base "from" (str (- b0 999)) "to" (str (+ b0 3600))} zone now)))))
+    (testing "it replaces the day"
+      (is (= (LocalDate/parse "2026-12-01") (:day (vr/view {"day" "2026-11-01" "base" base} zone now))))))
+  (testing "a base past now slides back to end with the current minute"
+    (let [v (vr/view {"base" (str (- now 80000) "-" (+ now 4600))} zone now)]
+      (is (:moved? v))
+      (is (= [1796150460 1796235060] (:base v)) "the span is kept")))
+  (testing "a base dragged up to now is the last 24 h"
+    (let [v (vr/view {"base" (str (- now 80000) "-" (+ now 6400))} zone now)]
+      (is (= :last24 (:mode v)))
+      (is (false? (:moved? v)))
+      (is (= "" (:self (vr/links v))))))
+  (testing "a base on a calendar day is that day"
+    (let [v (vr/view {"base" (str dec-1 "-" (+ dec-1 86400))} zone now)]
+      (is (false? (:moved? v)))
+      (is (= "?day=2026-12-01" (:self (vr/links v))))))
+  (testing "a base shorter than 23 hours or longer than 25 is ignored"
+    (is (false? (:moved? (vr/view {"base" (str dec-1 "-" (+ dec-1 3600))} zone now))))
+    (is (false? (:moved? (vr/view {"base" (str dec-1 "-" (+ dec-1 90060))} zone now))))))
+
 (deftest links
   (let [day (vr/view {"day" "2026-12-01"} zone now)
         l   (vr/links day)]

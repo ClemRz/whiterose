@@ -23,9 +23,14 @@
 // on these columns ("units": one bar, or one column of k bars).
 //
 // Interaction, shared by every chart: hovering shows the same instant on all
-// charts; dragging selects a range and zooms all charts to it (a navigation,
-// so Back undoes it); a click on a bar opens that device's domains for that
-// bar; double-click zooms out. From the keyboard, a focused chart takes
+// charts; holding the zoom key (Cmd on a Mac, Ctrl elsewhere) shows the
+// crosshair, and dragging with it selects a range and zooms all charts to it
+// (a navigation, so Back undoes it); a plain drag moves in time instead, like
+// grabbing the trace: every trace and the axis follow the pointer, and the
+// whole range (the day, or the day-long `base` dragged off the calendar) moves
+// by the dragged time with any zoom inside it, across midnight if need be,
+// never past now, so Zoom out and Reset zoom keep the move; a click on a bar opens that device's domains for that bar;
+// double-click zooms out. From the keyboard, a focused chart takes
 // Left/Right/Home/End to move a cursor, Shift to extend a range, Enter to zoom
 // to the range (or open the bar's domains) and Escape to drop the cursor.
 
@@ -36,6 +41,7 @@ import {navigate, follow} from './navigate.js';
 // ticks line up with every row.
 const PAD = {l: 0, r: 0, t: 14, b: 1};
 const MIN_DRAG_PX = 4;
+const PAN_WAIT_MS = 10000;  // after a pan, hold the traces where they were dropped this long at most
 const MIN_COL_DEVICE_PX = 2;   // narrower bars share columns at least this wide
 const CLICK_DELAY = 250;   // wait this long for a second click (zoom out) before picking a bar
 const HATCH_PX = 5;        // spacing of the not-fetched hatch, CSS pixels
@@ -45,13 +51,19 @@ const SEGMENTS = [
   {key: 'allowed', label: 'allowed', color: 'allowed'},
   {key: 'other', label: 'other', color: 'other'},
 ];
+// Cmd on Apple platforms (Ctrl-click there is a right click), Ctrl elsewhere.
+// userAgentData says "macOS" (Chromium), navigator.platform "MacIntel" (Safari, Firefox).
+const APPLE = /mac|iphone|ipad/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '');
+const isZoomKey = e => (APPLE ? e.metaKey : e.ctrlKey);
 const KEYS = 'ArrowLeft ArrowRight Home End Shift+ArrowLeft Shift+ArrowRight Enter Escape';
 
 const shared = {
   charts: new Set(),
   axes: new Set(),
   hover: null,          // {t0, t1}: the unit under the pointer or keyboard cursor, or null
-  drag: null,           // {chart, x0, t0, t1, moved}
+  drag: null,           // {chart, x0, x1, t0, t1, moved, mode}; mode: 'zoom' | 'pan'
+  zoomKey: false,       // the zoom key (Cmd / Ctrl) is held
+  pending: null,        // {from, to, timer}: a pan dropped, its view not yet arrived
   cursor: null,         // keyboard cursor {chart, u, anchor}; anchor is a unit index or null
   sharedScale: false,
   frame: 0,
@@ -73,6 +85,9 @@ function windowFrom(d, base = {}) {
     selFrom: num(d.selFrom, base.selFrom ?? null), selTo: num(d.selTo, base.selTo ?? null),
     coveredFrom: num(d.coveredFrom, base.coveredFrom ?? null),
     coveredUntil: num(d.coveredUntil, base.coveredUntil ?? null),
+    latest: num(d.latest, base.latest ?? null),
+    baseFrom: num(d.baseFrom, base.baseFrom ?? null), baseTo: num(d.baseTo, base.baseTo ?? null),
+    panBase: d.panBase || base.panBase || '?',
   };
 }
 
@@ -168,6 +183,7 @@ export function redrawAll() {
   cancelAnimationFrame(shared.frame);
   shared.frame = requestAnimationFrame(() => {
     const view = viewData();
+    if (shared.pending && (!view || view.from !== shared.pending.from || view.to !== shared.pending.to)) endPan();
     shared.palette = readPalette();
     const axes = visible(shared.axes);
     if (!view) { axes.forEach(a => a.draw(null)); return; }
@@ -206,6 +222,32 @@ function fmtHM(zone, t, span) {
   const f = formats(zone);
   const start = f.hm.format(new Date(t * 1000));
   return span <= 60 ? start : `${start}–${f.hm.format(new Date((t + span) * 1000))}`;
+}
+
+/**
+ * Slides every trace and the axis `px` CSS pixels sideways (0 puts them back).
+ * A CSS transform, so the drag follows the pointer without redrawing; each
+ * element's shadow root clips what slides out.
+ */
+function slide(px) {
+  const t = px ? `translateX(${px}px)` : '';
+  for (const el of [...shared.charts, ...shared.axes]) el.canvas.style.transform = t;
+}
+
+/** Puts a dropped pan's traces back: its view arrived, or never will. */
+function endPan() {
+  if (shared.pending) clearTimeout(shared.pending.timer);
+  shared.pending = null;
+  slide(0);
+}
+
+/** True while a zoom or pan drag is under way (past a click's jitter). */
+const dragging = () => !!(shared.drag && shared.drag.moved);
+
+/** Notes whether event `e` has the zoom key down, redrawing when that changes. */
+function trackZoomKey(e) {
+  const held = isZoomKey(e);
+  if (held !== shared.zoomKey) { shared.zoomKey = held; redrawAll(); }
 }
 
 const tip = () => document.getElementById('tip');
@@ -274,16 +316,18 @@ function placeTicks(g, ticks, x, left, right) {
 // Constructable stylesheets: the CSP (style-src 'self') blocks inline <style>.
 const chartSheet = new CSSStyleSheet();
 chartSheet.replaceSync([
-  ':host{display:block;position:relative;height:80px}',
+  ':host{display:block;position:relative;height:80px;overflow:hidden}',
   '@media (max-width:720px){:host{height:64px}}',
   ':host(:focus){outline:none}',
   ':host(:focus-visible){outline:1px solid var(--focus,currentColor);outline-offset:1px}',
-  'canvas{display:block;width:100%;height:100%;cursor:crosshair;touch-action:pan-y;user-select:none}',
+  'canvas{display:block;width:100%;height:100%;cursor:default;touch-action:pan-y;user-select:none}',
+  'canvas.zoom{cursor:crosshair}',
+  'canvas.pan{cursor:grabbing}',
   '.live{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}',
 ].join(''));
 const axisSheet = new CSSStyleSheet();
 axisSheet.replaceSync([
-  ':host{display:block;height:22px}',
+  ':host{display:block;height:22px;overflow:hidden}',
   'canvas{display:block;width:100%;height:100%}',
 ].join(''));
 
@@ -507,7 +551,10 @@ class WrChart extends HTMLElement {
 
     // Drag or keyboard range: a faint ink wash with ink edges.
     const d = shared.drag;
-    const range = d && d.moved ? {t0: Math.min(d.t0, d.t1), t1: Math.max(d.t0, d.t1)} : shared.cursor && shared.cursor.anchor !== null
+    const mine = d && d.chart === this ? d.mode : null;
+    this.canvas.classList.toggle('pan', mine === 'pan' && d.moved);
+    this.canvas.classList.toggle('zoom', mine === 'zoom' || (!mine && shared.zoomKey));
+    const range = d && d.moved && d.mode === 'zoom' ? {t0: Math.min(d.t0, d.t1), t1: Math.max(d.t0, d.t1)} : shared.cursor && shared.cursor.anchor !== null
       ? shared.cursor.chart.spanOf(shared.cursor.anchor, shared.cursor.u) : null;
     if (range) {
       const a = Math.round(x(range.t0) * dpr), b = Math.round(x(range.t1) * dpr);
@@ -520,7 +567,7 @@ class WrChart extends HTMLElement {
       g.moveTo(b - 0.5, 0); g.lineTo(b - 0.5, H);
       g.stroke();
     }
-    if (!(d && d.moved) && shared.hover !== null) {
+    if (!dragging() && shared.hover !== null) {
       const hx = hair(x((shared.hover.t0 + shared.hover.t1) / 2), dpr);
       g.strokeStyle = pal.ink;
       g.beginPath(); g.moveTo(hx, 0); g.lineTo(hx, H); g.stroke();
@@ -626,6 +673,35 @@ class WrChart extends HTMLElement {
     return marks;
   }
 
+  /**
+   * Where a pan drag of `dx` pixels leads, as {label, go, px}; `go` is null
+   * when it leads nowhere, `px` is how far the traces slide meanwhile.
+   * Dragging right shows earlier times. The range (`baseFrom`..`baseTo`) and
+   * the window inside it move together by the dragged time, in whole
+   * minutes: never past now (`latest`), nor further back than the history
+   * (when the range starts after it).
+   */
+  panTo(dx) {
+    const {pw, view} = this.geom;
+    const span = view.to - view.from;
+    const b0 = view.baseFrom ?? view.from, b1 = view.baseTo ?? view.to;
+    const lo = view.coveredFrom === null ? -Infinity : Math.min(b0, view.coveredFrom) - b0;
+    const hi = view.latest === null ? Infinity : Math.max(b1, view.latest) - b1;
+    const clamp = d => Math.min(hi, Math.max(lo, d));
+    const raw = -dx / pw * span;
+    const d = clamp(Math.round(raw / 60) * 60);
+    // The traces follow the pointer exactly; only the new range is whole minutes.
+    const px = -clamp(raw) / span * pw;
+    const label = fmtWhen(view.zone, view.from + d, span);
+    if (d === 0) {
+      const edge = dx > 0 && lo === 0 ? 'Start of the history' : dx < 0 && hi === 0 ? 'Already up to now' : label;
+      return {label: edge, go: null, px};
+    }
+    const zoomed = view.from > b0 || view.to < b1;
+    const q = `${view.panBase}base=${b0 + d}-${b1 + d}` + (zoomed ? `&from=${view.from + d}&to=${view.to + d}` : '');
+    return {label, go: () => navigate(q), px};
+  }
+
   timeAt(px) {
     const {pw, view} = this.geom;
     const f = Math.min(1, Math.max(0, (px - PAD.l) / pw));
@@ -634,7 +710,8 @@ class WrChart extends HTMLElement {
 
   bindPointer() {
     const cv = this.canvas;
-    const local = e => e.clientX - cv.getBoundingClientRect().left;
+    // Measured on the host, not the canvas: a pan slides the canvas under the pointer.
+    const local = e => e.clientX - this.getBoundingClientRect().left;
     const inPlot = px => this.geom && px >= PAD.l && px <= PAD.l + this.geom.pw;
 
     cv.addEventListener('pointerdown', e => {
@@ -642,16 +719,26 @@ class WrChart extends HTMLElement {
       if (e.button !== 0 || !inPlot(px)) return;
       cv.setPointerCapture(e.pointerId);
       shared.cursor = null;
-      shared.drag = {chart: this, x0: px, t0: this.timeAt(px), t1: this.timeAt(px), moved: false};
+      if (shared.pending) endPan();
+      const mode = isZoomKey(e) ? 'zoom' : 'pan';
+      shared.drag = {chart: this, x0: px, x1: px, t0: this.timeAt(px), t1: this.timeAt(px), moved: false, mode};
+      redrawAll();
     });
     cv.addEventListener('pointermove', e => {
       if (!this.geom) return;
+      trackZoomKey(e);
       const px = local(e);
       const d = shared.drag;
       if (d && d.chart === this) {
         d.t1 = this.timeAt(px);
+        d.x1 = px;
         d.moved = d.moved || Math.abs(px - d.x0) > MIN_DRAG_PX;
-        hideTip(); redrawAll();
+        if (d.mode === 'pan' && d.moved) {
+          const to = this.panTo(px - d.x0);
+          slide(to.px);
+          showTip(e, `<span class="tip-when">${esc(to.label)}</span>`);
+        } else hideTip();
+        redrawAll();
         return;
       }
       if (!inPlot(px)) { this.leave(); return; }
@@ -666,13 +753,23 @@ class WrChart extends HTMLElement {
       if (!d || d.chart !== this) return;
       shared.drag = null;
       if (!d.moved) { redrawAll(); this.pickLater(d.x0); return; }
+      if (d.mode === 'pan') {
+        const {go} = this.panTo(d.x1 - d.x0);
+        shared.hover = null; hideTip(); redrawAll();
+        if (!go) { slide(0); return; }
+        // Hold the traces where they were dropped until the new view replaces them.
+        const {view} = this.geom;
+        shared.pending = {from: view.from, to: view.to, timer: setTimeout(endPan, PAN_WAIT_MS)};
+        go();
+        return;
+      }
       const {view} = this.geom;
       const f = Math.floor(Math.min(d.t0, d.t1) / view.bucket) * view.bucket;
       const t = Math.ceil(Math.max(d.t0, d.t1) / view.bucket) * view.bucket;
       shared.hover = null; hideTip();
       navigate(`${view.zoomBase}from=${f}&to=${t}`);
     });
-    cv.addEventListener('pointercancel', () => { shared.drag = null; redrawAll(); });
+    cv.addEventListener('pointercancel', () => { shared.drag = null; slide(0); hideTip(); redrawAll(); });
     cv.addEventListener('pointerleave', () => { if (!shared.drag) this.leave(); });
     cv.addEventListener('dblclick', e => {
       e.preventDefault();
@@ -724,7 +821,7 @@ class WrChart extends HTMLElement {
     const a = ranged ? Math.min(anchor, u) : u, b = ranged ? Math.max(anchor, u) : u;
     const {t0, t1} = this.spanOf(a, b);
     const s = this.sumOf(a, b);
-    const rect = this.canvas.getBoundingClientRect();
+    const rect = this.getBoundingClientRect();
     showTip({clientX: rect.left + this.unitCenter(u), below: rect.bottom},
             this.tipHtml(a, b, ranged ? 'Enter to zoom in' : 'Enter for its domains · Shift+arrows select a range'));
     const picks = this.picksIn(t0, t1).map(p => `. Pick: ${p.label}`).join('');
@@ -828,7 +925,7 @@ class WrAxis extends HTMLElement {
 
     // The hovered instant, as a reading on the axis; tick labels it covers are dropped.
     let mark = null;
-    if (shared.hover && view.zone && !(shared.drag && shared.drag.moved)) {
+    if (shared.hover && view.zone && !dragging()) {
       const {t0, t1} = shared.hover;
       const label = fmtHM(view.zone, t0, t1 - t0);
       const tw = g.measureText(label).width;
@@ -858,8 +955,11 @@ export function install() {
   customElements.define('wr-chart', WrChart);
   customElements.define('wr-axis', WrAxis);
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && shared.drag) { shared.drag = null; redrawAll(); e.stopImmediatePropagation(); }
+    if (e.key === 'Escape' && shared.drag) { shared.drag = null; slide(0); hideTip(); redrawAll(); e.stopImmediatePropagation(); }
   }, true);
+  window.addEventListener('keydown', trackZoomKey);
+  window.addEventListener('keyup', trackZoomKey);
+  window.addEventListener('blur', () => { if (shared.zoomKey) { shared.zoomKey = false; redrawAll(); } });
   window.addEventListener('resize', redrawAll);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', redrawAll);
   // Canvas text uses JetBrains Mono once it has loaded.

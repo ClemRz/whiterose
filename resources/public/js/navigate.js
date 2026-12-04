@@ -83,10 +83,10 @@ function onKey(e) {
   else if (e.key === 'Escape' || e.key === '-') follow('a[title^="Zoom out"]');
 }
 
-/** True when the view is the rolling last 24 h, unzoomed. */
+/** True when the view is the rolling last 24 h: no day, no moved range, no zoom. */
 function isLive() {
-  const v = document.getElementById('view');
-  return v && v.dataset.zoomed === 'false' && !new URLSearchParams(window.location.search).has('day');
+  const params = new URLSearchParams(window.location.search);
+  return !!document.getElementById('view') && !['day', 'base', 'from'].some(k => params.has(k));
 }
 
 export function install() {
