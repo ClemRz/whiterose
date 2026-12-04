@@ -37,7 +37,9 @@
   (when epoch
     (.format short-dt (ZonedDateTime/ofInstant (Instant/ofEpochSecond (long epoch)) zone))))
 
-(defn- plural [n word] (str (fmt-num n) " " word (when-not (= 1 n) "s")))
+(defn- plural
+  ([n word] (plural n word (str word "s")))
+  ([n word words] (str (fmt-num n) " " (if (= 1 n) word words))))
 
 (defn- hidden-inputs
   "Hidden inputs carrying `params` (see `whiterose.view-range/query-pairs`)
@@ -175,31 +177,48 @@
     [:li "\"Looked up\" means a device asked for another home device's name: intent, not traffic."]
     [:li "When no IP history covers a moment, the device behind an address is a best guess, marked \"(probably)\"."]
     [:li "Periods not fetched from Pi-hole are hatched on the traces, never drawn as zero."]
-    [:li "Red marks are picks, not verdicts: the first lookup of another home device, a minute far busier than the device's usual one, and a short burst far above the page's usual peak."]]])
+    [:li "Red marks are picks, not verdicts: the first lookup of another home device, a minute far busier than the device's usual one, and a short burst far above the page's usual peak."]
+    [:li "\"New\" means first seen since whiterose's records began: what appears in their first 24 hours is not marked, as it was most likely there before."]]])
+
+(defn- first-time
+  "When a first sighting was: the minute, or only the day once the raw log
+  no longer has it."
+  [zone {:keys [at exact?]}]
+  (if exact?
+    (fmt-time zone at)
+    (.format short-day (ZonedDateTime/ofInstant (Instant/ofEpochSecond (long at)) zone))))
+
+(defn- new-mark
+  "The mark on a domain first looked up in the window."
+  [zone sighting]
+  [:span.new {:title (str "First looked up by this device " (first-time zone sighting))} "new"])
 
 (defn- domain-items
-  "The `<li>`s of a verdict's domains."
-  [domains]
+  "The `<li>`s of a verdict's domains; `firsts` ({domain sighting}) are
+  marked new."
+  [domains firsts zone]
   (for [{:keys [domain] n :count} domains]
-    [:li [:span.domain {:tabindex "0"} domain] [:span.n (fmt-num n)]]))
+    [:li [:span.domain {:tabindex "0"} domain]
+     (when-let [f (get firsts domain)] (new-mark zone f))
+     [:span.n (fmt-num n)]]))
 
 (defn- domain-list
   "One verdict's column of a breakdown. Reverse lookups (address to name)
   fold into one expandable line."
-  [verdict title {:keys [domains requests] n-domains :count}]
+  [verdict title {:keys [domains requests] n-domains :count} firsts zone]
   (let [listed             (count domains)
         {rev true named false} (group-by #(lan-lookups/reverse-lookup? (:domain %)) domains)]
     [:div.domains
      [:h3 [:i {:class (str "swatch " verdict)}] title
       [:span.count (str " · " (plural n-domains "domain") " · " (plural requests "lookup"))]]
      (if (seq domains)
-       [:ol (domain-items named)
+       [:ol (domain-items named firsts zone)
         (when (seq rev)
           [:li.reverse
            [:details
             [:summary [:span (caret false) (str "Reverse lookups (address → name) · " (fmt-num (count rev)))]
              [:span.n (fmt-num (reduce + (map :count rev)))]]
-            [:ol (domain-items rev)]]])]
+            [:ol (domain-items rev firsts zone)]]])]
        [:p.none "None."])
      (when (> n-domains listed)
        [:p.more (str "and " (plural (- n-domains listed) "more domain") ", "
@@ -253,8 +272,56 @@
        [:p.note "Lookups of home addresses (who is 192.168.x.y?) other than its own: a device reaching
                 for another one, or mapping the network. Intent, not traffic."]])))
 
+(def ^:private firsts-limit
+  "First sightings listed per kind in a breakdown."
+  100)
+
+(def ^:private verdict-words
+  {:blocked        "blocked"
+   :allowed        "allowed"
+   :other          "other (error, no answer)"
+   :partly-blocked "partly blocked"})
+
+(defn- verdict-mark
+  "A first sighting's verdict as a swatch, named for screen readers: its first
+  lookup's, or its first day's once the raw log no longer has it."
+  [{:keys [verdict exact?]}]
+  (let [words (verdict-words verdict)
+        tip   (str (if exact? "First lookup " "First day ") words)]
+    (list [:i {:class (str "swatch " (name verdict)) :title tip}]
+          [:span.vh (str words ": ")])))
+
+(defn- first-list
+  "One kind of first sighting in a breakdown: [:li]s of `items` by `label`,
+  each after its verdict."
+  [title items label zone]
+  [:div.domains
+   [:h3 title [:span.count (str " · " (fmt-num (count items)))]]
+   [:ol (for [item (take firsts-limit items)]
+          [:li [:span.first (verdict-mark item) (label item)] [:span.n (first-time zone item)]])]
+   (when (> (count items) firsts-limit)
+     [:p.more (str "and " (fmt-num (- (count items) firsts-limit)) " more")])])
+
+(defn- firsts-section
+  "What the device did for the first time in the window: joined the network,
+  looked up domains, reached TrackerDB companies."
+  [{:keys [domains companies device records-began?]} zone]
+  (list
+   (when records-began?
+     [:p.note "whiterose's records begin in this window: what a device did in their first 24 hours
+               is not marked new, as it was most likely there before."])
+   (when device
+     [:p.first-device [:span.new "new"] (str " First seen on the network " (fmt-time zone device))])
+   (when (or (seq domains) (seq companies))
+     [:div.firsts
+      [:div.lists
+       (first-list "First looked up" domains
+                   (fn [{:keys [domain]}] [:span.domain {:tabindex "0"} domain]) zone)
+       (first-list "Companies first reached" companies
+                   (fn [{:keys [name domain]}] [:span.who name [:span.ip (str " via " domain)]]) zone)]])))
+
 (defn- breakdown-panel
-  [{:keys [domains log-from from to looked-up looked-up-by]} v zone]
+  [{:keys [domains firsts log-from from to looked-up looked-up-by]} v zone]
   [:div.breakdown
    (when (:sel v)
      [:p.selection
@@ -265,9 +332,11 @@
    (when (and log-from (< from log-from))
      [:p.note (str "Domains are kept for the configured retention; lookups before "
                    (fmt-time zone log-from) " are no longer listed.")])
-   [:div.lists
-    (domain-list "blocked" "Blocked" (:blocked domains))
-    (domain-list "allowed" "Allowed" (:allowed domains))]
+   (firsts-section firsts zone)
+   (let [by-domain (into {} (map (juxt :domain identity)) (:domains firsts))]
+     [:div.lists
+      (domain-list "blocked" "Blocked" (:blocked domains) by-domain zone)
+      (domain-list "allowed" "Allowed" (:allowed domains) by-domain zone)])
    (lan-section looked-up looked-up-by zone)])
 
 (def ^:private stale-seconds
@@ -344,6 +413,25 @@
      [:span.private {:title private-mac-note}
       " · private" [:span.vh (str ": " private-mac-note)]])])
 
+(defn- new-pills
+  "The card's first sightings in the window: a link to the domains when it
+  looked up domains or reached companies for the first time, and a mark when
+  the device itself first joined the network."
+  [{:keys [key] {:keys [domains companies device]} :new} v zone]
+  (list
+   (when device
+     [:span.pill.new {:title (str "First seen on the network " (fmt-time zone device))} "New device"])
+   (when (or (pos? (or domains 0)) (pos? (or companies 0)))
+     [:a.pill.new {:href     (str "/" (vr/open-query v key))
+                   :data-nav ""
+                   :title    "First looked up by this device in this window: open its domains"}
+      (str "New: " (str/join ", " (cond-> []
+                                    (pos? domains)   (conj (plural domains "domain"))
+                                    (pos? companies) (conj (plural companies "company" "companies")))))])))
+
+(defn- new? [{{:keys [domains companies device]} :new}]
+  (or device (pos? (or domains 0)) (pos? (or companies 0))))
+
 (defn- dom-id [prefix key] (str prefix (str/replace key #"[^0-9A-Za-z]" "-")))
 
 (defn- device-row
@@ -373,8 +461,9 @@
                        :title         "Blocked and allowed domains in this time window"}
         "Domains" (caret open?)]]
       (sub-line device)
-      (when (or (seq deco) (seq looked-up))
+      (when (or (seq deco) (seq looked-up) (new? device))
         [:div.pills
+         (new-pills device v zone)
          (when (seq looked-up)
            [:a.pill.lan {:href     (str "/" (vr/open-query v key))
                          :data-nav ""
@@ -425,8 +514,8 @@
    [:div.lead
     [:h3.name {:title (if named? name (str name " (no nickname in the Deco)"))} name]
     (sub-line device)
-    (when (seq tags)
-      [:div.pills (for [t tags] (pill v t {:now now :zone zone}))])]
+    (when (or (seq tags) (new? device))
+      [:div.pills (new-pills device v zone) (for [t tags] (pill v t {:now now :zone zone}))])]
    [:p.seen
     [:span "Last seen online " [:span.when (nbsp (fmt-time zone last-seen))]]
     [:span "Last lookup "

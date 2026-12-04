@@ -38,6 +38,18 @@
                              mac name (clojure.core/name source) at])
           (if current :renamed :named)))))
 
+(defn first-seen-between
+  "{mac first-seen} for the devices first seen in [from, to)."
+  [ds from to]
+  (->> (jdbc/execute! ds ["SELECT mac, first_seen FROM device WHERE first_seen >= ? AND first_seen < ?" from to]
+                      as-maps)
+       (into {} (map (juxt :mac :first_seen)))))
+
+(defn records-from
+  "When whiterose first saw any device, or nil."
+  [ds]
+  (:t (jdbc/execute-one! ds ["SELECT MIN(first_seen) AS t FROM device"] as-maps)))
+
 (defn labels
   "{mac {:name :vendor}} for `macs`, with each device's name at time `at`
   (the current name when `at` is nil)."

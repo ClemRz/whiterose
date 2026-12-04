@@ -40,6 +40,7 @@ whiterose joins Pi-hole's query log with the Deco's device nicknames over time: 
 - Per device: blocked and allowed domains for the window on screen, busiest first; hovering a domain explains it from Ghostery's TrackerDB (service, company, category) with search links.
 - Tags from the Deco: Wi-Fi network (SSID), parental-control group, the Deco unit a device is connected to, Device Isolation; filtering on them.
 - Flags devices that look up other home devices' addresses, and lists who looked up whom.
+- Marks what is new in the window: domains a device looked up and TrackerDB companies it reached for the first time (with when), and devices that joined the network; a count on each card leads to them. The first 24 hours of records mark nothing ("since records began").
 - Server-rendered HTML (Clojure, Hiccup) with Datastar patches; no build step; the page works without JavaScript (controls are links and GET forms).
 - Strict Content Security Policy: no inline scripts or styles; scripts carry a nonce; styles live in `resources/public/app.css` (or a constructable stylesheet inside a shadow root).
 - Light and dark themes from the OS setting.

@@ -10,6 +10,7 @@
             [whiterose.device-series :as device-series]
             [whiterose.device-tags :as device-tags]
             [whiterose.domain-info :as domain-info]
+            [whiterose.first-seen :as first-seen]
             [whiterose.lan-lookups :as lan-lookups]
             [whiterose.mac :as mac]
             [whiterose.silent-devices :as silent-devices]
@@ -40,9 +41,9 @@
 
 (defn- breakdown
   "The open device of view `v`: its domains and home-network lookups in the
-  selected bar (or the whole window), and since when the raw log is complete
-  (older lookups were pruned)."
-  [ds {:keys [open from to sel]} view-keys]
+  selected bar (or the whole window), what it did there for the first time,
+  and since when the raw log is complete (older lookups were pruned)."
+  [ds zone {:keys [open from to sel]} view-keys records]
   (when open
     (let [[f t] (or sel [from to])
           es    (labeled-edges ds f t view-keys)]
@@ -50,6 +51,7 @@
        :from         f
        :to           t
        :domains      (lookups/domain-counts ds open f t domain-list-limit)
+       :firsts       (first-seen/for-device ds zone open f t records)
        :looked-up    (filterv #(= open (:from %)) es)
        :looked-up-by (filterv #(= open (:to %)) es)
        :log-from     (lookups/oldest-at ds)})))
@@ -84,6 +86,15 @@
         in     (group-by :to es)]
     (mapv #(assoc % :looked-up (get out (:key %) []) :looked-up-by (get in (:key %) [])) devices)))
 
+(defn- with-firsts
+  "`devices` with `:new` {:domains n :companies n :device first-seen}: what
+  each one did for the first time in the window (`whiterose.first-seen`)."
+  [devices {:keys [counts] new-devices :devices}]
+  (mapv (fn [{:keys [key] :as d}]
+          (assoc d :new (cond-> (merge {:domains 0 :companies 0} (get counts key))
+                          (get new-devices key) (assoc :device (get new-devices key)))))
+        devices))
+
 (defn- with-flags
   "`devices` with their window's flag tags (`whiterose.device-tags/flags`)."
   [devices]
@@ -95,16 +106,21 @@
   [{:keys [ds zone] :as deps} query-params]
   (let [now     (now-seconds)
         v       (vr/view query-params zone now)
+        ctx     (view-context deps)
+        records {:lookups-from (get-in ctx [:coverage :fetched-from])
+                 :devices-from (devices/records-from ds)}
+        firsts  (first-seen/for-view ds zone v records)
         all     (-> (device-series/series ds v)
                     (#(with-tags ds % (select-keys deps [:group-names :isolated])))
                     (#(with-lan-lookups ds % v))
+                    (with-firsts firsts)
                     with-flags)
         found   (filterv #(device-series/matches-query? (:q v) %) all)
         silent  (-> (silent-devices/for-view ds v (map :key all) (:pihole-ips deps))
                     (#(with-tags ds % (select-keys deps [:group-names :isolated])))
-                    (#(filterv (partial device-series/matches-query? (:q v)) %)))
-        tagged? #(device-tags/matches? (:tags v) (:tags %))
-        ctx     (view-context deps)]
+                    (#(filterv (partial device-series/matches-query? (:q v)) %))
+                    (with-firsts firsts))
+        tagged? #(device-tags/matches? (:tags v) (:tags %))]
     {:view   (pages/view-region v
                                 (filterv tagged? found)
                                 (assoc ctx
@@ -112,7 +128,7 @@
                                        :peak-median (device-picks/page-median (map :minutes all))
                                        :facets    (device-tags/facets (into found silent) (:tags v))
                                        :silent    (filterv tagged? silent)
-                                       :breakdown (breakdown ds v (map :key all))))
+                                       :breakdown (breakdown ds zone v (map :key all) records)))
      :status (pages/status-line ctx zone)}))
 
 (defn page

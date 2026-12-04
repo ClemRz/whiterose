@@ -156,6 +156,7 @@ input[type="search"] { width: 240px; max-width: 100%; }
 .swatch.allowed { background: var(--allowed); }
 .swatch.blocked { background: var(--blocked); }
 .swatch.other { background: var(--other); }
+.swatch.partly-blocked { background: linear-gradient(135deg, var(--blocked) 50%, var(--allowed) 50%); }
 .swatch.nodata {
   background: repeating-linear-gradient(135deg, var(--nodata) 0 1px, var(--ground) 1px 3px);
   outline: 1px solid var(--rule); outline-offset: -1px;
@@ -251,6 +252,9 @@ h2.name, h3.name {
 .pills { display: flex; flex-wrap: wrap; gap: 3px 4px; padding: 1px 0; }
 .pills .pill { height: 20px; padding: 0 6px; font-size: 12px; }
 .pill.lan { font-weight: 600; }
+/* First sightings: ink, not pen (the pen is for picks and the probe flag). */
+.pill.new { font-weight: 600; border-color: var(--ink); }
+a.pill.new:hover { box-shadow: inset 0 0 0 1px var(--ink); }
 wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
 
 /* ------------------------------------------------------- the domains panel */
@@ -285,6 +289,16 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
 .domains .n { color: var(--ink-2); flex: none; }
 .domains .none, .domains .more { color: var(--ink-2); font-size: 12px; margin: 6px 0 0; }
 .domains .who { overflow-wrap: anywhere; }
+.domains .n { white-space: nowrap; }
+.new {
+  flex: none; margin-right: auto; padding: 1px 4px; border: 1px solid var(--ink); border-radius: 2px;
+  font: 500 10.5px/1.2 var(--mono); color: var(--ink); align-self: center;
+}
+.first-device { margin: 0; font-size: 12px; }
+.first-device .new { margin-right: 4px; }
+.firsts { padding-bottom: 12px; border-bottom: 1px solid var(--rule); }
+.domains .first { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
+.domains .first .swatch { align-self: center; }
 .domains .ip { color: var(--ink-2); font-family: var(--mono); font-size: 12px; }
 
 /* --------------------------------------------------------- silent devices */

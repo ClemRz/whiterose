@@ -313,3 +313,39 @@
                                    :client-ip "192.168.68.112" :device echo :domain "alexa.example"
                                    :qtype "A" :status "FORWARDED" :verdict :allowed}])
       (is (not (str/includes? (body {}) "id=\"silent\""))))))
+
+(deftest first-sightings-are-marked-on-the-card-and-in-the-domains
+  (let [now   (quot (System/currentTimeMillis) 1000)
+        tv    "aa:bb:cc:00:11:22"
+        look  (fn [id device at domain]
+                {:id id :at (double at) :client-ip "192.168.68.102" :device device :domain domain
+                 :qtype "A" :status "FORWARDED" :verdict :allowed})
+        body  #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))]
+    (devices/seen! *ds* {:mac mac :vendor "Apple, Inc." :at (- now (* 3 86400))})
+    (devices/named! *ds* {:mac mac :name "MacBook" :source :deco :at (- now (* 3 86400))})
+    (devices/seen! *ds* {:mac tv :vendor nil :at (- now 3600)})
+    (devices/named! *ds* {:mac tv :name "Living room TV" :source :deco :at (- now 3600)})
+    (lookups/insert! *ds* zone [(look 1 mac (- now (* 2 86400)) "old.example")
+                                (look 2 mac (- now 120) "old.example")
+                                (look 3 mac (- now 60) "fresh.example")
+                                (look 4 tv (- now 30) "tv.example")])
+    (state/put! *ds* :fetched-from (- now (* 3 86400)))
+    (state/put! *ds* :fetched-until now)
+    (let [all (body {})]
+      (is (str/includes? all (str "<a class=\"pill new\" data-nav=\"\" href=\"/?open=" mac "\"")))
+      (is (str/includes? all ">New: 1 domain</a>"))
+      (is (re-find #"<span class=\"pill new\" title=\"First seen on the network [A-Z][a-z]{2} \d+ \d\d:\d\d\">New device</span>" all))
+      (is (= 1 (count (re-seq #">New device<" all))) "the MacBook was seen before"))
+    (let [open (body {"open" mac})]
+      (is (re-find #"<span class=\"domain\" tabindex=\"0\">fresh.example</span><span class=\"new\" title=\"First looked up by this device [A-Z][a-z]{2} \d+ \d\d:\d\d\">new</span>" open))
+      (is (not (re-find #"old.example</span><span class=\"new\"" open)) "looked up two days ago")
+      (is (str/includes? open "First looked up<span class=\"count\"> · 1</span>"))
+      (is (str/includes? open "<i class=\"swatch allowed\" title=\"First lookup allowed\"></i><span class=\"vh\">allowed: </span><span class=\"domain\" tabindex=\"0\">fresh.example</span>")
+          "the first lookup's verdict, named for screen readers")
+      (is (not (str/includes? open "records begin"))))
+    (testing "the records' first day marks nothing"
+      (state/put! *ds* :fetched-from (- now 3600))
+      (let [open (body {"open" mac})]
+        (is (not (str/includes? open ">New: ")))
+        (is (not (str/includes? open "class=\"new\"")))
+        (is (str/includes? open "whiterose&apos;s records begin in this window"))))))

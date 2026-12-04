@@ -14,6 +14,9 @@ history so you can go back to any day and zoom in on any minute.
   and search links.
 - Which devices looked up your other devices' addresses (reverse DNS of
   home addresses): a device reaching for another one, or scanning the network.
+- What is new: the domains a device looked up and the TrackerDB companies it
+  reached for the first time, and the devices that joined the network, in
+  the window on screen.
 - Tags from the Deco on each device (Wi-Fi network, parental-control group,
   the Deco unit it is connected to, Device Isolation); click one to filter.
 - Move day by day, or watch the rolling last 24 hours.
@@ -49,6 +52,7 @@ domains) for a configurable number of days.
 | `minute_count` | requests per device per minute (allowed / blocked / other), kept forever |
 | `daily_domain_count` | requests per device per domain per day, kept forever |
 | `tracker_*` | Ghostery's TrackerDB (domain → service, company, category), replaced monthly |
+| `domain_company` | each stored domain's TrackerDB company, rebuilt with each TrackerDB release |
 
 **Stack:** Clojure, Integrant, Aero, Pedestal on http-kit, server-rendered
 Hiccup with [Datastar](https://data-star.dev) patches, SQLite (`next.jdbc`).
@@ -168,6 +172,9 @@ java -jar whiterose.jar check-config               # validate the environment
   lookups.
 - Lookups older than whiterose's first run are attributed from Pi-hole's
   network table, which is approximate when IPs changed hands.
+- "New" means new since whiterose's records began: nothing first seen in
+  their first 24 hours is marked, as it was most likely there before. Once
+  raw lookups are pruned, a first sighting is known to the day only.
 
 ## License
 

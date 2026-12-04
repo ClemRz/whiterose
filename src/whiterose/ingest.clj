@@ -24,6 +24,7 @@
             [whiterose.pihole.lookup :as lookup]
             [whiterose.store.device-attrs :as attrs]
             [whiterose.store.devices :as devices]
+            [whiterose.store.domain-companies :as domain-companies]
             [whiterose.store.ingest-state :as state]
             [whiterose.store.leases :as leases]
             [whiterose.store.lookups :as lookups]
@@ -233,7 +234,8 @@
   further back on demand; after reading the past (and once per database) the
   lookups a long silence cuts off from the next lease go to `ip:<address>`
   (`cut-off-runs!`). Prunes raw lookups older than `raw-retention-days`
-  once a day, and refreshes the TrackerDB once a month. Returns a summary map."
+  once a day, refreshes the TrackerDB once a month and maps the new domains
+  to their TrackerDB company. Returns a summary map."
   [{:keys [ds raw-retention-days first-run-backfill-days trackerdb-url] :as ctx} now & {:keys [backfill-days]}]
   (let [repairs   (repair-leases! ds now)
         {:keys [sightings recheck]} (snapshot! ctx now)
@@ -262,7 +264,8 @@
                     (when (or (nil? last-prune) (> (- now last-prune) day-seconds))
                       (state/put! ds :pruned-at now)
                       (lookups/prune! ds (- now (* raw-retention-days day-seconds)))))
-        trackers  (trackerdb/refresh-if-due! ds trackerdb-url now)]
+        trackers  (trackerdb/refresh-if-due! ds trackerdb-url now)
+        _         (domain-companies/refresh! ds)]
     (cond-> {:at now :inserted (:inserted recent) :backfilled backfill :pruned pruned
              :reattributed (+ moved (or cut-off 0))}
       trackers (assoc :trackerdb trackers))))

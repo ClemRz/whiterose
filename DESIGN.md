@@ -252,6 +252,7 @@ Outlined, compact, ink on paper.
 ### Chips
 - **Style:** tag pills, 22px tall (20px inside a row), fully rounded, rule-strong border on light paper; the kind is a 12px icon (Wi-Fi arcs, two people for a group, a location pin for the Deco, whose names are rooms) named for screen readers, and it and the count are in muted ink. A name that comes from whiterose's settings rather than the Deco (group names, Isolated) is set in italics.
 - **State:** selected pills fill with ink; stale pills use a dashed border; the "looked up home devices" flag pill and facet are drawn in red pen (outline at rest, pen fill when selected).
+- **New:** first sightings ("New: 3 domains", "New device") are 600-weight pills with an ink border, never pen: they are news, not picks. In the domain lists a first-looked-up domain carries a small mono "new" tag (ink 1px border, 2px corner).
 
 ### Cards / Containers
 There are no cards. The one container is the **domains panel**: square, light paper, hairline top and ink bottom, 14px 24px 18px padding, spanning the full row. Inside it two lists (blocked and allowed) sit side by side, one column on narrow screens.

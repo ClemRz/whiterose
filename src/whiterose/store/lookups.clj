@@ -202,6 +202,42 @@
                        :requests (reduce + 0 (map :n rs))}])))
           [:blocked :allowed])))
 
+(defn first-domains
+  "The domains each device looked up for the first time on a day in
+  [day-from, day-to] (ISO dates): none on an earlier day, from the counts
+  kept forever. With `device`, that device's only. [{:device :domain_id
+  :domain :company :first_day :first_at :first_verdict :day_allowed
+  :day_blocked}]: `:company` is the domain's TrackerDB company (nil when it
+  lists none); `:first_at` and `:first_verdict` are the time and verdict of
+  the first lookup at or after `since` (the start of `day-from`) still in the
+  raw log, nil once pruned; `:day_allowed` and `:day_blocked` the counts of
+  the first day."
+  [ds {:keys [day-from day-to since device]}]
+  (jdbc/execute! ds (into [(str "WITH win AS (
+                                   SELECT device, domain_id, MIN(day) AS first_day FROM daily_domain_count
+                                   WHERE day >= ? AND day <= ?" (when device " AND device = ?") "
+                                   GROUP BY device, domain_id),
+                                 firsts AS (
+                                   SELECT w.*,
+                                          (SELECT l.id FROM lookup l INDEXED BY lookup_domain_at
+                                           WHERE l.domain_id = w.domain_id AND l.at >= ? AND l.device = w.device
+                                           ORDER BY l.at LIMIT 1) AS first_id
+                                   FROM win w
+                                   WHERE NOT EXISTS (
+                                     SELECT 1 FROM daily_domain_count e INDEXED BY daily_domain_count_device_domain
+                                     WHERE e.device = w.device AND e.domain_id = w.domain_id AND e.day < ?))
+                                 SELECT f.device, f.domain_id, d.name AS domain, dc.company, f.first_day,
+                                        l.at AS first_at, l.verdict AS first_verdict,
+                                        k.allowed AS day_allowed, k.blocked AS day_blocked
+                                 FROM firsts f
+                                 JOIN domain d ON d.id = f.domain_id
+                                 JOIN daily_domain_count k
+                                   ON k.day = f.first_day AND k.device = f.device AND k.domain_id = f.domain_id
+                                 LEFT JOIN domain_company dc ON dc.domain_id = f.domain_id
+                                 LEFT JOIN lookup l ON l.id = f.first_id")]
+                          (concat [day-from day-to] (when device [device]) [since day-from]))
+                 as-maps))
+
 (defn oldest-at
   "The time of the oldest lookup still in the raw log, or nil."
   [ds]
