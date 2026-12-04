@@ -18,6 +18,7 @@
             [whiterose.device-tags :as device-tags]
             [whiterose.lan-lookups :as lan-lookups]
             [whiterose.mac :as mac]
+            [whiterose.source-status :as source-status]
             [whiterose.view-range :as vr])
   (:import (java.time Instant ZoneId ZonedDateTime)
            (java.time.format DateTimeFormatter)))
@@ -151,14 +152,52 @@
   [s]
   (str/replace s " " " "))
 
+(def ^:private source-names {:pihole "Pi-hole" :deco "Deco"})
+
+(def ^:private source-icons
+  "A source's mark in the freshness line: a shield for Pi-hole, the filter;
+  a squat cylinder for the Deco, the shape of its units."
+  {:pihole "M8 1.75 13.25 3.5v4c0 3.4-2.3 5.6-5.25 6.75C5.05 13.1 2.75 10.9 2.75 7.5v-4Z"
+   :deco   "M2.75 5.5a5.25 2 0 0 1 10.5 0a5.25 2 0 0 1-10.5 0ZM2.75 5.5v5a5.25 2 0 0 0 10.5 0v-5"})
+
+(defn- source-text
+  "What one source's light says, in words: its tooltip and screen-reader text."
+  [zone src {:keys [state at since error]}]
+  (case state
+    :ok             (str src ": reached in the last run, " (fmt-time zone at))
+    :failing        (str src ": unreachable "
+                         (if since (str "since " (fmt-time zone since)) "so far")
+                         " (" (source-status/error-label error) "), last tried " (fmt-time zone at))
+    :not-configured (str src ": not configured, devices are named from Pi-hole only")))
+
+(defn- source-light
+  "One source's status light (`whiterose.source-status/light`): its icon and
+  a dot (filled when reached, a ring when not, dashed when off), the words
+  as its accessible name and in a tooltip CSS shows on hover or focus. Nil
+  before the first run tried it."
+  [zone source {:keys [state] :as light}]
+  (when-let [cls ({:ok "ok" :failing "failing" :not-configured "off"} state)]
+    (let [text (source-text zone (source-names source) light)]
+      [:span {:class (str "source " cls) :tabindex "0" :role "img" :aria-label text}
+       [:svg.icon {:viewBox "0 0 16 16" :aria-hidden "true" :focusable "false"}
+        [:path {:d (source-icons source)}]]
+       [:i.light]
+       [:span.source-tip {:aria-hidden "true"} text]])))
+
 (defn status-line
-  "The header's freshness line (`#status`), patched with every view."
-  [{:keys [coverage ingest]} zone]
+  "The header's freshness line (`#status`), patched with every view: whether
+  the last run reached Pi-hole and the Deco, how far the fetch goes, and
+  whether runs have stopped."
+  [{:keys [coverage ingest sources]} zone]
   (let [{:keys [fetched-from fetched-until]} coverage
-        {:keys [running? last-error]} ingest]
+        {:keys [running? last-error]} ingest
+        {:keys [lights stale-since]} sources]
     [:p#status.status {:role "status"}
      (interpose " · "
-                (cond-> []
+                (cond-> (if-let [ls (seq (keep (fn [[src light]] (source-light zone src light)) lights))]
+                          [(into [:span.sources] ls)]
+                          [])
+                  stale-since   (conj [:span.stale (str "no ingest since " (nbsp (fmt-time zone stale-since)))])
                   fetched-until (conj (list [:span.wide "fetched "] "up to " (nbsp (fmt-time zone fetched-until))))
                   fetched-from  (conj (list [:span.wide "history "] "since " (nbsp (fmt-time zone fetched-from))))
                   (nil? fetched-until) (conj "nothing fetched yet")

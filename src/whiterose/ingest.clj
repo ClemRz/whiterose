@@ -22,6 +22,7 @@
             [whiterose.mac :as mac]
             [whiterose.pihole.client :as pihole]
             [whiterose.pihole.lookup :as lookup]
+            [whiterose.source-status :as source-status]
             [whiterose.store.device-attrs :as attrs]
             [whiterose.store.devices :as devices]
             [whiterose.store.domain-companies :as domain-companies]
@@ -47,19 +48,43 @@
 (def loopback-ips #{"127.0.0.1" "::1"})
 
 ;; ---------------------------------------------------------------------------
+;; Reaching the sources
+;; ---------------------------------------------------------------------------
+
+(defn- failed!
+  "Record that the run at `now` failed to reach `source` because of `e`."
+  [ds source now e]
+  (state/record-source! ds source {:at now :outcome "failed" :error (source-status/error-kind e)}))
+
+(defn- reaching-pihole!
+  "Call `f`, which reads Pi-hole; when it throws, record that the run at
+  `now` failed to reach Pi-hole, then rethrow. A failure to store what was
+  read (marked `::storing`) is not Pi-hole's."
+  [ds now f]
+  (try (f)
+       (catch Exception e
+         (when-not (::storing (ex-data e)) (failed! ds :pihole now e))
+         (throw e))))
+
+;; ---------------------------------------------------------------------------
 ;; Snapshot
 ;; ---------------------------------------------------------------------------
 
 (defn- deco-clients
   "The Deco's online clients (`whiterose.deco.client/snapshot`), or [] when
-  the Deco is not configured or fails (the run goes on with Pi-hole's view)."
-  [deco-config]
+  the Deco is not configured or fails (the run goes on with Pi-hole's view).
+  Records the outcome for the page's status light."
+  [ds deco-config now]
   (if (:base-url deco-config)
-    (try (deco/snapshot deco-config)
+    (try (let [clients (deco/snapshot deco-config)]
+           (state/record-source! ds :deco {:at now :outcome "ok"})
+           clients)
          (catch Exception e
            (log/warn "Deco read failed, continuing without it:" (ex-message e))
+           (failed! ds :deco now e)
            []))
-    []))
+    (do (state/record-source! ds :deco {:at now :outcome "not-configured"})
+        [])))
 
 (def recheck-seconds
   "How far back lookups are re-attributed after an IP changes hands."
@@ -80,8 +105,8 @@
   attributing lookups older than our leases, and the spans [{:ip :from}]
   whose lookups to re-attribute because the IP changed hands."
   [{:keys [ds pihole deco]} now]
-  (let [deco-seen (deco-clients deco)
-        ph-devs   (pihole/network-devices pihole)
+  (let [deco-seen (deco-clients ds deco now)
+        ph-devs   (reaching-pihole! ds now #(pihole/network-devices pihole))
         deco-ips  (into #{} (keep :ip) deco-seen)
         recheck   (volatile! [])]
     (jdbc/with-transaction [tx ds]
@@ -164,19 +189,24 @@
 ;; ---------------------------------------------------------------------------
 
 (defn fetch-range!
-  "Fetch and store every lookup in [from, until). Returns {:read :inserted}."
+  "Fetch and store every lookup in [from, until). Returns {:read :inserted}.
+  A failure to read Pi-hole is recorded (`reaching-pihole!`) and rethrown."
   [{:keys [ds pihole zone]} resolve-device now from until]
   (let [store-page (fn [{:keys [read inserted]} page]
-                     (let [ls (into [] (comp (keep lookup/->lookup)
-                                             (map #(assoc % :device (resolve-device (:client-ip %) (:at %)))))
-                                    page)]
-                       {:read     (+ read (count page))
-                        :inserted (+ inserted (jdbc/with-transaction [tx ds]
-                                                (lookups/insert! tx zone ls)))}))
-        result     (pihole/reduce-queries pihole
-                                          {:from from :until until :disk? (< from (- now pihole-memory-seconds))}
-                                          store-page
-                                          {:read 0 :inserted 0})]
+                     (try
+                       (let [ls (into [] (comp (keep lookup/->lookup)
+                                               (map #(assoc % :device (resolve-device (:client-ip %) (:at %)))))
+                                      page)]
+                         {:read     (+ read (count page))
+                          :inserted (+ inserted (jdbc/with-transaction [tx ds]
+                                                  (lookups/insert! tx zone ls)))})
+                       (catch Exception e
+                         (throw (ex-info "Storing lookups failed" {::storing true} e)))))
+        result     (reaching-pihole! ds now
+                                     #(pihole/reduce-queries pihole
+                                                             {:from from :until until :disk? (< from (- now pihole-memory-seconds))}
+                                                             store-page
+                                                             {:read 0 :inserted 0}))]
     (log/infof "Fetched %d..%d: %d read, %d new" (long from) (long until) (:read result) (:inserted result))
     result))
 
@@ -235,7 +265,8 @@
   lookups a long silence cuts off from the next lease go to `ip:<address>`
   (`cut-off-runs!`). Prunes raw lookups older than `raw-retention-days`
   once a day, refreshes the TrackerDB once a month and maps the new domains
-  to their TrackerDB company. Returns a summary map."
+  to their TrackerDB company. Records whether it reached Pi-hole and the
+  Deco (`whiterose.source-status`). Returns a summary map."
   [{:keys [ds raw-retention-days first-run-backfill-days trackerdb-url] :as ctx} now & {:keys [backfill-days]}]
   (let [repairs   (repair-leases! ds now)
         {:keys [sightings recheck]} (snapshot! ctx now)
@@ -256,6 +287,7 @@
                         (state/put! ds :fetched-from from)
                         (recur from (+ acc inserted)))
                       acc))
+        _         (state/record-source! ds :pihole {:at now :outcome "ok"})
         cut-off   (when (or first-run? (pos? backfill) (nil? (state/get-number ds :runs-cut-at)))
                     (let [n (cut-off-runs! ctx sightings now)]
                       (state/put! ds :runs-cut-at now)

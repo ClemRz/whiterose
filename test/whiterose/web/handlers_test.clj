@@ -40,6 +40,25 @@
     (is (str/includes? body "nonce=\"n0nce\""))
     (is (str/includes? body "data-on:wr-navigate"))))
 
+(deftest the-header-shows-whether-each-source-was-reached
+  (seed!)
+  (let [now (quot (System/currentTimeMillis) 1000)]
+    (state/record-source! *ds* :pihole {:at now :outcome "ok"})
+    (state/record-source! *ds* :deco {:at (- now 86400) :outcome "ok"})
+    (state/record-source! *ds* :deco {:at now :outcome "failed" :error "timeout"})
+    (let [body (:body ((handlers/page (deps)) {:query-params {} :csp-nonce "n"}))]
+      (is (str/includes? body "<span aria-label=\"Pi-hole: reached in the last run") "Pi-hole was reached")
+      (is (re-find #"<span aria-label=\"Deco: unreachable since \w{3} \d+ \d\d:\d\d \(timed out\)" body)
+          "why, in the tooltip")
+      (is (not (str/includes? body "no ingest since")) "no schedule: never stale"))
+    (testing "a schedule that stopped running is flagged"
+      (state/record-source! *ds* :pihole {:at (- now 3600) :outcome "ok"})
+      (state/record-source! *ds* :deco {:at (- now 3600) :outcome "not-configured"})
+      (let [body (:body ((handlers/page (assoc-in (deps) [:ingest :interval-seconds] 300))
+                         {:query-params {} :csp-nonce "n"}))]
+        (is (str/includes? body "no ingest since"))
+        (is (str/includes? body "<span aria-label=\"Deco: not configured"))))))
+
 (deftest view-is-a-datastar-patch
   (seed!)
   (let [{:keys [status headers body]} ((handlers/view (deps)) {:query-params {}})]

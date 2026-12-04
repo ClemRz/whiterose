@@ -214,7 +214,7 @@ Every token has a night counterpart (the `-night` keys), applied when the OS pre
 
 ## Layout
 
-A single column, full width, padded 24px each side (16px at 720px and below). The header row (wordmark, tagline, freshness, scale toggle, Fetch now) closes on a 1px ink rule. Below it a sticky toolbar (bleeding to the page edges, its hairline kept inside the padding) holds date navigation, the rolling 24 h link, the range label and the legend; a filter row (text filter, tag pills with counts, the limits disclosure pushed right) sits between hairlines.
+A single column, full width, padded 24px each side (16px at 720px and below). The header row (wordmark, tagline, freshness with the source lights, scale toggle, Fetch now) closes on a 1px ink rule. Below it a sticky toolbar (bleeding to the page edges, its hairline kept inside the padding) holds date navigation, the rolling 24 h link, the range label and the legend; a filter row (text filter, tag pills with counts, the limits disclosure pushed right) sits between hairlines.
 
 The record is a two-column grid repeated per row: a fixed lead column (320px, 280px at 1100px and below) and the trace taking the rest, with a 16px column gap. The shared time axis uses the same grid, so its ticks align with every trace. The lead column holds the nickname with its Domains toggle, the mono address line and the tag pills. Traces are 80px tall (64px on narrow screens); rows are separated by hairlines. The open domains panel spans both columns and bleeds to the page edges.
 
@@ -266,6 +266,9 @@ Day navigation is prev/next icon buttons around a native date input in a GET for
 
 ### Trace (`<wr-chart>`)
 The signature component: a canvas per device, drawn on whole device pixels. Hairlines at each axis tick run the full row height; a dashed hairline marks the y maximum. Picks are placed first; the y-maximum label then takes the top-left corner, moves to the top-right when a pick's tick or label occupies the left, and hides when picks hold both corners. Bars stack by verdict from the baseline; unfetched periods are hatched. Hover draws one ink line at the same instant on every trace and reads the time on the axis; dragging washes the range in 8% ink and zooms all traces; a click lists that bar's domains and outlines the bar in focus blue on every trace. Keyboard: arrows move a cursor, Shift extends, Enter zooms or opens, Escape clears. Styling lives in a constructable stylesheet in the shadow root (the CSP allows no inline styles); colours are read from the page tokens.
+
+### Source lights
+At the start of the freshness line, one per source: a 13px icon (a shield for Pi-hole, a squat cylinder for the Deco) and a 6px dot. Reached in the last run: a filled ink-secondary dot. Not reached: the icon in ink and a hollow ink ring. Not configured: a muted icon and a dashed ring. The words ("Deco: unreachable since Dec 3 19:56 (timed out)", the time being the last success) are the tooltip and screen-reader text, never on the line. When no run has happened for three ingest intervals, "no ingest since …" follows in 600-weight ink. Shape carries the state, never colour: the lights are not pen.
 
 ### Red-pen pick
 A 1px pen tick from the top of the plot down to the bar, capped with a 6px crossbar, labelled in mono wholly beside it, never across the tick (right by default, left when the right has no room). A label that would collide moves to the other side, then down a line onto a paper backing; a label too long for either side is cut with an ellipsis that keeps its trailing " · HH:MM", so a cut label still says when. Two kinds only:

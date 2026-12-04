@@ -7,6 +7,7 @@
             [whiterose.pihole.client :as pihole]
             [whiterose.store.device-attrs :as attrs]
             [whiterose.store.ingest-state :as state]
+            [whiterose.store.lookups :as lookups]
             [whiterose.test-db :refer [*ds* with-db]])
   (:import (java.time ZoneId)))
 
@@ -67,6 +68,49 @@
                 pihole/reduce-queries  fake-pihole-queries
                 deco/snapshot          (fn [_] (throw (ex-info "Deco down" {:type :deco/error})))]
     (is (= 5 (:inserted (ingest/ingest! (ctx) now))))))
+
+(deftest records-whether-each-source-was-reached
+  (with-redefs [pihole/network-devices (constantly pihole-devices)
+                pihole/reduce-queries  fake-pihole-queries
+                deco/snapshot          (constantly [])]
+    (ingest/ingest! (ctx) now)
+    (is (= {:outcome "ok" :attempt-at (double now) :ok-at (double now) :error nil}
+           (state/source-record *ds* :pihole)))
+    (is (= {:outcome "ok" :attempt-at (double now) :ok-at (double now) :error nil}
+           (state/source-record *ds* :deco))))
+  (testing "a failing Deco keeps its last success and says why"
+    (with-redefs [pihole/network-devices (constantly pihole-devices)
+                  pihole/reduce-queries  fake-pihole-queries
+                  deco/snapshot          (fn [_] (throw (ex-info "The Deco refused the login"
+                                                                 {:type :deco/error :step "login"})))]
+      (ingest/ingest! (ctx) (+ now 300))
+      (is (= {:outcome "failed" :attempt-at (double (+ now 300)) :ok-at (double now) :error "login-rejected"}
+             (state/source-record *ds* :deco)))
+      (is (= "ok" (:outcome (state/source-record *ds* :pihole))))))
+  (testing "a failing Pi-hole is recorded before the run aborts"
+    (with-redefs [pihole/network-devices (fn [_] (throw (java.net.ConnectException. "Connection refused")))
+                  deco/snapshot          (constantly [])]
+      (is (thrown? java.net.ConnectException (ingest/ingest! (ctx) (+ now 600))))
+      (is (= {:outcome "failed" :attempt-at (double (+ now 600)) :ok-at (double (+ now 300)) :error "connection-refused"}
+             (state/source-record *ds* :pihole)))))
+  (testing "a Pi-hole failure while fetching is recorded too"
+    (with-redefs [pihole/network-devices (constantly pihole-devices)
+                  pihole/reduce-queries  (fn [& _] (throw (java.net.http.HttpTimeoutException. "timed out")))
+                  deco/snapshot          (constantly [])]
+      (is (thrown? Exception (ingest/ingest! (ctx) (+ now 900))))
+      (is (= "timeout" (:error (state/source-record *ds* :pihole))))))
+  (testing "failing to store what Pi-hole sent is not Pi-hole's failure"
+    (with-redefs [pihole/network-devices (constantly pihole-devices)
+                  pihole/reduce-queries  (fn [_ _ f init] (f init [(query 99 (+ now 1000) "192.168.68.121" "x.example" "FORWARDED")]))
+                  lookups/insert!        (fn [& _] (throw (java.sql.SQLException. "disk full")))
+                  deco/snapshot          (constantly [])]
+      (is (thrown? Exception (ingest/ingest! (ctx) (+ now 1200))))
+      (is (= (double (+ now 900)) (:attempt-at (state/source-record *ds* :pihole))))))
+  (testing "an unconfigured Deco says so"
+    (with-redefs [pihole/network-devices (constantly pihole-devices)
+                  pihole/reduce-queries  fake-pihole-queries]
+      (ingest/ingest! (assoc (ctx) :deco {}) (+ now 1500))
+      (is (= "not-configured" (:outcome (state/source-record *ds* :deco)))))))
 
 (deftest sighting-owner-picks-the-earliest-sighting-after-the-lookup
   (let [owners [[1000 "a"] [5000 "b"]]]

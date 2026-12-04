@@ -107,6 +107,29 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.025em; line
 /* Wordmark, then the controls, then the freshness line pushed to the far right. */
 .status { order: 2; text-wrap: pretty; margin-left: auto; text-align: right; color: var(--ink-2); font: 12px/1.3 var(--mono); }
 .controls { order: 1; display: flex; gap: 8px; align-items: center; }
+/* Source lights: each source's icon and a dot, filled when the last run
+   reached it, a ring when it did not, a dashed ring when it is off. The
+   words are in the tooltip. Shape carries the state, never colour (the One
+   Pen Rule). */
+.sources { display: inline-flex; gap: 10px; vertical-align: -2px; }
+.source { position: relative; display: inline-flex; align-items: center; gap: 3px; padding: 2px; cursor: help; }
+.source-tip {
+  position: absolute; right: 0; top: calc(100% + 4px); z-index: 8; display: none;
+  width: max-content; max-width: min(46ch, calc(100vw - 32px)); padding: 6px 10px;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--ink);
+  font: 12px/1.4 var(--mono); text-align: left; white-space: normal;
+}
+.source:hover .source-tip, .source:focus-visible .source-tip { display: block; }
+.source .icon { width: 13px; height: 13px; stroke-width: 1.5; }
+.source .light {
+  display: inline-block; width: 6px; height: 6px;
+  border-radius: 50%; border: 1px solid var(--ink-2); background: var(--ink-2);
+}
+.source.failing { color: var(--ink); }
+.source.failing .light { border: 1.5px solid var(--ink); background: transparent; }
+.source.off { color: var(--ink-3); }
+.source.off .light { border: 1px dashed var(--ink-3); background: transparent; }
+.stale { color: var(--ink); font-weight: 600; }
 
 /* ---------------------------------------------------------------- controls */
 
@@ -355,6 +378,7 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
   :root { --lead: 280px; }
   /* The freshness line takes its own line under the wordmark and the controls. */
   .status { order: 3; flex-basis: 100%; margin-left: 0; }
+  .source-tip { right: auto; left: 0; }
   .controls { margin-left: auto; }
 }
 

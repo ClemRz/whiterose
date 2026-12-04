@@ -34,7 +34,8 @@
   happen only on demand)."
   [ctx {:keys [interval-seconds initial-delay-seconds start?] :or {initial-delay-seconds 3}}]
   (let [executor  (Executors/newSingleThreadScheduledExecutor (daemon-factory))
-        component {:ctx ctx :executor executor :status (atom {:running? false})}]
+        component {:ctx ctx :executor executor :status (atom {:running? false})
+                   :interval-seconds (when start? interval-seconds)}]
     (when start?
       (.scheduleWithFixedDelay ^ScheduledExecutorService executor
                                ^Runnable (fn [] (run-once! component {}))
@@ -59,6 +60,11 @@
   "{:running? :last-run :last-summary :last-error :last-error-at}"
   [{:keys [status]}]
   @status)
+
+(defn interval-seconds
+  "Seconds between scheduled runs, or nil when runs happen only on demand."
+  [component]
+  (:interval-seconds component))
 
 (defn stop
   [{:keys [executor]}]

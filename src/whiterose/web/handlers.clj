@@ -14,6 +14,7 @@
             [whiterose.lan-lookups :as lan-lookups]
             [whiterose.mac :as mac]
             [whiterose.silent-devices :as silent-devices]
+            [whiterose.source-status :as source-status]
             [whiterose.store.devices :as devices]
             [whiterose.store.device-attrs :as device-attrs]
             [whiterose.ingest-schedule :as schedule]
@@ -25,11 +26,21 @@
 
 (defn- now-seconds [] (quot (System/currentTimeMillis) 1000))
 
+(defn- sources
+  "The status lights of Pi-hole and the Deco at `now`
+  (`whiterose.source-status`): {:lights {source light} :stale-since}."
+  [ds ingest now]
+  (let [records (into {} (keep (fn [src] (some->> (ingest-state/source-record ds src) (vector src))))
+                      source-status/sources)]
+    {:lights      (into {} (map (juxt identity #(source-status/light (get records %)))) source-status/sources)
+     :stale-since (source-status/stale-since records now (schedule/interval-seconds ingest))}))
+
 (defn- view-context
   "What the `#view` region needs besides the series."
-  [{:keys [ds ingest zone]}]
+  [{:keys [ds ingest zone]} now]
   {:zone     zone
    :ingest   (schedule/status ingest)
+   :sources  (sources ds ingest now)
    :coverage {:fetched-from  (ingest-state/get-number ds :fetched-from)
               :fetched-until (ingest-state/get-number ds :fetched-until)}})
 
@@ -106,7 +117,7 @@
   [{:keys [ds zone] :as deps} query-params]
   (let [now     (now-seconds)
         v       (vr/view query-params zone now)
-        ctx     (view-context deps)
+        ctx     (view-context deps now)
         records {:lookups-from (get-in ctx [:coverage :fetched-from])
                  :devices-from (devices/records-from ds)}
         firsts  (first-seen/for-view ds zone v records)
