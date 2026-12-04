@@ -47,7 +47,7 @@
   (is (= {:name "HP Inc. ·f5:19:d9" :named? false} (ds/device-label "24:6a:0e:f5:19:d9" {:vendor "HP Inc."})))
   (is (= {:name "Private MAC ·0b:bb:04" :named? false} (ds/device-label "06:f5:eb:0b:bb:04" {})))
   (is (= {:name "Unknown device (10.0.0.9)" :named? false} (ds/device-label "ip:10.0.0.9" nil)))
-  (is (= "Pi-hole itself (localhost)" (:name (ds/device-label "00:00:00:00:00:00" nil)))))
+  (is (= "Pi-hole" (:name (ds/device-label "00:00:00:00:00:00" nil)))))
 
 (deftest shared-nicknames-end-with-their-short-mac
   (let [ls (ds/device-labels ["aa:bb:cc:11:22:33" "aa:bb:cc:44:55:66" "aa:bb:cc:77:88:99" "ip:10.0.0.9"

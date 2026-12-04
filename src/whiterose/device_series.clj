@@ -16,7 +16,7 @@
   (a MAC or `ip:<address>`) with its stored `name` and `vendor`. Pure."
   [key {:keys [name vendor]}]
   (cond
-    (= key mac/null-mac)          {:name "Pi-hole itself (localhost)" :named? true}
+    (= key mac/null-mac)          {:name "Pi-hole" :named? true}
     (str/starts-with? key "ip:")  {:name (str "Unknown device (" (subs key 3) ")") :named? false}
     name                          {:name name :named? true}
     :else                         {:name   (str (or (not-empty vendor)
