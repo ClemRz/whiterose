@@ -38,7 +38,9 @@
     (is (str/includes? body "MacBook &lt;Pro&gt;") "names are HTML-escaped")
     (is (str/includes? body "<wr-chart"))
     (is (str/includes? body "nonce=\"n0nce\""))
-    (is (str/includes? body "data-on:wr-navigate"))))
+    (is (str/includes? body "data-on:wr-navigate"))
+    (is (re-find #"<a class=\"repo\" href=\"https://github.com/ClemRz/whiterose\"[^>]*><svg [^>]*>.*?</svg><span class=\"vh\">whiterose on GitHub</span></a>" body)
+        "the header links to the repository, with an accessible name")))
 
 (deftest the-header-shows-whether-each-source-was-reached
   (seed!)
@@ -154,7 +156,7 @@
     (is (str/includes? body "<span class=\"configured\">Isolated</span>"))
     (is (not (str/includes? body "<span class=\"kind\">settings</span>")) "no settings suffix")
     (is (str/includes? body "not fetched"))
-    (is (str/includes? body "DNS lookups per device"))
+    (is (not (str/includes? body "tagline")) "no tagline under the wordmark")
     (is (not (str/includes? body "class=\"stats\"")) "no per-row stats line")
     (is (str/includes? body "1 lookup, peak 1/min") "the chart's label keeps the figures")
     (is (not (re-find #"(?i)\brequests?\b" body)) "the product's word is lookup")))

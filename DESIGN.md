@@ -174,7 +174,7 @@ A cool, nearly colourless paper-and-ink ground with three data hues and a single
 ### Neutral
 - **Drum Paper** (drum-paper): the page ground, also the sticky toolbar's background so traces scroll under it cleanly.
 - **Light Paper** (paper-light): control fills, the open domains panel, tooltips and the limits list.
-- **Ink Secondary** (ink-secondary): tagline, freshness line, legend text, counts, notes.
+- **Ink Secondary** (ink-secondary): freshness line, legend text, counts, notes.
 - **Ink Muted** (ink-muted): placeholders, disabled text, pill counts, y-maximum and axis tick labels; still 4.5:1 on the ground.
 - **Hairline** (hairline): the drum grid at each axis tick, row separators, the dashed y-maximum line, list dividers.
 - **Rule Strong** (rule-strong): control and pill borders, the chart baseline and the axis line; 3:1 on the ground.
@@ -214,7 +214,7 @@ Every token has a night counterpart (the `-night` keys), applied when the OS pre
 
 ## Layout
 
-A single column, full width, padded 24px each side (16px at 720px and below). The header row (wordmark, tagline, freshness with the source lights, scale toggle, Fetch now) closes on a 1px ink rule. Below it a sticky toolbar (bleeding to the page edges, its hairline kept inside the padding) holds date navigation, the rolling 24 h link, the range label and the legend; a filter row (text filter, tag pills with counts, the limits disclosure pushed right) sits between hairlines.
+A single column, full width, padded 24px each side (16px at 720px and below). The header row (wordmark with the GitHub link, freshness with the source lights, scale toggle, Fetch now) closes on a 1px ink rule. Below it a sticky toolbar (bleeding to the page edges, its hairline kept inside the padding) holds date navigation, the rolling 24 h link, the range label and the legend; a filter row (text filter, tag pills with counts, the limits disclosure pushed right) sits between hairlines.
 
 The record is a two-column grid repeated per row: a fixed lead column (320px, 280px at 1100px and below) and the trace taking the rest, with a 16px column gap. The shared time axis uses the same grid, so its ticks align with every trace. The lead column holds the nickname with its Domains toggle, the mono address line and the tag pills. Traces are 80px tall (64px on narrow screens); rows are separated by hairlines. The open domains panel spans both columns and bleeds to the page edges.
 
