@@ -15,6 +15,7 @@ Guidance for coding agents working in this repository.
 | `src/whiterose/store/` | SQLite access, one namespace per table group |
 | `src/whiterose/view_range.clj` | URL → time window, links, axis ticks (pure) |
 | `src/whiterose/device_series.clj`, `device_tags.clj` | per-device bars by verdict; tags and the tag filter (pure) |
+| `src/whiterose/silent_devices.clj` | devices online in the window with no lookup in it |
 | `src/whiterose/web/` | Pedestal routes, handlers, Hiccup pages, CSP, Basic auth |
 | `resources/public/js/` | `<wr-chart>` element and navigation (no build step) |
 | `resources/migrations/` | SQL migrations, never edited once released |

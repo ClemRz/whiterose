@@ -227,3 +227,17 @@
                                    ORDER BY abs(at - ?) LIMIT 1"
                                   ip (- at window) (+ at window) at]
                               as-maps)))
+
+(defn last-lookup-at
+  "{device epoch-seconds}: the start of the latest minute with a lookup from
+  each of `devices`, from the counts (kept forever). Devices with none are
+  left out."
+  [ds devices]
+  (if (empty? devices)
+    {}
+    (->> (jdbc/execute! ds (into [(str "SELECT device, MAX(minute) AS minute FROM minute_count
+                                        WHERE device IN (" (placeholders (count devices)) ")
+                                        GROUP BY device")]
+                                 devices)
+                        as-maps)
+         (into {} (map (fn [{:keys [device minute]}] [device (* 60 minute)]))))))

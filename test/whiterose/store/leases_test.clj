@@ -104,3 +104,20 @@
   (is (= [{:ip ip :from 0 :to 1000.0 :mac elias}
           {:ip ip :from 1000.001 :to (- 5000.0 leases/backdate-limit-seconds) :mac master}]
          (leases/uncovered-before-leases *ds*))))
+
+(deftest online-lists-the-devices-sighted-in-a-window
+  (leases/observe! *ds* {:ip ip :mac elias :source :deco :at 1000})
+  (leases/observe! *ds* {:ip ip :mac elias :source :deco :at 1300})
+  (leases/observe! *ds* {:ip "fe80::1" :mac elias :source :pihole :at 1200})
+  (leases/observe! *ds* {:ip "192.168.68.121" :mac master :source :deco :at 9000})
+  (leases/record! *ds* {:ip "192.168.68.130" :mac "aa:bb:cc:dd:ee:ff" :from 1000 :to 2000})
+  (testing "a lease sighted in the window, with every address held, and the latest sighting ever"
+    (is (= [{:mac elias :ips ["192.168.68.116" "fe80::1"] :last-seen 1300.0}]
+           (leases/online *ds* 1200 2000))))
+  (testing "a lease starting at the window's end, or last sighted before it, is not in it"
+    (is (= [] (leases/online *ds* 1301 9000))))
+  (testing "the last sighting counts even when it is later than the window"
+    (is (= [{:mac master :ips ["192.168.68.121"] :last-seen 9000.0}]
+           (leases/online *ds* 9000 9060))))
+  (testing "a lease entered by hand is not a sighting"
+    (is (not-any? #(= "aa:bb:cc:dd:ee:ff" (:mac %)) (leases/online *ds* 0 10000)))))

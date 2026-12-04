@@ -6,6 +6,7 @@
             [whiterose.store.device-attrs :as attrs]
             [whiterose.store.devices :as devices]
             [whiterose.store.ingest-state :as state]
+            [whiterose.store.leases :as leases]
             [whiterose.store.lookups :as lookups]
             [whiterose.test-db :refer [*ds* with-db]]
             [whiterose.web.basic-auth :as basic-auth]
@@ -267,3 +268,48 @@
         (is (nil? (:response (enter {:request {:uri "/healthz" :headers {}}}))))
         (is (nil? (:response (enter {:request {:uri "/" :headers {"authorization" (basic "x" "s3cret")}}}))))))
     (is (nil? (basic-auth/interceptor nil)) "no password: no interceptor")))
+
+(def echo "74:58:f3:a6:ef:59")
+
+(defn- seed-silent!
+  "An Echo seen online by the Deco a minute ago, that sent no lookup; the
+  Pi-hole host, online too."
+  []
+  (let [now (quot (System/currentTimeMillis) 1000)]
+    (devices/seen! *ds* {:mac echo :vendor "Amazon Technologies Inc." :at (- now 60)})
+    (devices/named! *ds* {:mac echo :name "Echo Dot" :source :deco :at (- now 60)})
+    (leases/observe! *ds* {:ip "192.168.68.112" :mac echo :source :deco :at (- now 60)})
+    (attrs/observe! *ds* {:mac echo :attr :deco :value "Office" :at (- now 60)})
+    (devices/named! *ds* {:mac "e4:5f:01:ba:67:41" :name "raspi4" :source :deco :at (- now 60)})
+    (leases/observe! *ds* {:ip "192.168.68.129" :mac "e4:5f:01:ba:67:41" :source :deco :at (- now 60)})))
+
+(deftest online-devices-without-lookups-are-listed-as-silent
+  (seed!)
+  (seed-silent!)
+  (let [deps (assoc (deps) :pihole-ips #{"192.168.68.129"})
+        body #(:body ((handlers/page deps) {:query-params % :csp-nonce "n"}))
+        all  (body {})]
+    (is (str/includes? all "<h2 id=\"silent-title\">Silent devices<span class=\"count\"> · 1</span></h2>"))
+    (is (str/includes? all "may use\n               hard-coded DNS servers") "the likely cause, not as fact")
+    (is (re-find #"<h3 class=\"name\" title=\"Echo Dot\">Echo Dot</h3>" all))
+    (is (str/includes? all "192.168.68.112") "its address, from the lease")
+    (is (re-find #"Last seen online <span class=\"when\">[A-Z][a-z]{2} \d" all))
+    (is (str/includes? all "Last lookup <span class=\"when\" title=\"No lookup from it in whiterose&apos;s history\">never</span>"))
+    (is (not (str/includes? all "raspi4")) "the Pi-hole host's lookups are the Pi-hole card's")
+    (is (re-find #"<li data-filter=\"echo dot 74:58:f3:a6:ef:59 amazon technologies inc. 192.168.68.112\" id=\"silent-74-58-f3-a6-ef-59\">" all)
+        "the client-side filter can hide it")
+    (testing "the text filter"
+      (is (str/includes? (body {"q" "echo"}) "id=\"silent\""))
+      (is (str/includes? (body {"q" "68.112"}) "id=\"silent\""))
+      (is (not (str/includes? (body {"q" "macbook"}) "id=\"silent\""))))
+    (testing "the tag filter, whose facets count it"
+      (is (str/includes? all "href=\"/?tag=deco%3AOffice\""))
+      (let [office (body {"tag" "deco:Office"})]
+        (is (str/includes? office "id=\"silent\""))
+        (is (not (str/includes? office "<wr-chart")))
+        (is (str/includes? office "No device with lookups has these tags in this period."))))
+    (testing "a device with lookups in the window is not silent"
+      (lookups/insert! *ds* zone [{:id 50 :at (- (quot (System/currentTimeMillis) 1000) 30.0)
+                                   :client-ip "192.168.68.112" :device echo :domain "alexa.example"
+                                   :qtype "A" :status "FORWARDED" :verdict :allowed}])
+      (is (not (str/includes? (body {}) "id=\"silent\""))))))

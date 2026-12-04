@@ -44,7 +44,7 @@ whiterose joins Pi-hole's query log with the Deco's device nicknames over time: 
 - Strict Content Security Policy: no inline scripts or styles; scripts carry a nonce; styles live in `resources/public/app.css` (or a constructable stylesheet inside a shadow root).
 - Light and dark themes from the OS setting.
 - Read-only toward Pi-hole and the Deco: it never changes their settings.
-- Limits the UI must not hide: devices with hard-coded DNS bypass Pi-hole and do not appear; rotating private MAC addresses look like new devices; Deco group names and isolation are settings, because the Deco's local API does not report them; "looked up" shows intent, not traffic.
+- Limits the UI must not hide: devices with hard-coded DNS bypass Pi-hole and have no trace (those seen online are listed as silent devices); rotating private MAC addresses look like new devices; Deco group names and isolation are settings, because the Deco's local API does not report them; "looked up" shows intent, not traffic.
 - Terminology: "device" (a MAC address, or an unknown IP), "nickname" (the Deco's name for it), "lookup" (one DNS query), "blocked/allowed/other" (Pi-hole's verdict), "tag".
 
 ## Brand Commitments

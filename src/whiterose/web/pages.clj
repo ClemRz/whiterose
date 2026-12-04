@@ -169,7 +169,7 @@
   [:details.limits
    [:summary (caret false) "What whiterose can't see"]
    [:ul
-    [:li "Devices with hard-coded DNS servers bypass Pi-hole: their lookups never reach it, so they never appear here."]
+    [:li "Devices with hard-coded DNS servers bypass Pi-hole: their lookups never reach it, so they have no trace. Those seen online are listed under Silent devices."]
     [:li "Phones and computers that use a private, rotating MAC address reappear as a new device each time the address changes."]
     [:li "Deco group names and Device Isolation come from whiterose's settings, not from the Deco: its local API does not report them."]
     [:li "\"Looked up\" means a device asked for another home device's name: intent, not traffic."]
@@ -396,15 +396,18 @@
 
 (defn- empty-message
   "Why the view has no device, and where to go when it is outside the
-  history."
-  [{:keys [from to q tags] :as v} {:keys [zone coverage]}]
+  history. With silent devices listed below, it speaks of devices with
+  lookups only."
+  [{:keys [from to q tags] :as v} {:keys [zone coverage silent]}]
   (let [{:keys [fetched-from fetched-until]} coverage
-        start-day (when fetched-from (vr/today zone fetched-from))]
+        start-day (when fetched-from (vr/today zone fetched-from))
+        none      (if (seq silent) "No device with lookups" "No device")]
     [:div.empty
      (cond
-       (and q (seq tags)) [:p (str "No device with these tags matches “" q "” in this period.")]
-       q                  [:p (str "No device matches “" q "” in this period.")]
-       (seq tags)         [:p "No device has these tags in this period."]
+       (and q (seq tags)) [:p (str none (if (seq silent) " and these tags" " with these tags")
+                                   " matches “" q "” in this period.")]
+       q                  [:p (str none " matches “" q "” in this period.")]
+       (seq tags)         [:p (str none " has these tags in this period.")]
        (nil? fetched-from) [:p "No history fetched for this period: whiterose fetches from Pi-hole every 5 minutes, or now with Fetch now."]
        (<= to fetched-from)
        [:p (str "whiterose's history starts on " (fmt-time zone fetched-from) ". ")
@@ -414,9 +417,38 @@
        [:p (str "Nothing fetched after " (fmt-time zone fetched-until) " yet.")]
        :else [:p "No lookups in this period."])]))
 
+(defn- silent-row
+  "A silent device: its name, addresses and tags, when it was last seen online
+  and when it last looked anything up."
+  [{:keys [key name named? tags last-seen last-lookup] :as device} v {:keys [zone now]}]
+  [:li {:id (dom-id "silent-" key) :data-filter (device-series/search-text device)}
+   [:div.lead
+    [:h3.name {:title (if named? name (str name " (no nickname in the Deco)"))} name]
+    (sub-line device)
+    (when (seq tags)
+      [:div.pills (for [t tags] (pill v t {:now now :zone zone}))])]
+   [:p.seen
+    [:span "Last seen online " [:span.when (nbsp (fmt-time zone last-seen))]]
+    [:span "Last lookup "
+     (if last-lookup
+       [:span.when (nbsp (fmt-time zone last-lookup))]
+       [:span.when {:title "No lookup from it in whiterose's history"} "never"])]]])
+
+(defn- silent-section
+  "The devices seen online in the window that sent Pi-hole no lookup in it."
+  [devices v ctx]
+  (when (seq devices)
+    [:section#silent.silent {:aria-labelledby "silent-title"}
+     [:h2#silent-title "Silent devices" [:span.count (str " · " (fmt-num (count devices)))]]
+     [:p.note "Seen online in this period, but no DNS lookup from them reached Pi-hole. They may use
+               hard-coded DNS servers or send DNS somewhere other than Pi-hole, so whiterose cannot see
+               what they reach; or they looked nothing up."]
+     [:ul (map #(silent-row % v ctx) devices)]]))
+
 (defn view-region
   "The `#view` region for view `v` and its `devices` (from
-  `whiterose.device-series/series`, with tags and home-network lookups)."
+  `whiterose.device-series/series`, with tags and home-network lookups),
+  then the `:silent` devices of `ctx` (`whiterose.silent-devices`)."
   [{:keys [from to bucket latest base] :as v} devices {:keys [zone] :as ctx}]
   (let [{:keys [fetched-from fetched-until]} (:coverage ctx)
         ticks (json/write-value-as-string (vr/ticks zone from to))
@@ -441,7 +473,8 @@
          [:div.axis-lead shortcuts]
          [:wr-axis (assoc axis :aria-hidden "true")]]
         (map #(device-row % v ctx) devices)]
-       (empty-message v ctx))]))
+       (empty-message v ctx))
+     (silent-section (:silent ctx) v ctx)]))
 
 (defn- module [src nonce]
   [:script {:type "module" :src src :nonce nonce}])

@@ -12,6 +12,7 @@
             [whiterose.domain-info :as domain-info]
             [whiterose.lan-lookups :as lan-lookups]
             [whiterose.mac :as mac]
+            [whiterose.silent-devices :as silent-devices]
             [whiterose.store.devices :as devices]
             [whiterose.store.device-attrs :as device-attrs]
             [whiterose.ingest-schedule :as schedule]
@@ -99,13 +100,18 @@
                     (#(with-lan-lookups ds % v))
                     with-flags)
         found   (filterv #(device-series/matches-query? (:q v) %) all)
+        silent  (-> (silent-devices/for-view ds v (map :key all) (:pihole-ips deps))
+                    (#(with-tags ds % (select-keys deps [:group-names :isolated])))
+                    (#(filterv (partial device-series/matches-query? (:q v)) %)))
+        tagged? #(device-tags/matches? (:tags v) (:tags %))
         ctx     (view-context deps)]
     {:view   (pages/view-region v
-                                (filterv #(device-tags/matches? (:tags v) (:tags %)) found)
+                                (filterv tagged? found)
                                 (assoc ctx
                                        :now       now
                                        :peak-median (device-picks/page-median (map :minutes all))
-                                       :facets    (device-tags/facets found (:tags v))
+                                       :facets    (device-tags/facets (into found silent) (:tags v))
+                                       :silent    (filterv tagged? silent)
                                        :breakdown (breakdown ds v (map :key all))))
      :status (pages/status-line ctx zone)}))
 

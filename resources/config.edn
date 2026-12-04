@@ -52,4 +52,6 @@
   :isolated #or [#env WHITEROSE_ISOLATED_DEVICES ""]
   :db     #ig/ref :whiterose/db
   :ingest #ig/ref :whiterose/ingest
+  ;; Its host's address tells which device is the Pi-hole host itself.
+  :pihole #ig/ref :whiterose/pihole
   :clock  #ig/ref :whiterose/clock}}

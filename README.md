@@ -151,7 +151,9 @@ java -jar whiterose.jar check-config               # validate the environment
 - Pi-hole sees **domains, not pages**: with HTTPS, `youtube.com` is visible,
   the video is not.
 - Devices with a hard-coded DNS server (some smart speakers, cameras, air
-  conditioners) bypass Pi-hole and do not appear.
+  conditioners) bypass Pi-hole and have no trace. Those the Deco or Pi-hole
+  sees online are listed under *Silent devices*, with when they last looked
+  anything up.
 - Phones and computers using rotating private Wi-Fi addresses appear as a new
   device after each rotation. Set the address to *Fixed* for your home network.
 - The Deco's local API lists online clients only, so a device's nickname is

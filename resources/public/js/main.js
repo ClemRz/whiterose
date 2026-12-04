@@ -27,7 +27,7 @@ function applyFilter() {
   // Navigation patches leave the input alone: show the URL's q unless typing.
   if (input && document.activeElement !== input && input.value.trim() !== urlQuery()) input.value = urlQuery();
   const q = (input ? input.value : '').trim().toLowerCase();
-  document.querySelectorAll('#devices .row').forEach(row => {
+  document.querySelectorAll('#devices .row, #silent li').forEach(row => {
     row.hidden = !!q && !(row.dataset.filter || '').includes(q);
   });
   redrawAll();

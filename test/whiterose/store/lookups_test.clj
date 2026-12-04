@@ -88,3 +88,10 @@
   (is (nil? (lookups/last-before-gap *ds* "192.168.68.102" 0 1100 1000)) "no silence that long")
   (is (nil? (lookups/last-before-gap *ds* "192.168.68.102" 900 1100 500)) "only lookups in [from, to)")
   (is (nil? (lookups/last-before-gap *ds* "192.168.68.99" 0 2000 500)) "another IP"))
+
+(deftest last-lookup-at-reads-the-latest-minute-of-each-device
+  (lookups/insert! *ds* zone [(lookup 1 61.0 "a.example" :allowed)
+                              (lookup 2 7230.5 "b.example" :blocked)])
+  (is (= {dev 7200} (lookups/last-lookup-at *ds* [dev "aa:bb:cc:dd:ee:ff"]))
+      "the start of its last minute; a device with none is left out")
+  (is (= {} (lookups/last-lookup-at *ds* []))))

@@ -204,3 +204,24 @@
                                 ORDER BY min(abs(valid_from - ?), abs(coalesce(valid_to, last_seen) - ?)) LIMIT 1"
                                ip (+ at window) (- at window) at at]
                            as-maps)))
+
+(defn online
+  "The devices the Deco or Pi-hole saw online in [from, to):
+  [{:mac :ips :last-seen}], `:ips` the addresses they held then (sorted),
+  `:last-seen` their latest sighting at any time. Approximate: a lease spans
+  its holder's sightings at one address, so a device that went offline and
+  came back on the same address counts as online in between. Leases entered
+  by hand are not sightings and are left out."
+  [ds from to]
+  (->> (jdbc/execute! ds ["SELECT l.mac, l.ip,
+                             (SELECT MAX(o.last_seen) FROM ip_lease o
+                              WHERE o.mac = l.mac AND o.source <> 'user') AS seen
+                           FROM ip_lease l
+                           WHERE l.source <> 'user' AND l.valid_from < ? AND l.last_seen >= ?"
+                          to from]
+                      as-maps)
+       (group-by :mac)
+       (mapv (fn [[mac rows]]
+               {:mac       mac
+                :ips       (vec (sort (distinct (map :ip rows))))
+                :last-seen (:seen (first rows))}))))

@@ -8,7 +8,9 @@
   (:require [babashka.http-client :as http]
             [clojure.string :as str]
             [jsonista.core :as json]
-            [whiterose.secret :as secret]))
+            [clojure.tools.logging :as log]
+            [whiterose.secret :as secret])
+  (:import (java.net InetAddress URI)))
 
 (def ^:private mapper (json/object-mapper {:decode-key-fn true}))
 
@@ -16,10 +18,25 @@
   "A client for the Pi-hole at `base-url` (e.g. http://pi.hole). `password` is
   a Secret or nil."
   [{:keys [base-url password timeout-ms] :or {timeout-ms 120000}}]
-  {:api        (str (str/replace base-url #"/+$" "") "/api")
+  {:base-url   base-url
+   :api        (str (str/replace base-url #"/+$" "") "/api")
    :password   password
    :timeout-ms timeout-ms
    :sid        (atom nil)})
+
+(defn host-ips
+  "The addresses of the host in `base-url`, as strings: the Pi-hole host's own
+  lookups come from its loopback interface, so its LAN address tells which
+  device it is. #{} when the name does not resolve."
+  [base-url]
+  (try
+    (let [host (some-> base-url URI. .getHost)]
+      (if (str/blank? host)
+        #{}
+        (into #{} (map #(.getHostAddress ^InetAddress %)) (InetAddress/getAllByName host))))
+    (catch Exception e
+      (log/warn "Cannot resolve the Pi-hole host:" (ex-message e))
+      #{})))
 
 (defn- send-request
   [{:keys [api timeout-ms sid]} method path {:keys [query-params body]}]

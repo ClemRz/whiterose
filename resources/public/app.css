@@ -233,7 +233,7 @@ wr-axis { display: block; height: 23px; min-width: 0; }
 .row[hidden] { display: none; }
 .lead { display: grid; gap: 2px; align-content: center; min-width: 0; padding: 6px 0; }
 .title { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 22px; }
-h2.name {
+h2.name, h3.name {
   flex: 0 1 auto; min-width: 0; margin: 0; color: var(--ink);
   font-size: 16.5px; font-weight: 700; line-height: 22px; letter-spacing: -.01em;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -286,6 +286,21 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
 .domains .none, .domains .more { color: var(--ink-2); font-size: 12px; margin: 6px 0 0; }
 .domains .who { overflow-wrap: anywhere; }
 .domains .ip { color: var(--ink-2); font-family: var(--mono); font-size: 12px; }
+
+/* --------------------------------------------------------- silent devices */
+
+.silent { margin-top: 28px; border-top: 1px solid var(--ink); }
+.silent > h2 { margin: 10px 0 2px; font-size: 13px; font-weight: 600; }
+.silent > h2 .count { font-weight: 400; color: var(--ink-2); }
+.silent > .note { margin: 0 0 6px; max-width: 75ch; color: var(--ink-2); font-size: 12px; }
+.silent ul { list-style: none; margin: 0; padding: 0; }
+.silent li {
+  display: grid; grid-template-columns: var(--lead) minmax(0, 1fr); column-gap: var(--gap);
+  align-items: center; border-bottom: 1px solid var(--rule);
+}
+.silent li[hidden] { display: none; }
+.silent .seen { display: flex; flex-wrap: wrap; gap: 2px 20px; margin: 0; color: var(--ink-2); font-size: 12px; }
+.silent .seen .when { color: var(--ink); font-family: var(--mono); }
 
 /* ------------------------------------------------------------------ empty */
 
@@ -357,7 +372,7 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
   .limits ul { left: auto; right: 0; }
   .axis-row { grid-template-columns: minmax(0, 1fr); }
   .axis-lead { display: none; }
-  .row { grid-template-columns: minmax(0, 1fr); padding-bottom: 6px; }
+  .row, .silent li { grid-template-columns: minmax(0, 1fr); padding-bottom: 6px; }
   .lead { padding-bottom: 4px; }
   .sub { white-space: normal; overflow-wrap: anywhere; }
   .pills { flex-wrap: wrap; }
