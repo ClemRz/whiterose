@@ -7,10 +7,15 @@
   1. our own leases (exact for every moment since whiterose started observing,
      except right after an IP changes hands: see `whiterose.store.leases`;
      when it does, the lookups since the old owner's last sighting are
-     re-attributed);
-  2. for older moments, Pi-hole's network table: the device whose last sighting
-     of that IP is the earliest one at or after the lookup (approximate);
-  3. else the lookup is kept under `ip:<address>`."
+     re-attributed), and leases entered by hand (`record-lease!`);
+  2. for a moment no lease covers but a later one does, the holder of the
+     IP's next lease, as long as the IP's lookups run on to that lease with
+     no silence longer than `run-gap-seconds` (before such a silence, as
+     before a network renumbering, the IP may have had another holder);
+  3. for a moment no lease covers or follows, Pi-hole's network table: the
+     device whose last sighting of that IP is the earliest one at or after
+     the lookup (approximate: the table only knows the current holders);
+  4. else the lookup is kept under `ip:<address>`."
   (:require [clojure.tools.logging :as log]
             [next.jdbc :as jdbc]
             [whiterose.deco.client :as deco]
@@ -121,17 +126,34 @@
     (let [after (filter #(>= (first %) at) owners)]
       (second (if (seq after) (apply min-key first after) (apply max-key first owners))))))
 
+(def run-gap-seconds
+  "A silence longer than this from an IP cuts its earlier lookups off from
+  the lease that follows: they are not credited to that lease's holder."
+  (* 2 86400))
+
 (defn device-resolver
-  "A function (ip, at) -> device key, caching per IP and minute."
+  "A function (ip, at) -> device key, caching per IP and minute. The silences
+  are read from the lookups stored when first needed (see `cut-off-runs!`)."
   [ds sightings]
-  (let [cache (java.util.HashMap.)]
+  (let [cache  (java.util.HashMap.)
+        breaks (java.util.HashMap.)
+        cut-at (fn [ip to]
+                 (let [k [ip to]]
+                   (if (.containsKey breaks k)
+                     (.get breaks k)
+                     (let [b (lookups/last-before-gap ds ip 0 to run-gap-seconds)]
+                       (.put breaks k b)
+                       b))))]
     (fn [ip at]
       (let [k [ip (quot (long at) 60)]]
         (or (.get cache k)
             (let [d (cond
                       (loopback-ips ip) mac/null-mac
                       :else (or (leases/owner-at ds ip at)
-                                (sighting-owner (get sightings ip) at)
+                                (if-let [{:keys [mac valid_from]} (leases/next-lease ds ip at)]
+                                  (let [cut (cut-at ip valid_from)]
+                                    (when-not (and cut (<= at cut)) mac))
+                                  (sighting-owner (get sightings ip) at))
                                 (str "ip:" ip)))]
               (.put cache k d)
               d))))))
@@ -184,10 +206,33 @@
     (when (pos? moved) (log/info "Re-attributed" moved "lookups after IP changes"))
     moved))
 
+(defn- cut-off-runs!
+  "Move to `ip:<address>` the stored lookups that no lease covers and that a
+  silence longer than `run-gap-seconds` separates from the IP's next lease.
+  Needed after reading the past: while reading it, the silences are not all
+  known yet. Returns the number moved."
+  [{:keys [ds] :as ctx} sightings now]
+  (let [spans (keep (fn [{:keys [ip from to]}]
+                      (when-let [cut (lookups/last-before-gap ds ip from to run-gap-seconds)]
+                        {:ip ip :from from :to cut}))
+                    (leases/uncovered-before-leases ds))]
+    (reattribute! ctx (device-resolver ds sightings) now spans)))
+
+(defn record-lease!
+  "Record by hand that `ip` belonged to `mac` in [from, to) (see
+  `whiterose.store.leases/record!`) and re-attribute the lookups from `ip`
+  in that span. Returns the number of lookups moved."
+  [{:keys [ds zone]} {:keys [ip from to] :as lease}]
+  (jdbc/with-transaction [tx ds]
+    (leases/record! tx lease)
+    (lookups/reattribute! tx zone ip from (Math/nextDown (double to)) (device-resolver tx {}))))
+
 (defn ingest!
   "One ingest run at time `now` (epoch seconds). On an empty database it also
   reads `first-run-backfill-days` past days; `backfill-days` extends history
-  further back on demand. Prunes raw lookups older than `raw-retention-days`
+  further back on demand; after reading the past (and once per database) the
+  lookups a long silence cuts off from the next lease go to `ip:<address>`
+  (`cut-off-runs!`). Prunes raw lookups older than `raw-retention-days`
   once a day, and refreshes the TrackerDB once a month. Returns a summary map."
   [{:keys [ds raw-retention-days first-run-backfill-days trackerdb-url] :as ctx} now & {:keys [backfill-days]}]
   (let [repairs   (repair-leases! ds now)
@@ -209,10 +254,15 @@
                         (state/put! ds :fetched-from from)
                         (recur from (+ acc inserted)))
                       acc))
+        cut-off   (when (or first-run? (pos? backfill) (nil? (state/get-number ds :runs-cut-at)))
+                    (let [n (cut-off-runs! ctx sightings now)]
+                      (state/put! ds :runs-cut-at now)
+                      n))
         pruned    (let [last-prune (state/get-number ds :pruned-at)]
                     (when (or (nil? last-prune) (> (- now last-prune) day-seconds))
                       (state/put! ds :pruned-at now)
                       (lookups/prune! ds (- now (* raw-retention-days day-seconds)))))
         trackers  (trackerdb/refresh-if-due! ds trackerdb-url now)]
-    (cond-> {:at now :inserted (:inserted recent) :backfilled backfill :pruned pruned :reattributed moved}
+    (cond-> {:at now :inserted (:inserted recent) :backfilled backfill :pruned pruned
+             :reattributed (+ moved (or cut-off 0))}
       trackers (assoc :trackerdb trackers))))

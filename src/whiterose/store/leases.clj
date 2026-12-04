@@ -11,7 +11,8 @@
   starts there, at most `backdate-limit-seconds` before t. A longer gap is
   left uncovered: no lease answers for it.
 
-  Leases are never deleted, so `owner-at` answers for any past moment."
+  Leases are never deleted, so `owner-at` answers for any past moment. Leases
+  from before whiterose observed an IP can be entered by hand (`record!`)."
   (:require [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]))
 
@@ -151,6 +152,42 @@
                                 WHERE ip = ? AND valid_from <= ? AND (valid_to IS NULL OR valid_to > ?)
                                 ORDER BY valid_from DESC LIMIT 1" ip at at]
                            as-maps)))
+
+(defn next-lease
+  "The first lease of `ip` starting after `at`, as {:mac :valid_from}, or nil."
+  [ds ip at]
+  (jdbc/execute-one! ds ["SELECT mac, valid_from FROM ip_lease
+                          WHERE ip = ? AND valid_from > ? ORDER BY valid_from LIMIT 1" ip at]
+                     as-maps))
+
+(defn uncovered-before-leases
+  "For each lease, the stretch of its IP before it that no lease covers:
+  [{:ip :from :to :mac}] where `from` is the previous lease's end (0 for the
+  first lease), `to` this lease's start and `mac` its holder."
+  [ds]
+  (->> (jdbc/execute! ds ["SELECT ip, mac, valid_from, valid_to FROM ip_lease ORDER BY ip, valid_from"]
+                      as-maps)
+       (partition-by :ip)
+       (mapcat (fn [ls]
+                 (map (fn [prev l] {:ip (:ip l) :from (or (:valid_to prev) 0) :to (:valid_from l) :mac (:mac l)})
+                      (cons nil ls) ls)))
+       (filter #(< (:from %) (:to %)))))
+
+(defn record!
+  "Record by hand that `ip` belonged to `mac` in [from, to) (source 'user').
+  Refuses, with ex-info `:lease/overlap`, a span that overlaps another lease
+  of `ip`: observed leases are facts and are not overwritten."
+  [tx {:keys [ip mac from to]}]
+  (when-not (< from to)
+    (throw (ex-info "A lease must end after it starts" {:type :lease/empty :ip ip :from from :to to})))
+  (when-let [other (jdbc/execute-one! tx ["SELECT mac, valid_from, valid_to FROM ip_lease
+                                           WHERE ip = ? AND valid_from < ? AND (valid_to IS NULL OR valid_to > ?)
+                                           LIMIT 1" ip to from]
+                                      as-maps)]
+    (throw (ex-info "The span overlaps another lease of this IP"
+                    {:type :lease/overlap :ip ip :from from :to to :other other})))
+  (jdbc/execute! tx ["INSERT INTO ip_lease (ip, mac, source, valid_from, last_seen, valid_to)
+                      VALUES (?, ?, 'user', ?, ?, ?)" ip mac from to to]))
 
 (defn earliest-lease-start
   "The start of the first lease of `ip`, or nil."

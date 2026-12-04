@@ -77,3 +77,30 @@
   (is (= "phone" (leases/owner-at *ds* "10.0.0.6" 1001)))
   (is (nil? (leases/owner-at *ds* "10.0.0.2" 1500)) "the stale lease is closed")
   (is (empty? (leases/repair-history! *ds*)) "a second repair changes nothing"))
+
+(deftest a-lease-recorded-by-hand-answers-for-its-span
+  (observe elias :deco 5000)
+  (leases/record! *ds* {:ip ip :mac master :from 1000 :to 2000})
+  (is (= master (leases/owner-at *ds* ip 1000)))
+  (is (= master (leases/owner-at *ds* ip 1999)))
+  (is (nil? (leases/owner-at *ds* ip 2000)) "it ends before `to`")
+  (is (= "user" (:ip_lease/source (jdbc/execute-one! *ds* ["SELECT source FROM ip_lease WHERE valid_from = 1000"]))))
+  (testing "a span overlapping another lease of the IP is refused"
+    (is (= :lease/overlap (:type (ex-data (try (leases/record! *ds* {:ip ip :mac master :from 1500 :to 2500}) nil
+                                               (catch clojure.lang.ExceptionInfo e e))))))
+    (is (= :lease/overlap (:type (ex-data (try (leases/record! *ds* {:ip ip :mac master :from 4000 :to 6000}) nil
+                                               (catch clojure.lang.ExceptionInfo e e)))))
+        "the open lease covers from its start onward"))
+  (testing "an empty span is refused"
+    (is (= :lease/empty (:type (ex-data (try (leases/record! *ds* {:ip ip :mac master :from 3000 :to 3000}) nil
+                                             (catch clojure.lang.ExceptionInfo e e))))))))
+
+(deftest the-next-lease-and-the-uncovered-stretches-before-leases
+  (observe elias :deco 1000)
+  (observe master :deco 5000)
+  (is (= {:mac elias :valid_from 1000.0} (leases/next-lease *ds* ip 500)))
+  (is (= master (:mac (leases/next-lease *ds* ip 1500))))
+  (is (nil? (leases/next-lease *ds* ip 6000)))
+  (is (= [{:ip ip :from 0 :to 1000.0 :mac elias}
+          {:ip ip :from 1000.001 :to (- 5000.0 leases/backdate-limit-seconds) :mac master}]
+         (leases/uncovered-before-leases *ds*))))

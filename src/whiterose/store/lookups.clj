@@ -136,6 +136,18 @@
                                 AND allowed = 0 AND blocked = 0 AND other = 0" day device domain-id]))))
     (count moves)))
 
+(defn last-before-gap
+  "The time of the latest lookup from `ip` in [from, to) followed by more than
+  `gap` seconds without one from that IP (counting `to` as the end), or nil.
+  Lookups up to it are cut off from `to` by the silence."
+  [ds ip from to gap]
+  (:at (jdbc/execute-one! ds ["SELECT MAX(at) AS at FROM (
+                                 SELECT at, LEAD(at) OVER (ORDER BY at) AS next_at FROM lookup
+                                 WHERE client_ip = ? AND at >= ? AND at < ?)
+                               WHERE coalesce(next_at, ?) - at > ?"
+                              ip from to to gap]
+                          as-maps)))
+
 (defn prune!
   "Delete raw lookups older than `before` (epoch seconds); counts are kept.
   Returns the number deleted."

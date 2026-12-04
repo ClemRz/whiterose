@@ -97,3 +97,39 @@
                                                {:mac leds :ip "192.168.68.109" :name "Pool LEDs"}]))]
       (is (= 1 (:reattributed summary)) "the lookup stored during the failed run moves")
       (is (= {1 iphone 2 iphone} (devices-by-lookup))))))
+
+(deftest a-long-silence-cuts-past-lookups-off-from-the-next-lease
+  ;; Read from the past on the first run: the MacBook used .112 until the
+  ;; network renumbered five days ago, then .102. Today the Deco shows the
+  ;; MacBook on .102 and an Echo, silent since, on .112.
+  (let [macbook "86:91:de:5a:d0:f5"
+        echo    "74:58:f3:a6:ef:59"
+        day     86400
+        qs      [(query 1 (- now (* 6 day)) "192.168.68.112" "slack.com" "FORWARDED")
+                 (query 2 (- now (* 5 day)) "192.168.68.112" "kandji.io" "FORWARDED")
+                 (query 3 (- now (* 5 day) -60) "192.168.68.102" "slack.com" "FORWARDED")
+                 (query 4 (- now (* 3 day)) "192.168.68.102" "slack.com" "FORWARDED")
+                 (query 5 (- now (* 2 day)) "192.168.68.102" "slack.com" "FORWARDED")
+                 (query 6 (- now 100) "192.168.68.102" "kandji.io" "FORWARDED")]
+        run     (fn [at]
+                  (with-redefs [pihole/network-devices (constantly [])
+                                pihole/reduce-queries  (fn [_ {:keys [from until]} f init]
+                                                         (let [page (filterv #(and (<= from (:time %)) (< (:time %) until)) qs)]
+                                                           (if (seq page) (f init page) init)))
+                                deco/snapshot          (constantly [{:mac macbook :ip "192.168.68.102" :name "MacBookPro"}
+                                                                    {:mac echo :ip "192.168.68.112" :name "Echo"}])]
+                    (ingest/ingest! (assoc (ctx) :first-run-backfill-days 7) at)))]
+    (run now)
+    (is (= {1 "ip:192.168.68.112" 2 "ip:192.168.68.112" 3 macbook 4 macbook 5 macbook 6 macbook}
+           (devices-by-lookup))
+        "not the Echo: three silent days part its lease from those lookups")
+    (testing "a lease entered by hand credits them"
+      (is (= 2 (ingest/record-lease! (ctx) {:ip "192.168.68.112" :mac macbook
+                                            :from (- now (* 7 day)) :to (- now (* 5 day) -1)})))
+      (is (= macbook (get (devices-by-lookup) 1)))
+      (is (= macbook (get (devices-by-lookup) 2))))
+    (testing "later runs keep it"
+      (run (+ now 300))
+      (is (= macbook (get (devices-by-lookup) 2))))
+    (testing "the minute counts follow"
+      (is (empty? (jdbc/execute! *ds* ["SELECT * FROM minute_count WHERE device LIKE 'ip:%'"]))))))

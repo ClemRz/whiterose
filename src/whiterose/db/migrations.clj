@@ -15,7 +15,8 @@
   Listed here rather than scanned, so the list works the same from a jar."
   [{:version 1 :name "initial" :resource "migrations/001-initial.sql"}
    {:version 2 :name "device-attr" :resource "migrations/002-device-attr.sql"}
-   {:version 3 :name "trackerdb" :resource "migrations/003-trackerdb.sql"}])
+   {:version 3 :name "trackerdb" :resource "migrations/003-trackerdb.sql"}
+   {:version 4 :name "user-leases" :resource "migrations/004-user-leases.sql"}])
 
 (defn split-statements
   "The SQL statements in `sql`: split on `;` at line ends, `--` comment lines

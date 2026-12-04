@@ -77,3 +77,14 @@
       "the emptied minute of the old device is gone")
   (is (= #{{:device dev :name "a.example"} {:device "phone" :name "slack.com"} {:device "phone" :name "ads.example"}}
          (set (q "SELECT c.device, d.name FROM daily_domain_count c JOIN domain d ON d.id = c.domain_id")))))
+
+(deftest last-before-gap-finds-the-lookup-a-long-silence-follows
+  (lookups/insert! *ds* zone [(lookup 1 100.0 "a.example" :allowed)
+                              (lookup 2 150.0 "a.example" :allowed)
+                              (lookup 3 1000.0 "a.example" :allowed)
+                              (lookup 4 1050.0 "a.example" :allowed)])
+  (is (= 150.0 (lookups/last-before-gap *ds* "192.168.68.102" 0 1100 500)) "the silence from 150 to 1000")
+  (is (= 1050.0 (lookups/last-before-gap *ds* "192.168.68.102" 0 2000 500)) "the silence up to the end counts")
+  (is (nil? (lookups/last-before-gap *ds* "192.168.68.102" 0 1100 1000)) "no silence that long")
+  (is (nil? (lookups/last-before-gap *ds* "192.168.68.102" 900 1100 500)) "only lookups in [from, to)")
+  (is (nil? (lookups/last-before-gap *ds* "192.168.68.99" 0 2000 500)) "another IP"))
