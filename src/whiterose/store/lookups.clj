@@ -371,6 +371,47 @@
          (into {} (map (fn [{:keys [device minute]}] [device (* 60 minute)]))))))
 
 ;; ---------------------------------------------------------------------------
+;; Hours of the day: the baseline of unusual hours (`whiterose.unusual-hours`)
+;; ---------------------------------------------------------------------------
+
+(defn hour-totals
+  "{device [[hour n] ...]}: the lookups of each of `devices` per hour (epoch
+  seconds / 3600) in [from-hour, to-hour), from the hourly rollup, hours
+  with fewer than `min-n` left out, oldest first. Read along the primary
+  key, one device at a time, and folded as they come, so a month of hours
+  is never a list of row maps."
+  [ds devices from-hour to-hour min-n]
+  (reduce (fn [acc device]
+            (let [hours (reduce (fn [v row] (conj v [(:hour row) (:n row)]))
+                                []
+                                (jdbc/plan ds ["SELECT hour, allowed + blocked + other AS n FROM hour_count
+                                                WHERE device = ? AND hour >= ? AND hour < ?
+                                                  AND allowed + blocked + other >= ?
+                                                ORDER BY hour"
+                                               device from-hour to-hour min-n]))]
+              (cond-> acc (seq hours) (assoc device hours))))
+          {}
+          (distinct devices)))
+
+(defn first-hours
+  "{device hour}: the first hour (epoch seconds / 3600) with a lookup from
+  each of `devices`, from the hourly rollup (kept forever); devices with
+  none are left out."
+  [ds devices]
+  (if (empty? devices)
+    {}
+    (->> (partition-all 400 (distinct devices))
+         (mapcat (fn [chunk]
+                   (jdbc/execute! ds (into [(str "WITH d (device) AS (VALUES "
+                                                 (str/join "," (repeat (count chunk) "(?)")) ")
+                                                  SELECT d.device,
+                                                         (SELECT MIN(h.hour) FROM hour_count h WHERE h.device = d.device) AS hour
+                                                  FROM d")]
+                                           chunk)
+                                  as-maps)))
+         (into {} (keep (fn [{:keys [device hour]}] (when hour [device hour])))))))
+
+;; ---------------------------------------------------------------------------
 ;; A domain or a company's domains: the pivot (`whiterose.domain-devices`)
 ;; ---------------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 /* whiterose: the network's day as a drum record.
    Drum-paper ground, near-black trace ink, allowed blue, blocked orange at
-   the baseline, one red pen for picks. Square-ish controls, 1px rules, no
+   the baseline, one red pen for picks and marks. Square-ish controls, 1px rules, no
    shadows, no rounded panels. Every text pair meets 4.5:1 and every series
    and control border 3:1 against the ground, in both themes. */
 
@@ -40,7 +40,7 @@
   --blocked: #c06a12;
   --other: #868a8f;
   --nodata: #c9ccc6;       /* opaque, pale: the not-fetched hatch stroke */
-  --pen: #c0262d;          /* the red pen: picks and the probe flag only */
+  --pen: #c0262d;          /* the red pen: picks, unusual hours and their flags only */
   --focus: #2b5fa8;
   --select: rgba(43, 95, 168, .14);
   --lead: 320px;           /* the fixed left column shared by the axis and every row */
@@ -216,11 +216,11 @@ input[type="search"] { width: 240px; max-width: 100%; }
 .pill.on { background: var(--ink); border-color: var(--ink); color: var(--ground); }
 .pill.on .kind, .pill.on .n { color: var(--ground); }
 .pill.stale { border-style: dashed; }
-.pill.flag, .pill.lan { border-color: var(--pen); color: var(--pen); background: transparent; }
+.pill.flag, .pill.lan, .pill.unusual { border-color: var(--pen); color: var(--pen); background: transparent; }
 .pill.flag .n { color: var(--pen); }
 .pill.flag.on { background: var(--pen); color: var(--ground); }
 .pill.flag.on .n { color: var(--ground); }
-.pill.lan:hover, .pill.flag:hover { box-shadow: inset 0 0 0 1px var(--pen); }
+.pill.lan:hover, .pill.flag:hover, .pill.unusual:hover { box-shadow: inset 0 0 0 1px var(--pen); }
 .btn.clear { height: 22px; padding: 0 8px; font-size: 12px; }
 
 /* A pivot: the devices that reach one domain or company. */
@@ -305,8 +305,10 @@ h2.name, h3.name {
 .reach .when { color: var(--ink); font-family: var(--mono); }
 .pills { display: flex; flex-wrap: wrap; gap: 3px 4px; padding: 1px 0; }
 .pills .pill { height: 20px; padding: 0 6px; font-size: 12px; }
-.pill.lan { font-weight: 600; }
-/* First sightings: ink, not pen (the pen is for picks and the probe flag). */
+.pill.lan, .pill.unusual { font-weight: 600; }
+/* A baseline still being learned: muted words, no frame, so it never reads as a mark. */
+.learning { display: inline-flex; align-items: center; height: 20px; color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+/* First sightings: ink, not pen (the pen is for picks, unusual hours and their flags). */
 .pill.new { font-weight: 600; border-color: var(--ink); }
 a.pill.new:hover { box-shadow: inset 0 0 0 1px var(--ink); }
 wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }

@@ -47,3 +47,12 @@
         "flags come first"))
   (is (= [(assoc tags/looked-up-flag :count 0)] (tags/facets [] ["flag:looked-up"]))
       "a selected flag no device has keeps its label"))
+
+(deftest the-unusual-hours-flag-is-a-tag-of-the-window
+  (is (= [tags/unusual-hours-flag] (tags/flags {:unusual [{:from 0 :to 3600 :n 50 :quiet [1 6]}]})))
+  (is (= [tags/looked-up-flag tags/unusual-hours-flag]
+         (tags/flags {:looked-up [{:from "a" :ip "192.168.1.2"}] :unusual [{:from 0 :to 3600 :n 50 :quiet [1 6]}]})))
+  (is (= [] (tags/flags {:unusual []})) "none, or still learning")
+  (is (tags/matches? ["flag:unusual-hours"] [tags/unusual-hours-flag]))
+  (is (= [(assoc tags/unusual-hours-flag :count 0)] (tags/facets [] ["flag:unusual-hours"]))
+      "a selected flag no device has keeps its label"))

@@ -151,7 +151,7 @@ The system rejects the category default of tile dashboards with equal-weight pan
 - One shared time axis; every row is a trace aligned to it through a fixed left column.
 - Hairline grid at one device pixel, continuous from row to row.
 - Blocked sits at the baseline, allowed above it, other on top.
-- One red pen, for picks and the probe flag only.
+- One red pen, for picks, unusual hours and their flags only.
 - Archivo for the interface, JetBrains Mono for machine facts.
 - 1px rules, 2px control corners, no shadows, no rounded panels.
 - Light and dark follow the OS; both themes are contrast-audited.
@@ -169,7 +169,7 @@ A cool, nearly colourless paper-and-ink ground with three data hues and a single
 - **Other Grey** (other-grey): errors and unanswered lookups, stacked on top of allowed.
 
 ### Tertiary
-- **Red Pen** (red-pen): picks drawn on the trace (a 1px capped tick and a mono label), the pick line in the hover tooltip, and the "looked up home devices" flag pill and facet. Nothing else.
+- **Red Pen** (red-pen): picks drawn on the trace (a 1px capped tick and a mono label), the unusual-hours underline, the pick and unusual lines in the hover tooltip, and the flag pills and facets ("Looked up home devices", "Unusual hours"). Nothing else.
 
 ### Neutral
 - **Drum Paper** (drum-paper): the page ground, also the sticky toolbar's background so traces scroll under it cleanly.
@@ -183,7 +183,7 @@ A cool, nearly colourless paper-and-ink ground with three data hues and a single
 Every token has a night counterpart (the `-night` keys), applied when the OS prefers dark unless `data-theme="light"` is set, or when `data-theme="dark"` is set.
 
 ### Named Rules
-**The One Pen Rule.** Red pen marks only picks and the "looked up home devices" flag and facet. It is never a status colour, an error colour, a hover colour or a decoration.
+**The One Pen Rule.** Red pen marks only picks, unusual hours, and the flags and facets that lead to them ("Looked up home devices", "Unusual hours"). It is never a status colour, an error colour, a hover colour or a decoration.
 
 **The Measured Contrast Rule.** Every text pair meets 4.5:1 and every series colour and control border meets 3:1 against the ground, in both themes. A colour that fails is darkened (or lightened at night) until it passes; the rule changes the value, never the threshold.
 
@@ -253,7 +253,8 @@ Outlined, compact, ink on paper.
 
 ### Chips
 - **Style:** tag pills, 22px tall (20px inside a row), fully rounded, rule-strong border on light paper; the kind is a 12px icon (Wi-Fi arcs, two people for a group, a location pin for the Deco, whose names are rooms) named for screen readers, and it and the count are in muted ink. A name that comes from whiterose's settings rather than the Deco (group names, Isolated) is set in italics.
-- **State:** selected pills fill with ink; stale pills use a dashed border; the "looked up home devices" flag pill and facet are drawn in red pen (outline at rest, pen fill when selected).
+- **State:** selected pills fill with ink; stale pills use a dashed border; the flag pills and facets ("Looked up N home devices", "Unusual hours") are drawn in red pen, 600 weight on the card (outline at rest, pen fill when a facet is selected). The card's "Unusual hours" pill links to the device's domains in the first unusual span.
+- **Learning:** a device whose usual hours are still being learned says "Learning its hours" in 12px muted ink, unframed, at the end of its pills, so it never reads as a mark; its tooltip says how many days of history it has.
 - **New:** first sightings ("New: 3 domains", "New device") are 600-weight pills with an ink border, never pen: they are news, not picks. In the domain lists a first-looked-up domain carries a small mono "new" tag (ink 1px border, 2px corner).
 
 ### Cards / Containers
@@ -267,7 +268,7 @@ There are no cards. The one container is the **domains panel**: square, light pa
 A segmented Day / Week / Month switch (links, the current one ink-filled; borders overlap by 1px) picks the range: a day of minute bars, a week from Monday of hourly bars, a calendar month of daily bars. Then prev/next icon buttons ("Previous week", …) around a native date input in a GET form (a date shows its week or month), then Last 24 h. A switch lands on the zoom's day, or today in a range that holds it (the current week or month, or the last 24 h), else the range's first day; the current week or month shows its future hatched as not fetched and, unlike the last 24 h, is not refetched every minute. Every control is a link or a GET form and works without JavaScript; the URL holds the whole view. Without JavaScript (`@media (scripting: none)`) the scale toggle, Fetch now and the drag hint are hidden, and each trace shows its figures as mono text. While a view is on its way, `#view` is `aria-busy` and the record dims to 55% after 300ms, so a quick patch never flickers.
 
 ### Trace (`<wr-chart>`)
-The signature component: a canvas per device, drawn on whole device pixels. Hairlines at each axis tick run the full row height; a dashed hairline marks the y maximum. Picks are placed first; the y-maximum label then takes the top-left corner, moves to the top-right when a pick's tick or label occupies the left, and hides when picks hold both corners. Bars stack by verdict from the baseline; unfetched periods are hatched. Ticks fall on the local clock: hours within a day, midnights over a week, Mondays over a month. Hover draws one ink line at the same instant on every trace and reads the time on the axis (with the weekday over a week; the day itself for a day bar); dragging washes the range in 8% ink and zooms all traces (to whole bars: a month zooms to whole days, and a zoom of a day or less has minute bars); a plain drag moves the range by whole minutes, hours or days; a click lists that bar's domains and outlines the bar in focus blue on every trace. Keyboard: arrows move a cursor, Shift extends, Enter zooms or opens, Escape clears. Styling lives in a constructable stylesheet in the shadow root (the CSP allows no inline styles); colours are read from the page tokens.
+The signature component: a canvas per device, drawn on whole device pixels. Hairlines at each axis tick run the full row height; a dashed hairline marks the y maximum. Picks are placed first; the y-maximum label then takes the top-left corner, moves to the top-right when a pick's tick or label occupies the left, and hides when picks hold both corners. Bars stack by verdict from the baseline; unfetched periods are hatched. Ticks fall on the local clock: hours within a day, midnights over a week, Mondays over a month. Under the baseline, a 2px red-pen underline marks the hours the device was busy when it is usually quiet (see Unusual hours), at their true times whatever the bar width (never under 2px, so an hour still shows under a month's day bar); the baseline sits 2px above the row's bottom to leave it room, so it never covers a bar. Hover draws one ink line at the same instant on every trace and reads the time on the axis (with the weekday over a week; the day itself for a day bar); dragging washes the range in 8% ink and zooms all traces (to whole bars: a month zooms to whole days, and a zoom of a day or less has minute bars); a plain drag moves the range by whole minutes, hours or days; a click lists that bar's domains and outlines the bar in focus blue on every trace. Keyboard: arrows move a cursor, Shift extends, Enter zooms or opens, Escape clears. Styling lives in a constructable stylesheet in the shadow root (the CSP allows no inline styles); colours are read from the page tokens.
 
 ### Source lights
 At the start of the freshness line, one per source: a 13px icon (a shield for Pi-hole, a squat cylinder for the Deco) and a 6px dot. Reached in the last run: a filled ink-secondary dot. Not reached: the icon in ink and a hollow ink ring. Not configured: a muted icon and a dashed ring. The words ("Deco: unreachable since Dec 3 19:56 (timed out)", the time being the last success) are the tooltip and screen-reader text, never on the line. When no run has happened for three ingest intervals, "no ingest since …" follows in 600-weight ink. Shape carries the state, never colour: the lights are not pen.
@@ -276,7 +277,7 @@ At the start of the freshness line, one per source: a 13px icon (a shield for Pi
 Before each device's name (trace cards and silent devices), the source lights' 6px marks for the device itself: online now, a filled ink-secondary dot; offline (the Deco read and did not list it), a hollow ink-secondary ring; unknown (the Deco not read, no snapshot, or no recent run), a dashed muted ring. It follows the name in the markup, so screen readers reach the name first. The words ("Offline: not seen by the Deco in the last run, last seen online Dec 4 13:40") are its tooltip and accessible name.
 
 ### Pivot
-`?domain=` or `?company=` turns the record to one target: only the devices that looked it up, each trace counting that target's lookups only, in the usual verdict colours. A line between a hairline and the axis says what it shows: a 600-weight title ("Devices that looked up" with the domain in mono, or "Devices that reached" with the company's name in Archivo), the device count in ink-secondary, an "All devices" clear button, and 12px ink-secondary notes on what the traces count and, when the window predates the raw log, that those minutes are hatched (the daily counts still list the devices). Each lead column gains a 12px line under the address line, "First … Last …", the times in mono ink (the date only once the raw log no longer has that day; "since records began" for a first sighting in the records' first 24 hours, the time in its tooltip). Home-network lookups, first-sighting pills and silent devices are left out: they are about all of a device's lookups.
+`?domain=` or `?company=` turns the record to one target: only the devices that looked it up, each trace counting that target's lookups only, in the usual verdict colours. A line between a hairline and the axis says what it shows: a 600-weight title ("Devices that looked up" with the domain in mono, or "Devices that reached" with the company's name in Archivo), the device count in ink-secondary, an "All devices" clear button, and 12px ink-secondary notes on what the traces count and, when the window predates the raw log, that those minutes are hatched (the daily counts still list the devices). Each lead column gains a 12px line under the address line, "First … Last …", the times in mono ink (the date only once the raw log no longer has that day; "since records began" for a first sighting in the records' first 24 hours, the time in its tooltip). Home-network lookups, first-sighting pills, unusual hours (and "Learning its hours") and silent devices are left out: they are about all of a device's lookups, and a usual hour of all lookups says nothing of one domain's.
 - **Into it:** a domain in the domain lists is a link (ink, no underline at rest, a rule-strong underline on hover) that keeps the window and filters; it still opens the domain explainer on hover or focus, and on touch the first tap opens the explainer and the second follows the link. A company in "Companies first reached" links to its company pivot, and the explainer links to both.
 
 ### Red-pen pick
@@ -284,8 +285,11 @@ A 1px pen tick from the top of the plot down to the bar, capped with a 6px cross
 - **Probe:** the first lookup of another home device in the window, labelled with how many home devices were looked up and when.
 - **Peak:** the device's busiest minute, picked only when it is an outlier for that device (at least 30 busy minutes, peak at least 20/min and at least 5x its 90th-percentile busy minute), or, for a short burst (fewer than 120 busy minutes), when the peak is at least 20/min and at least 2x the page's median peak.
 
+### Unusual hours
+A device's usual level per local hour of the day is learned from its hourly counts over the four weeks before the range (never from the range itself, so a zoom never changes it): the 90th-percentile day of each hour. An hour of the day is usually quiet at 10% or less of the device's busiest usual hour; an hour in the window is unusual when it is usually quiet and the device made at least 25% of that busiest hour (and at least 20 lookups). Consecutive unusual hours in one quiet span merge. Each reads "unusual 03:00–05:00 · 1,234 lookups · usually quiet 01:00–06:00" (dated over a week or month). Until a device has seven whole days of history (its own and whiterose's), it is learning and nothing is marked. Hours of the day are local; a daylight-saving hour that repeats adds to its hour. Weekdays are not told apart: four weeks give only four samples of each.
+
 ### Tooltips
-- **Trace tooltip:** above the pointer, or under the trace for the keyboard cursor; light paper, rule-strong border, 6px 8px, 12px; time in mono (the day, for whole days), the span's totals by verdict, "busiest minute N" (hour, day) when the span covers several bars, picks in pen mono, hints in muted ink.
+- **Trace tooltip:** above the pointer, or under the trace for the keyboard cursor; light paper, rule-strong border, 6px 8px, 12px; time in mono (the day, for whole days), the span's totals by verdict, "busiest minute N" (hour, day) when the span covers several bars, picks and the unusual spans it overlaps (three at most, then "and N more unusual") in pen mono, hints in muted ink.
 - **Domain explainer:** light paper, 1px ink border, up to 420px wide; category as a small outlined round tag, links in allowed blue, among them "Devices: that looked it up · that reached <company>" (the pivots).
 
 ## Do's and Don'ts
@@ -300,7 +304,7 @@ A 1px pen tick from the top of the plot down to the bar, capped with a 6px cross
 - **Do** put a chart's figures in its accessible label, not in a visible stats line.
 
 ### Don't:
-- **Don't** use red pen for anything but picks and the "looked up home devices" flag and facet.
+- **Don't** use red pen for anything but picks, unusual hours and their flags and facets.
 - **Don't** add drop shadows, blurs or rounded panels; separate surfaces with a tone step and a 1px rule.
 - **Don't** turn the record into tiles, cards or stat rows; the page totals line and the per-row stats line were removed as not useful.
 - **Don't** let bars narrower than 2 device pixels overlap; share them in columns drawn at the busiest minute's height.

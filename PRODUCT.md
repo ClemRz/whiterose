@@ -41,6 +41,7 @@ whiterose joins Pi-hole's query log with the Deco's device nicknames over time: 
 - Whether each device is online now (seen in the last run), offline (missed by the Deco) or unknown (the Deco not read, or no recent run).
 - Tags from the Deco: Wi-Fi network (SSID), parental-control group, the Deco unit a device is connected to, Device Isolation; filtering on them.
 - Flags devices that look up other home devices' addresses, and lists who looked up whom.
+- Marks hours a device was busy when it is usually quiet, learned per local hour of the day from its previous four weeks; a device with less than a week of history is "learning" and is not marked.
 - Marks what is new in the window: domains a device looked up and TrackerDB companies it reached for the first time (with when), and devices that joined the network; a count on each card leads to them. The first 24 hours of records mark nothing ("since records began").
 - Server-rendered HTML (Clojure, Hiccup) with Datastar patches; no build step; the page works without JavaScript (controls are links and GET forms).
 - Strict Content Security Policy: no inline scripts or styles; scripts carry a nonce; styles live in `resources/public/app.css` (or a constructable stylesheet inside a shadow root).

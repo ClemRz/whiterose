@@ -182,3 +182,26 @@
                                   {:domain "x" :verdict "other" :n 9}]
                                  1))
       "a domain's rows add up; zero counts and other verdicts are left out; ties by name"))
+
+(deftest hour-totals-read-each-device-s-hours-from-the-rollup
+  (lookups/insert! *ds* zone [(lookup 1 100.0 "a.example" :allowed)
+                              (lookup 2 200.0 "b.example" :blocked)
+                              (lookup 3 3700.0 "a.example" :other)
+                              (lookup 4 7300.0 "a.example" :allowed)
+                              (assoc (lookup 5 3800.0 "a.example" :allowed) :device "ip:192.168.68.9")])
+  (is (= {dev [[0 2] [1 1] [2 1]] "ip:192.168.68.9" [[1 1]]}
+         (lookups/hour-totals *ds* [dev "ip:192.168.68.9" dev] 0 10 1))
+      "every verdict, oldest first, a device asked twice read once")
+  (is (= {dev [[0 2]]} (lookups/hour-totals *ds* [dev] 0 10 2)) "hours under the minimum are left out")
+  (is (= {dev [[1 1]]} (lookups/hour-totals *ds* [dev] 1 2 1)) "[from, to)")
+  (is (= {} (lookups/hour-totals *ds* ["aa:bb:cc:dd:ee:ff"] 0 10 1)) "a device without lookups is left out")
+  (is (= {} (lookups/hour-totals *ds* [] 0 10 1))))
+
+(deftest first-hours-are-each-device-s-first-hour-ever
+  (lookups/insert! *ds* zone [(lookup 1 7300.0 "a.example" :allowed)
+                              (lookup 2 3700.0 "a.example" :allowed)
+                              (assoc (lookup 3 90000.0 "a.example" :allowed) :device "ip:192.168.68.9")])
+  (lookups/prune! *ds* 100000)
+  (is (= {dev 1 "ip:192.168.68.9" 25} (lookups/first-hours *ds* [dev "ip:192.168.68.9" "aa:bb:cc:dd:ee:ff"]))
+      "from the rollup, kept after the raw log is pruned; devices without lookups left out")
+  (is (= {} (lookups/first-hours *ds* []))))

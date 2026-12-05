@@ -16,6 +16,7 @@ Guidance for coding agents working in this repository.
 | `src/whiterose/view_range.clj` | URL → time window, links, axis ticks (pure) |
 | `src/whiterose/device_series.clj`, `device_tags.clj` | per-device bars by verdict; tags and the tag filter (pure) |
 | `src/whiterose/silent_devices.clj` | devices online in the window with no lookup in it |
+| `src/whiterose/unusual_hours.clj` | per-device usual hours of the day, and busy hours it is usually quiet in |
 | `src/whiterose/first_seen.clj` | domains, TrackerDB companies and devices first seen in the window |
 | `src/whiterose/domain_devices.clj` | the pivot: devices that reach a domain or company, first and last seen |
 | `src/whiterose/source_status.clj` | whether the last run reached Pi-hole and the Deco, and why not (pure) |

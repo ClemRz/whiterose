@@ -23,6 +23,7 @@
             [whiterose.store.ingest-state :as ingest-state]
             [whiterose.store.leases :as leases]
             [whiterose.store.lookups :as lookups]
+            [whiterose.unusual-hours :as unusual-hours]
             [whiterose.view-range :as vr]
             [whiterose.web.pages :as pages])
   (:import (java.util.concurrent.locks ReentrantLock)))
@@ -127,6 +128,17 @@
   (let [seen (leases/last-seen ds (into [] (keep :mac) devices))]
     (mapv #(assoc % :presence (when-let [m (:mac %)] (presence/state (get seen m) ctx))) devices)))
 
+(defn- with-unusual-hours
+  "`devices` with `:hours`, the baseline of their usual hours, and
+  `:unusual`, the window's spans at hours each one is usually quiet
+  (`whiterose.unusual-hours`)."
+  [ds zone devices v fetched-from]
+  (let [by-device (unusual-hours/for-view ds zone v (mapv :key devices) fetched-from)]
+    (mapv (fn [{:keys [key] :as d}]
+            (let [{:keys [baseline spans]} (get by-device key)]
+              (assoc d :hours baseline :unusual spans)))
+          devices)))
+
 (defn- with-flags
   "`devices` with their window's flag tags (`whiterose.device-tags/flags`)."
   [devices]
@@ -142,8 +154,9 @@
   "{:view hiccup :status hiccup}: the `#view` region and the freshness line
   in the header for the view in `query-params`. A pivot (`?domain=`,
   `?company=`) lists only the devices that reach its target, their traces
-  counting its lookups only, with no home-network lookups, first sightings
-  or silent devices: those are about all of a device's lookups."
+  counting its lookups only, with no home-network lookups, first sightings,
+  unusual hours or silent devices: those are about all of a device's
+  lookups."
   [{:keys [ds zone] :as deps} query-params]
   (let [now     (now-seconds)
         v       (vr/view query-params zone now)
@@ -161,6 +174,7 @@
                       (#(with-tags ds % (select-keys deps [:group-names :isolated])))
                       (#(with-lan-lookups ds % v))
                       (with-firsts firsts)
+                      (#(with-unusual-hours ds zone % v (get-in ctx [:coverage :fetched-from])))
                       with-flags
                       (#(with-presence ds % (get-in ctx [:sources :presence])))))
         found   (filterv #(device-series/matches-query? (:q v) %) all)

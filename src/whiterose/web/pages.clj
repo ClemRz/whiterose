@@ -4,7 +4,8 @@
   The page reads as a drum record: one shared time axis, then one row per
   device, its name, addresses and tags in a fixed left column and its trace across
   the rest, with red-pen picks (`whiterose.device-picks`) on the moments
-  worth a look.
+  worth a look and a red-pen underline under the hours a device is usually
+  quiet in and was busy (`whiterose.unusual-hours`).
 
   The page works without JavaScript (every control is a link or a GET form);
   with it, `js/navigate.js` turns those into Datastar requests that patch
@@ -20,6 +21,7 @@
             [whiterose.lan-lookups :as lan-lookups]
             [whiterose.mac :as mac]
             [whiterose.source-status :as source-status]
+            [whiterose.unusual-hours :as unusual-hours]
             [whiterose.view-range :as vr])
   (:import (java.time Instant LocalDate ZoneId ZonedDateTime)
            (java.time.format DateTimeFormatter)))
@@ -240,7 +242,7 @@
     [:li "\"Looked up\" means a device asked for another home device's name: intent, not traffic."]
     [:li "When no IP history covers a moment, the device behind an address is a best guess, marked \"(probably)\"."]
     [:li "Periods not fetched from Pi-hole are hatched on the traces, never drawn as zero."]
-    [:li "Red marks are picks, not verdicts: the first lookup of another home device, a minute far busier than the device's usual one, and a short burst far above the page's usual peak."]
+    [:li "Red marks are picks, not verdicts: the first lookup of another home device, a minute far busier than the device's usual one, a short burst far above the page's usual peak, and hours a device was busy when it is usually quiet (learned from its previous four weeks; until it has a week of history, it is still learning)."]
     [:li "\"New\" means first seen since whiterose's records began: what appears in their first 24 hours is not marked, as it was most likely there before."]]])
 
 (defn- first-time
@@ -568,19 +570,55 @@
         [:span.when (nbsp (first-time zone first-at))])]
      [:span "Last " [:span.when (nbsp (first-time zone last-at))]]]))
 
+(defn- unusual-pill
+  "The card's mark when the device was busy at hours it is usually quiet in
+  the window: a link to its domains in the first of those hours."
+  [{:keys [key unusual]} {:keys [from to] :as v} zone dated?]
+  (when-let [{f :from t :to :as span} (first unusual)]
+    [:a.pill.unusual {:href     (str "/" (vr/open-query (assoc v :sel [(max f from) (min t to)]) key))
+                      :data-nav ""
+                      :title    (str "Busy at hours it is usually quiet, in this window ("
+                                     (str/join ", " (map #(unusual-hours/span-time zone % dated?) (take 3 unusual)))
+                                     (when (> (count unusual) 3) ", …")
+                                     "): open its domains for " (unusual-hours/span-time zone span dated?))}
+     "Unusual hours"]))
+
+(defn- learning-mark
+  "Says the device's usual hours are still being learned, so none is marked
+  unusual yet. Nil once it has a baseline, or outside one (a pivot)."
+  [{{:keys [state days]} :hours}]
+  (when (= :learning state)
+    [:span.learning {:title (if (< days unusual-hours/min-days)
+                              (str "Learning when this device is usually quiet: " (plural days "day")
+                                   " of history so far. Hours it is busy when usually quiet are marked from "
+                                   unusual-hours/min-days " days on.")
+                              "Learning when this device is usually quiet: too few lookups in its last four weeks to tell.")}
+     "Learning its hours"]))
+
+(defn- unusual-text
+  "The unusual spans in words, for the trace's accessible label and its
+  text without JavaScript: the first three, then how many more."
+  [unusual zone dated?]
+  (when (seq unusual)
+    (str "; " (str/join "; " (map #(unusual-hours/label zone % dated?) (take 3 unusual)))
+         (when (> (count unusual) 3) (str "; and " (plural (- (count unusual) 3) "more unusual span"))))))
+
 (defn- dom-id [prefix key] (str prefix (str/replace key #"[^0-9A-Za-z]" "-")))
 
 (defn- device-row
   [{:keys [key name named? total blocked bars tags looked-up minutes] :as device} v
    {:keys [breakdown zone now peak-median] :as ctx}]
   (let [share   (blocked-share blocked total)
-        picks   (device-picks/picks device zone peak-median (> (- (:to v) (:from v)) vr/max-base-seconds))
+        dated?  (> (- (:to v) (:from v)) vr/max-base-seconds)
+        picks   (device-picks/picks device zone peak-median dated?)
+        unusual (:unusual device)
         ;; The trace's figures: its accessible label, and its text without JavaScript.
         figures (str (plural total "lookup") (when share (str ", " share))
                      ;; A peak pick says the peak itself, with its time.
                      (when-not (some #(= :peak (:kind %)) picks)
                        (str ", peak " (fmt-num (:peak minutes 0)) "/min"))
                      (when (seq picks) (str "; " (str/join "; " (map :label picks))))
+                     (unusual-text unusual zone dated?)
                      (when-let [d (:daily device)]
                        (when (pos? d) (str "; " (plural d "more lookup") " on days kept as daily counts only"))))
         open?   (= key (:key breakdown))
@@ -601,15 +639,17 @@
         "Domains" (caret open?)]]
       (sub-line device)
       (reach-line device zone)
-      (when (or (seq deco) (seq looked-up) (new? device))
+      (when (or (seq deco) (seq looked-up) (new? device) (seq unusual) (= :learning (:state (:hours device))))
         [:div.pills
          (new-pills device v zone)
+         (unusual-pill device v zone dated?)
          (when (seq looked-up)
            [:a.pill.lan {:href     (str "/" (vr/open-query v key))
                          :data-nav ""
                          :title    "It asked for the names of other home devices' addresses in this window: open its lookups"}
             (str "Looked up " (plural n-home "home device"))])
-         (for [t deco] (pill v t {:now now :zone zone}))])]
+         (for [t deco] (pill v t {:now now :zone zone}))
+         (learning-mark device)])]
      [:wr-chart (cond-> {:data-device  key
                          :data-blocked (str/join "," (:blocked bars))
                          :data-allowed (str/join "," (:allowed bars))
@@ -618,7 +658,8 @@
                          :role         "group"
                          :tabindex     "0"
                          :aria-label   (str name ": " figures)}
-                  (seq picks) (assoc :data-picks (device-picks/encode picks)))
+                  (seq picks)   (assoc :data-picks (device-picks/encode picks))
+                  (seq unusual) (assoc :data-unusual (unusual-hours/encode zone unusual dated?)))
       [:span.trace-text figures]]
      (when open?
        [:div.panel {:id panel} (breakdown-panel breakdown v zone)])]))

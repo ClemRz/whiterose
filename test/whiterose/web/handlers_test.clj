@@ -1,6 +1,7 @@
 (ns whiterose.web.handlers-test
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing use-fixtures]]
+            [next.jdbc :as jdbc]
             [whiterose.ingest-schedule :as schedule]
             [whiterose.secret :as secret]
             [whiterose.store.device-attrs :as attrs]
@@ -566,3 +567,62 @@
     (is (str/includes? b "Devices that looked up <span class=\"target\">a.example</span>"))
     (is (str/includes? b "MacBook &lt;Pro&gt;: 1 lookup"))
     (is (str/includes? b "href=\"/?range=month&amp;domain=a.example\"") "switching range keeps the pivot")))
+
+(defn- seed-unusual!
+  "A TV busy every evening (18:00-24:00) for the 40 days before yesterday,
+  then busy at 03:00 yesterday: [tv yesterday]."
+  []
+  (let [now   (quot (System/currentTimeMillis) 1000)
+        tv    "aa:bb:cc:00:11:22"
+        ld    (.minusDays (java.time.LocalDate/now zone) 1)
+        start (.toEpochSecond (.atStartOfDay ld zone))]
+    (devices/seen! *ds* {:mac tv :vendor nil :at now})
+    (devices/named! *ds* {:mac tv :name "Living room TV" :source :deco :at now})
+    (doseq [d (range 1 41) h (range 18 24)]
+      (jdbc/execute! *ds* ["INSERT INTO hour_count (device, hour, allowed) VALUES (?, ?, ?)"
+                           tv (+ (quot start 3600) (* -24 d) h) 300]))
+    (lookups/insert! *ds* zone (for [i (range 150)]
+                                 {:id (+ 1000 i) :at (+ start (* 3 3600) 600.0 i) :client-ip "192.168.68.110"
+                                  :device tv :domain "late.example" :qtype "A" :status "FORWARDED" :verdict :allowed}))
+    (state/put! *ds* :fetched-from (- now (* 60 86400)))
+    (state/put! *ds* :fetched-until now)
+    [tv ld start]))
+
+(deftest busy-hours-a-device-is-usually-quiet-in-are-marked
+  (let [[tv ld start] (seed-unusual!)
+        body #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))
+        span (str (+ start (* 3 3600)) "|" (+ start (* 4 3600)) "|")]
+    (testing "a day: the hour on the trace, its reason, the card's mark and the facet"
+      (let [b (body {"day" (str ld)})]
+        (is (str/includes? b (str "data-unusual=\"" span "unusual 03:00–04:00 · 150 lookups · usually quiet 00:00–18:00\"")))
+        (is (str/includes? b "Living room TV: 150 lookups, peak 60/min; unusual 03:00–04:00 · 150 lookups · usually quiet 00:00–18:00\"")
+            "in the trace's figures")
+        (is (re-find (re-pattern (str "<a class=\"pill unusual\" data-nav=\"\" href=\"/\\?day=" ld "&amp;open=" tv
+                                      "&amp;sel=" (+ start (* 3 3600)) "-" (+ start (* 4 3600)) "\" title=\"Busy at hours it is usually quiet, in this window \\(03:00–04:00\\)"))
+                     b)
+            "a link to its domains in that hour")
+        (is (str/includes? b "tag=flag%3Aunusual-hours\""))
+        (is (str/includes? (body {"day" (str ld) "tag" "flag:unusual-hours"}) "Living room TV"))
+        (is (not (str/includes? b "Learning its hours")))))
+    (testing "a week and a month date their spans"
+      (doseq [r ["week" "month"]]
+        (is (re-find (re-pattern (str "data-unusual=\"" span "unusual [A-Z][a-z]{2} \\d+ 03:00–04:00 · 150 lookups"))
+                     (body {"range" r "day" (str ld)}))
+            r)))
+    (testing "zoomed to the evening: nothing unusual in it"
+      (let [b (body {"day" (str ld) "from" (str (+ start (* 18 3600))) "to" (str (+ start (* 22 3600)))})]
+        (is (not (str/includes? b "data-unusual")))
+        (is (not (str/includes? b "pill unusual")))))
+    (testing "a pivot counts one target's lookups: no unusual hours, no learning"
+      (let [b (body {"day" (str ld) "domain" "late.example"})]
+        (is (str/includes? b "Living room TV"))
+        (is (not (str/includes? b "data-unusual")))
+        (is (not (str/includes? b "Unusual hours")))
+        (is (not (str/includes? b "Learning its hours")))))))
+
+(deftest a-device-without-enough-history-is-learning
+  (seed!)
+  (let [b (:body ((handlers/page (deps)) {:query-params {} :csp-nonce "n"}))]
+    (is (str/includes? b "<span class=\"learning\" title=\"Learning when this device is usually quiet: 0 days of history so far. Hours it is busy when usually quiet are marked from 7 days on.\">Learning its hours</span>"))
+    (is (not (str/includes? b "data-unusual")))
+    (is (not (str/includes? b "flag%3Aunusual-hours")) "no facet")))

@@ -8,7 +8,9 @@
   - deco:     the Deco unit the device is (or was last) connected to
   - isolated: the Deco's Device Isolation, from `WHITEROSE_ISOLATED_DEVICES`
   - flag:     what the device did in the time window, from its lookups
-              (`flag:looked-up`: it looked up other home devices)
+              (`flag:looked-up`: it looked up other home devices;
+              `flag:unusual-hours`: it was busy at hours it is usually
+              quiet, `whiterose.unusual-hours`)
 
   Deco tags are the current (or last known) values, whatever the time
   window; flags are for the window.
@@ -25,11 +27,20 @@
 (def looked-up-flag
   {:id "flag:looked-up" :kind :flag :label "Looked up home devices"})
 
+(def unusual-hours-flag
+  {:id "flag:unusual-hours" :kind :flag :label "Unusual hours"})
+
+(def ^:private known-flags
+  (into {} (map (juxt :id identity)) [looked-up-flag unusual-hours-flag]))
+
 (defn flags
   "The flag tags of `device` for its window: `looked-up-flag` when it looked
-  up other home devices (`:looked-up` edges). Pure."
-  [{:keys [looked-up]}]
-  (cond-> [] (seq looked-up) (conj looked-up-flag)))
+  up other home devices (`:looked-up` edges), `unusual-hours-flag` when it
+  was busy at hours it is usually quiet (`:unusual` spans). Pure."
+  [{:keys [looked-up unusual]}]
+  (cond-> []
+    (seq looked-up) (conj looked-up-flag)
+    (seq unusual)   (conj unusual-hours-flag)))
 
 (defn tags
   "The tags of device `mac` from its current `attrs` ({attr {:value
@@ -71,8 +82,8 @@
                      (map (fn [[_ ts]] (-> (first ts) (dissoc :last-seen) (assoc :count (count ts))))))
         known   (into #{} (map :id) present)
         absent  (for [id selected :when (not (known id))]
-                  (if (= id (:id looked-up-flag))
-                    (assoc looked-up-flag :count 0)
+                  (if-let [flag (known-flags id)]
+                    (assoc flag :count 0)
                     {:id id :kind (kind-of id) :label (subs id (inc (.indexOf ^String id ":"))) :count 0}))]
     (->> (concat present absent)
          (sort-by (juxt (comp order :kind) :label))

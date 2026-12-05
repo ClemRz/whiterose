@@ -1,8 +1,10 @@
 // <wr-chart data-blocked="0,2,.." data-allowed="3,0,.." data-other="0,0,.." data-peak="12"
-//           data-picks="unixSeconds|kind|label;...">:
+//           data-picks="unixSeconds|kind|label;..." data-unusual="from|to|label;...">:
 // one device's trace, a row of bars stacked by verdict (blocked at the
 // baseline, so the blocked share reads against a common base from bar to bar),
-// with red-pen picks marking events. <wr-axis> draws the one time axis shared
+// with red-pen picks marking events and a red-pen underline under the hours
+// the device was busy when it is usually quiet (drawn at their true times,
+// whatever the bar width, below the baseline so it never hides a bar). <wr-axis> draws the one time axis shared
 // by every row; the rows keep only its grid hairlines and their y maximum.
 //
 // The time axis comes from the enclosing #view: data-from, data-to,
@@ -43,9 +45,11 @@
 import {navigate, traces} from './navigate.js';
 
 // The plot fills the element's width; the top PAD.t pixels are headroom for
-// picks and the y maximum. <wr-axis> uses the same left/right padding, so its
+// picks and the y maximum, the bottom PAD.b the baseline and, under it, the
+// unusual-hours underline (UNDERLINE_PX). <wr-axis> uses the same left/right padding, so its
 // ticks line up with every row.
-const PAD = {l: 0, r: 0, t: 14, b: 1};
+const PAD = {l: 0, r: 0, t: 14, b: 3};
+const UNDERLINE_PX = 2;
 const MIN_DRAG_PX = 4;
 const PAN_WAIT_MS = 10000;  // after a pan, hold the traces where they were dropped this long at most
 const MIN_COL_DEVICE_PX = 2;   // narrower bars share columns at least this wide
@@ -135,6 +139,15 @@ export function parsePicks(raw) {
     const [t, kind, ...rest] = entry.split('|');
     return {t: Number(t), kind: (kind || '').trim(), label: rest.join('|').trim()};
   }).filter(p => Number.isFinite(p.t) && p.label).sort((a, b) => a.t - b.t);
+}
+
+/** data-unusual: "from|to|label;..." → [{t0, t1, label}], sorted by time. */
+export function parseSpans(raw) {
+  if (!raw) return [];
+  return raw.split(';').map(entry => {
+    const [t0, t1, ...rest] = entry.split('|');
+    return {t0: Number(t0), t1: Number(t1), label: rest.join('|').trim()};
+  }).filter(u => Number.isFinite(u.t0) && Number.isFinite(u.t1) && u.t1 > u.t0 && u.label).sort((a, b) => a.t0 - b.t0);
 }
 
 /** `text` cut to fit `width` with "…": [text, its width]. A trailing
@@ -356,7 +369,7 @@ axisSheet.replaceSync([
 
 class WrChart extends HTMLElement {
   // role and tabindex are watched because morphing #view resets them to the server's markup.
-  static observedAttributes = ['data-blocked', 'data-allowed', 'data-other', 'data-peak', 'data-picks', 'role', 'tabindex'];
+  static observedAttributes = ['data-blocked', 'data-allowed', 'data-other', 'data-peak', 'data-picks', 'data-unusual', 'role', 'tabindex'];
 
   constructor() {
     super();
@@ -372,6 +385,7 @@ class WrChart extends HTMLElement {
     this.counts = [];
     this.peak = 0;
     this.picks = [];
+    this.unusual = [];
     this.cols = null;
     this.colPeak = 0;
     this.geom = null;
@@ -406,6 +420,7 @@ class WrChart extends HTMLElement {
     this.counts = this.series.allowed.map((a, i) => a + (this.series.blocked[i] || 0) + (this.series.other[i] || 0));
     this.peak = Number(this.getAttribute('data-peak') || 0);
     this.picks = parsePicks(this.getAttribute('data-picks'));
+    this.unusual = parseSpans(this.getAttribute('data-unusual'));
   }
 
   /** Plot geometry and the drawn units (bars, or columns of k bars) for `view`. */
@@ -488,6 +503,9 @@ class WrChart extends HTMLElement {
   /** Picks whose time falls in [t0, t1). */
   picksIn(t0, t1) { return this.picks.filter(p => p.t >= t0 && p.t < t1); }
 
+  /** Unusual-hours spans that overlap [t0, t1). */
+  unusualIn(t0, t1) { return this.unusual.filter(u => u.t0 < t1 && u.t1 > t0); }
+
   tipHtml(u0, u1, hint) {
     const {view} = this.geom;
     const {t0, t1} = this.spanOf(u0, u1);
@@ -497,9 +515,13 @@ class WrChart extends HTMLElement {
       .map(seg => `<br><i class="swatch ${seg.key}"></i> ${fmtNum(s[seg.key])} ${seg.label}`)
       .join('');
     const picks = this.picksIn(t0, t1).map(p => `<br><span class="tip-pick">${esc(p.label)}</span>`).join('');
+    // A month's day can hold several: the first three, then how many more.
+    const spans = this.unusualIn(t0, t1);
+    const unusual = spans.slice(0, 3).map(u => `<br><span class="tip-pick">${esc(u.label)}</span>`).join('')
+      + (spans.length > 3 ? `<br><span class="tip-pick">and ${spans.length - 3} more unusual</span>` : '');
     return `<span class="tip-when">${fmtWhen(view.zone, t0, t1 - t0)}</span>`
       + `<br><b>${fmtNum(s.total)}</b> lookup${s.total === 1 ? '' : 's'}${rows}`
-      + (this.busiestText(s) ? `<br>${this.busiestText(s)}` : '') + picks
+      + (this.busiestText(s) ? `<br>${this.busiestText(s)}` : '') + picks + unusual
       + `<br><span class="tip-hint">${hint}</span>`;
   }
 
@@ -580,9 +602,22 @@ class WrChart extends HTMLElement {
     }
     const barTop = u => tops[u] / dpr;
 
-    // Baseline.
+    // Baseline, just under the bars.
     g.strokeStyle = pal.ruleStrong;
-    g.beginPath(); g.moveTo(0, H - 0.5); g.lineTo(W, H - 0.5); g.stroke();
+    g.beginPath(); g.moveTo(0, baseD + 0.5); g.lineTo(W, baseD + 0.5); g.stroke();
+
+    // Unusual hours: a pen underline under the baseline, at their true
+    // times (an hour is a sliver of a month's day bar, never under 2 px).
+    if (this.unusual.length) {
+      const ul = Math.max(1, Math.round(UNDERLINE_PX * dpr)), minW = Math.round(2 * dpr);
+      g.fillStyle = pal.pen;
+      for (const u of this.unusual) {
+        if (u.t1 <= view.from || u.t0 >= view.to) continue;
+        const a = Math.round(x(Math.max(u.t0, view.from)) * dpr);
+        const b = Math.max(a + minW, Math.round(x(Math.min(u.t1, view.to)) * dpr));
+        g.fillRect(Math.min(a, W - minW), H - ul, Math.min(b, W) - Math.min(a, W - minW), ul);
+      }
+    }
 
     // The bar whose domains are listed, on every chart: an outline just outside it.
     if (view.selFrom !== null && view.selTo > view.from && view.selFrom < view.to) {
@@ -880,9 +915,10 @@ class WrChart extends HTMLElement {
     showTip({clientX: rect.left + this.unitCenter(u), below: rect.bottom},
             this.tipHtml(a, b, ranged ? 'Enter to zoom in · Shift+↓ for its domains' : 'Enter or Shift+↓ for its domains · Shift+←/→ select a range'));
     const picks = this.picksIn(t0, t1).map(p => `. Pick: ${p.label}`).join('');
+    const unusual = this.unusualIn(t0, t1).map(u => `. ${u.label}`).join('');
     const busiest = this.busiestText(s);
     this.live.textContent = `${fmtHM(view.zone, t0, t1 - t0, longView(view))} · ${plural(s.total, 'lookup')}, ${fmtNum(s.blocked)} blocked`
-      + (busiest ? ` · ${busiest}` : '') + picks + (ranged ? '. Enter to zoom in.' : '');
+      + (busiest ? ` · ${busiest}` : '') + picks + unusual + (ranged ? '. Enter to zoom in.' : '');
     redrawAll();
   }
 
