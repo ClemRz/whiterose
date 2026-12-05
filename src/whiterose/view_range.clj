@@ -16,11 +16,16 @@
                        `whiterose.device-tags`)
   - `q=TEXT`           show only devices whose nickname, MAC, vendor or IP
                        contains TEXT (case-insensitive)
+  - `domain=NAME`      pivot: only the devices that looked NAME up, their
+                       traces counting its lookups only (`whiterose.domain-devices`)
+  - `company=ORG`      the same across every domain of TrackerDB organization
+                       ORG (its id); `domain` wins when both are given
 
   The URL is the whole state, so every view can be bookmarked, reloaded and
   reached with the browser's Back and Forward."
   (:require [clojure.spec.alpha :as s]
-            [clojure.string :as str])
+            [clojure.string :as str]
+            [whiterose.domain-info :as domain-info])
   (:import (java.net URLEncoder)
            (java.nio.charset StandardCharsets)
            (java.time Instant LocalDate ZoneId ZonedDateTime)
@@ -83,6 +88,20 @@
       (when (and (seq q) (<= (count q) max-query-length) (not (re-find #"[\x00-\x1f]" q)))
         q))))
 
+(defn parse-domain
+  "The domain name of a `domain` parameter, lower case and without a
+  trailing dot, or nil when it is not a DNS name."
+  [s]
+  (when (domain-info/domain? s)
+    (not-empty (str/lower-case (str/replace s #"\.$" "")))))
+
+(defn parse-company
+  "`s` when it can be a TrackerDB organization id (letters, digits, `_`, `-`
+  and `.`, at most 80), else nil."
+  [s]
+  (when (and (string? s) (re-matches #"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}" s))
+    s))
+
 (defn- parse-epoch [s]
   (some-> (when (string? s) (re-matches #"\d{1,11}" s)) parse-long))
 
@@ -119,13 +138,14 @@
   "The view for query params `params` (string keys or keywords), in `zone`
   at epoch second `now`:
   {:mode :day|:last24 :day LocalDate :base [from to] :moved? :latest :from :to
-   :zoomed? :bucket :bars :open :sel :tags :q}. `:base` is the whole range
+   :zoomed? :bucket :bars :open :sel :tags :q :domain :company}. `:base` is the whole range
   the page is about: the day, the last 24 h, or a day-long window dragged off
   the calendar (`:moved?`, its `:day` the day of its middle). `:latest` is the
   end of the current minute, past which no base goes. A zoom stays inside the
   base. `:sel` is [from to] or nil. Bad or out-of-range parameters fall back
   to the unzoomed base; a future day falls back to the last 24 h; a moved base
-  that lands on a calendar day or on the last 24 h is that day or the last 24 h."
+  that lands on a calendar day or on the last 24 h is that day or the last 24 h.
+  `:domain` or `:company` (one at most) is the pivot, nil without one."
   [params ^ZoneId zone now]
   (let [p        #(or (get params %) (get params (keyword %)))
         today    (today zone now)
@@ -147,7 +167,8 @@
                      (when (and (>= (- t f) min-zoom-seconds) (< (- t f) (- bt bf)))
                        [f t])))
         [f t]    (or zoom [bf bt])
-        bucket   (bucket-seconds (- t f))]
+        bucket   (bucket-seconds (- t f))
+        domain   (parse-domain (p "domain"))]
     {:mode    (if day :day :last24)
      :day     (or day today)
      :today   today
@@ -162,7 +183,9 @@
      :open    (parse-device-key (p "open"))
      :sel     (when (parse-device-key (p "open")) (parse-sel (p "sel") f t))
      :tags    (parse-tags (p "tag"))
-     :q       (parse-query (p "q"))}))
+     :q       (parse-query (p "q"))
+     :domain  domain
+     :company (when-not domain (parse-company (p "company")))}))
 
 ;; ---------------------------------------------------------------------------
 ;; Links
@@ -170,8 +193,9 @@
 
 (defn query-pairs
   "The [name value] pairs, in URL order, for {:day :base :from :to :open :sel
-  :tags :q}: what a link's query string or a GET form's hidden inputs carry."
-  [{:keys [day base from to open sel tags q]}]
+  :domain :company :tags :q}: what a link's query string or a GET form's
+  hidden inputs carry."
+  [{:keys [day base from to open sel domain company tags q]}]
   (cond-> []
     day  (conj ["day" (str day)])
     base (conj ["base" (str (first base) "-" (second base))])
@@ -179,6 +203,8 @@
     to   (conj ["to" (str to)])
     open (conj ["open" open])
     sel  (conj ["sel" (str (first sel) "-" (second sel))])
+    domain  (conj ["domain" domain])
+    company (conj ["company" company])
     true (into (map (fn [t] ["tag" t])) tags)
     q    (conj ["q" q])))
 
@@ -186,21 +212,27 @@
 
 (defn query-string
   "The query string (with `?`, or \"\" when empty) for {:day :base :from :to
-  :open :sel :tags :q}."
+  :open :sel :domain :company :tags :q}."
   [params]
-  (let [parts (map (fn [[k v]] (str k "=" (if (#{"tag" "q"} k) (encode v) v))) (query-pairs params))]
+  (let [parts (map (fn [[k v]] (str k "=" (if (#{"tag" "q" "domain" "company"} k) (encode v) v))) (query-pairs params))]
     (if (seq parts) (str "?" (str/join "&" parts)) "")))
 
 (defn- base-params
   "The parameters every link of view `v` keeps: the day (or the moved base),
-  the open device, the tag filter, the text filter."
-  [{:keys [mode day moved? base open tags q]}]
+  the open device, the pivot, the tag filter, the text filter."
+  [{:keys [mode day moved? base open domain company tags q]}]
   (cond-> {}
     moved?        (assoc :base base)
     (and (= :day mode) (not moved?)) (assoc :day day)
     open          (assoc :open open)
+    domain        (assoc :domain domain)
+    company       (assoc :company company)
     (seq tags)    (assoc :tags tags)
     q             (assoc :q q)))
+
+(def ^:private kept
+  "What a move to another day or range keeps."
+  [:open :domain :company :tags :q])
 
 (defn links
   "The query strings of the navigation controls for view `v`. `:next-day` is
@@ -221,7 +253,7 @@
         here    (cond-> (base-params v) zoomed? (assoc :from from :to to))
         self    (cond-> here (:sel v) (assoc :sel (:sel v)))
         here-closed (dissoc here :open)
-        keep    (select-keys (base-params v) [:open :tags :q])]
+        keep    (select-keys (base-params v) kept)]
     {:prev-day (query-string (assoc keep :day prev))
      :next-day (when (and (= :day mode) (.isBefore day today))
                  (query-string (assoc keep :day nxt)))
@@ -263,7 +295,7 @@
   "The parameters the day picker's form carries besides the day: those a
   move to another day keeps."
   [v]
-  (select-keys (base-params v) [:open :tags :q]))
+  (select-keys (base-params v) kept))
 
 (defn filter-form-params
   "The parameters the text filter's form carries besides `q`: the view as it
@@ -291,7 +323,7 @@
   to which the client appends `base=FROM-TO` (and the moved zoom's
   `&from=..&to=..`): what a move to another day keeps."
   [v]
-  (let [base (query-string (select-keys (base-params v) [:open :tags :q]))]
+  (let [base (query-string (select-keys (base-params v) kept))]
     (if (str/blank? base) "?" (str base "&"))))
 
 (defn zoom-prefix
@@ -299,6 +331,24 @@
   `from=..&to=..`: \"?day=2026-11-29&\", \"?open=..&\" or \"?\"."
   [v]
   (let [base (query-string (base-params v))]
+    (if (str/blank? base) "?" (str base "&"))))
+
+(defn pivot-query
+  "The query string of view `v` pivoted to `target`, {:domain name} or
+  {:company id}: the same window and filters, no device open."
+  [v target]
+  (query-string (merge (dissoc (here v) :open :sel :domain :company) target)))
+
+(defn unpivot-query
+  "The query string of view `v` without its pivot: every device again."
+  [v]
+  (query-string (dissoc (here v) :domain :company)))
+
+(defn pivot-prefix
+  "The start of `pivot-query` for view `v`, to which the client appends
+  `domain=..` or `company=..` (the domain card's links)."
+  [v]
+  (let [base (query-string (dissoc (here v) :open :sel :domain :company))]
     (if (str/blank? base) "?" (str base "&"))))
 
 ;; ---------------------------------------------------------------------------
@@ -362,6 +412,20 @@
 (s/fdef parse-query
   :args (s/cat :s any?)
   :ret  (s/nilable string?))
+
+(s/fdef parse-domain
+  :args (s/cat :s any?)
+  :ret  (s/nilable string?))
+
+(s/fdef parse-company
+  :args (s/cat :s any?)
+  :ret  (s/nilable string?))
+
+(s/fdef pivot-query
+  :args (s/cat :v map? :target (s/or :domain (s/keys :req-un [::domain]) :company (s/keys :req-un [::company])))
+  :ret  string?)
+(s/def ::domain string?)
+(s/def ::company string?)
 
 (s/fdef query-string
   :args (s/cat :params map?)

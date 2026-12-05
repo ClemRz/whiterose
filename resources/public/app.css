@@ -215,6 +215,16 @@ input[type="search"] { width: 240px; max-width: 100%; }
 .pill.lan:hover, .pill.flag:hover { box-shadow: inset 0 0 0 1px var(--pen); }
 .btn.clear { height: 22px; padding: 0 8px; font-size: 12px; }
 
+/* A pivot: the devices that reach one domain or company. */
+.pivot {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px;
+  padding: 8px 0; border-top: 1px solid var(--rule);
+}
+.pivot-what { margin: 0; font-size: 13px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.pivot-what .target { font: 12px/1.4 var(--mono); }
+.pivot-what .count { font-weight: 400; color: var(--ink-2); }
+.pivot .note { flex-basis: 100%; margin: 0; max-width: 75ch; color: var(--ink-2); font-size: 12px; }
+
 .limits { position: relative; margin-left: auto; flex: none; font-size: 12px; color: var(--ink-2); }
 .limits summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 5px; }
 .limits summary:hover { color: var(--ink); }
@@ -283,6 +293,8 @@ h2.name, h3.name {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .sub .mac { color: var(--ink); }
+.reach { display: flex; flex-wrap: wrap; gap: 0 12px; margin: 0; color: var(--ink-2); font-size: 12px; }
+.reach .when { color: var(--ink); font-family: var(--mono); }
 .pills { display: flex; flex-wrap: wrap; gap: 3px 4px; padding: 1px 0; }
 .pills .pill { height: 20px; padding: 0 6px; font-size: 12px; }
 .pill.lan { font-weight: 600; }
@@ -320,6 +332,10 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
 .domains li.reverse li:last-child { border-bottom: 0; }
 .domains .domain { overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; cursor: help; }
 .domains .domain:hover, .domains .domain[aria-describedby] { background: var(--select); }
+/* A domain links to the devices that look it up; it also opens its card on hover. */
+.domains a.domain { color: inherit; text-decoration: none; cursor: pointer; }
+.domains a.domain:hover { text-decoration: underline; text-decoration-color: var(--rule-strong); }
+.domains .who a { color: inherit; }
 .domains .n { color: var(--ink-2); flex: none; }
 .domains .none, .domains .more { color: var(--ink-2); font-size: 12px; margin: 6px 0 0; }
 .domains .who { overflow-wrap: anywhere; }

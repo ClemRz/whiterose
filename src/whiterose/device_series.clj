@@ -129,28 +129,35 @@
   The set and order come from the whole base window (the day, or the last
   24 h), busiest first, so zooming changes the bars, never which cards are
   shown or their order. A device idle in the zoomed window keeps its card,
-  with zeros."
-  [ds {:keys [from to base bars] :as v}]
-  (let [[bf bt] (or base [from to])
-        rows    (lookups/minute-counts ds (quot from 60) (quot (+ to 59) 60))
-        counts  (bucket-rows rows v)
-        minutes (minute-stats rows)
-        order   (device-order (lookups/device-totals ds (quot bf 60) (quot (+ bt 59) 60)) (keys counts))
-        stored  (devices/labels ds (filterv mac/normalize order) nil)
-        labels  (device-labels order stored)
-        ips     (lookups/devices-ips ds from to)
-        idle    (zipmap verdicts (repeat (vec (repeat bars 0))))]
-    (mapv (fn [key]
-            (let [by-verdict (get counts key idle)]
-              (merge (get labels key)
-                     {:key    key
-                      :mac    (when (and (mac/normalize key) (not= key mac/null-mac)) key)
-                      :vendor (:vendor (get stored key))
-                      :ips    (vec (get ips key))
-                      :bars   by-verdict
-                      :minutes (get minutes key)}
-                     (totals by-verdict))))
-          order)))
+  with zeros.
+
+  `counts` ({:rows :base-totals}: the window's minute counts and the base
+  window's {device total}) replace every lookup's counts, as the pivot's do
+  (`whiterose.domain-devices`)."
+  ([ds v] (series ds v nil))
+  ([ds {:keys [from to base bars] :as v} counts]
+   (let [[bf bt] (or base [from to])
+         {:keys [rows base-totals]}
+         (or counts {:rows        (lookups/minute-counts ds (quot from 60) (quot (+ to 59) 60))
+                     :base-totals (lookups/device-totals ds (quot bf 60) (quot (+ bt 59) 60))})
+         bars-of (bucket-rows rows v)
+         minutes (minute-stats rows)
+         order   (device-order base-totals (keys bars-of))
+         stored  (devices/labels ds (filterv mac/normalize order) nil)
+         labels  (device-labels order stored)
+         ips     (lookups/devices-ips ds from to)
+         idle    (zipmap verdicts (repeat (vec (repeat bars 0))))]
+     (mapv (fn [key]
+             (let [by-verdict (get bars-of key idle)]
+               (merge (get labels key)
+                      {:key    key
+                       :mac    (when (and (mac/normalize key) (not= key mac/null-mac)) key)
+                       :vendor (:vendor (get stored key))
+                       :ips    (vec (get ips key))
+                       :bars   by-verdict
+                       :minutes (get minutes key)}
+                      (totals by-verdict))))
+           order))))
 
 (s/fdef device-label
   :args (s/cat :key string? :info (s/nilable map?))

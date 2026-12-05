@@ -9,6 +9,7 @@
             [whiterose.device-picks :as device-picks]
             [whiterose.device-series :as device-series]
             [whiterose.device-tags :as device-tags]
+            [whiterose.domain-devices :as domain-devices]
             [whiterose.domain-info :as domain-info]
             [whiterose.first-seen :as first-seen]
             [whiterose.lan-lookups :as lan-lookups]
@@ -124,28 +125,45 @@
   [devices]
   (mapv #(update % :tags into (device-tags/flags %)) devices))
 
+(defn- with-reach
+  "`devices` with the pivot's `:reach` (first and last sighting of its target)
+  and `:daily` (its lookups on days only the daily counts hold)."
+  [devices {:keys [reach daily]}]
+  (mapv #(assoc % :reach (get reach (:key %)) :daily (get daily (:key %))) devices))
+
 (defn- render-view
   "{:view hiccup :status hiccup}: the `#view` region and the freshness line
-  in the header for the view in `query-params`."
+  in the header for the view in `query-params`. A pivot (`?domain=`,
+  `?company=`) lists only the devices that reach its target, their traces
+  counting its lookups only, with no home-network lookups, first sightings
+  or silent devices: those are about all of a device's lookups."
   [{:keys [ds zone] :as deps} query-params]
   (let [now     (now-seconds)
         v       (vr/view query-params zone now)
         ctx     (view-context deps now)
         records {:lookups-from (get-in ctx [:coverage :fetched-from])
                  :devices-from (devices/records-from ds)}
-        firsts  (first-seen/for-view ds zone v records)
-        all     (-> (device-series/series ds v)
-                    (#(with-tags ds % (select-keys deps [:group-names :isolated])))
-                    (#(with-lan-lookups ds % v))
-                    (with-firsts firsts)
-                    with-flags
-                    (#(with-presence ds % (get-in ctx [:sources :presence]))))
+        pivot   (domain-devices/for-view ds zone v records)
+        firsts  (if pivot {} (first-seen/for-view ds zone v records))
+        all     (if pivot
+                  (-> (device-series/series ds v (:counts pivot))
+                      (#(with-tags ds % (select-keys deps [:group-names :isolated])))
+                      (with-reach pivot)
+                      (#(with-presence ds % (get-in ctx [:sources :presence]))))
+                  (-> (device-series/series ds v)
+                      (#(with-tags ds % (select-keys deps [:group-names :isolated])))
+                      (#(with-lan-lookups ds % v))
+                      (with-firsts firsts)
+                      with-flags
+                      (#(with-presence ds % (get-in ctx [:sources :presence])))))
         found   (filterv #(device-series/matches-query? (:q v) %) all)
-        silent  (-> (silent-devices/for-view ds v (map :key all) (:pihole-ips deps))
-                    (#(with-tags ds % (select-keys deps [:group-names :isolated])))
-                    (#(filterv (partial device-series/matches-query? (:q v)) %))
-                    (with-firsts firsts)
-                    (#(with-presence ds % (get-in ctx [:sources :presence]))))
+        silent  (if pivot
+                  []
+                  (-> (silent-devices/for-view ds v (map :key all) (:pihole-ips deps))
+                      (#(with-tags ds % (select-keys deps [:group-names :isolated])))
+                      (#(filterv (partial device-series/matches-query? (:q v)) %))
+                      (with-firsts firsts)
+                      (#(with-presence ds % (get-in ctx [:sources :presence])))))
         tagged? #(device-tags/matches? (:tags v) (:tags %))]
     {:view   (pages/view-region v
                                 (filterv tagged? found)
@@ -154,6 +172,7 @@
                                        :peak-median (device-picks/page-median (map :minutes all))
                                        :facets    (device-tags/facets (into found silent) (:tags v))
                                        :silent    (filterv tagged? silent)
+                                       :pivot     (some-> pivot (dissoc :counts :reach :daily))
                                        :breakdown (breakdown ds zone v (map :key all) records)))
      :status (pages/status-line ctx zone)}))
 

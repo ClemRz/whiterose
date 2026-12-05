@@ -214,7 +214,7 @@ Every token has a night counterpart (the `-night` keys), applied when the OS pre
 
 ## Layout
 
-A single column, full width, padded 24px each side (16px at 720px and below). The header row (wordmark with the GitHub link, freshness with the source lights, scale toggle, Fetch now) closes on a 1px ink rule. Below it a sticky toolbar (bleeding to the page edges, its hairline kept inside the padding) holds date navigation, the rolling 24 h link, the range label and the legend; a filter row (text filter, tag pills with counts, the limits disclosure pushed right) sits between hairlines.
+A single column, full width, padded 24px each side (16px at 720px and below). The header row (wordmark with the GitHub link, freshness with the source lights, scale toggle, Fetch now) closes on a 1px ink rule. Below it a sticky toolbar (bleeding to the page edges, its hairline kept inside the padding) holds date navigation, the rolling 24 h link, the range label and the legend; a filter row (text filter, tag pills with counts, the limits disclosure pushed right) sits between hairlines. A pivot adds its line under it (see Pivot).
 
 The record is a two-column grid repeated per row: a fixed lead column (320px, 280px at 1100px and below) and the trace taking the rest, with a 16px column gap. The shared time axis uses the same grid, so its ticks align with every trace. The lead column holds the nickname with its Domains toggle, the mono address line and the tag pills. Traces are 80px tall (64px on narrow screens); rows are separated by hairlines. The open domains panel spans both columns and bleeds to the page edges.
 
@@ -273,6 +273,10 @@ At the start of the freshness line, one per source: a 13px icon (a shield for Pi
 ### Presence dot
 Before each device's name (trace cards and silent devices), the source lights' 6px marks for the device itself: online now, a filled ink-secondary dot; offline (the Deco read and did not list it), a hollow ink-secondary ring; unknown (the Deco not read, no snapshot, or no recent run), a dashed muted ring. It follows the name in the markup, so screen readers reach the name first. The words ("Offline: not seen by the Deco in the last run, last seen online Dec 4 13:40") are its tooltip and accessible name.
 
+### Pivot
+`?domain=` or `?company=` turns the record to one target: only the devices that looked it up, each trace counting that target's lookups only, in the usual verdict colours. A line between a hairline and the axis says what it shows: a 600-weight title ("Devices that looked up" with the domain in mono, or "Devices that reached" with the company's name in Archivo), the device count in ink-secondary, an "All devices" clear button, and 12px ink-secondary notes on what the traces count and, when the window predates the raw log, that those minutes are hatched (the daily counts still list the devices). Each lead column gains a 12px line under the address line, "First … Last …", the times in mono ink (the date only once the raw log no longer has that day; "since records began" for a first sighting in the records' first 24 hours, the time in its tooltip). Home-network lookups, first-sighting pills and silent devices are left out: they are about all of a device's lookups.
+- **Into it:** a domain in the domain lists is a link (ink, no underline at rest, a rule-strong underline on hover) that keeps the window and filters; it still opens the domain explainer on hover or focus, and on touch the first tap opens the explainer and the second follows the link. A company in "Companies first reached" links to its company pivot, and the explainer links to both.
+
 ### Red-pen pick
 A 1px pen tick from the top of the plot down to the bar, capped with a 6px crossbar, labelled in mono wholly beside it, never across the tick (right by default, left when the right has no room). A label that would collide moves to the other side, then down a line onto a paper backing; a label too long for either side is cut with an ellipsis that keeps its trailing " · HH:MM", so a cut label still says when. Two kinds only:
 - **Probe:** the first lookup of another home device in the window, labelled with how many home devices were looked up and when.
@@ -280,7 +284,7 @@ A 1px pen tick from the top of the plot down to the bar, capped with a 6px cross
 
 ### Tooltips
 - **Trace tooltip:** above the pointer, or under the trace for the keyboard cursor; light paper, rule-strong border, 6px 8px, 12px; time in mono, the span's totals by verdict, "busiest minute N" when the span covers several bars, picks in pen mono, hints in muted ink.
-- **Domain explainer:** light paper, 1px ink border, up to 420px wide; category as a small outlined round tag, links in allowed blue.
+- **Domain explainer:** light paper, 1px ink border, up to 420px wide; category as a small outlined round tag, links in allowed blue, among them "Devices: that looked it up · that reached <company>" (the pivots).
 
 ## Do's and Don'ts
 

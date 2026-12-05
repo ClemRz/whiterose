@@ -277,3 +277,99 @@
                                  devices)
                         as-maps)
          (into {} (map (fn [{:keys [device minute]}] [device (* 60 minute)]))))))
+
+;; ---------------------------------------------------------------------------
+;; A domain or a company's domains: the pivot (`whiterose.domain-devices`)
+;; ---------------------------------------------------------------------------
+
+(defn- target-ids
+  "[sql params] selecting the domain ids of `target`: {:domain name}, that
+  domain; {:company id}, every stored domain of that TrackerDB company."
+  [{:keys [domain company]}]
+  (if domain
+    ["SELECT id FROM domain WHERE name = ?" [domain]]
+    ["SELECT domain_id FROM domain_company WHERE company = ?" [company]]))
+
+(defn target-minute-counts
+  "Rows {:device :minute :allowed :blocked :other} of `target`'s lookups in
+  [from, to), from the raw log (indexed by domain), one per device and
+  minute: the shape of `minute-counts`."
+  [ds target from to]
+  (let [[ids ps] (target-ids target)]
+    (jdbc/execute! ds (into [(str "SELECT device, CAST(at / 60 AS INTEGER) AS minute,
+                                          SUM(verdict = 'allowed') AS allowed,
+                                          SUM(verdict = 'blocked') AS blocked,
+                                          SUM(verdict = 'other') AS other
+                                   FROM lookup
+                                   WHERE domain_id IN (" ids ") AND at >= ? AND at < ?
+                                   GROUP BY device, minute")]
+                             (concat ps [from to]))
+                   as-maps)))
+
+(defn target-device-totals
+  "{device lookups} of `target` in [from, to), from the raw log."
+  [ds target from to]
+  (let [[ids ps] (target-ids target)]
+    (->> (jdbc/execute! ds (into [(str "SELECT device, COUNT(*) AS total FROM lookup
+                                        WHERE domain_id IN (" ids ") AND at >= ? AND at < ?
+                                        GROUP BY device")]
+                                 (concat ps [from to]))
+                        as-maps)
+         (into {} (map (juxt :device :total))))))
+
+(defn target-day-totals
+  "{device lookups} of `target` on `days` (ISO dates), from the counts kept
+  forever."
+  [ds target days]
+  (if (empty? days)
+    {}
+    (let [[ids ps] (target-ids target)]
+      (->> (jdbc/execute! ds (into [(str "SELECT device, SUM(allowed + blocked + other) AS total
+                                          FROM daily_domain_count
+                                          WHERE domain_id IN (" ids ") AND day IN (" (placeholders (count days)) ")
+                                          GROUP BY device")]
+                                   (concat ps days))
+                          as-maps)
+           (into {} (map (juxt :device :total)))))))
+
+(defn target-day-span
+  "The first and last day each of `devices` looked `target` up, from the
+  counts kept forever: {device {:first-day :last-day}} (ISO dates); devices
+  that never did are left out."
+  [ds target devices]
+  (if (empty? devices)
+    {}
+    (let [[ids ps] (target-ids target)]
+      (->> (partition-all 400 (set devices))
+           (mapcat (fn [chunk]
+                     (jdbc/execute! ds (into [(str "SELECT device, MIN(day) AS first_day, MAX(day) AS last_day
+                                                    FROM daily_domain_count
+                                                    WHERE device IN (" (placeholders (count chunk)) ")
+                                                      AND domain_id IN (" ids ")
+                                                    GROUP BY device")]
+                                             (concat chunk ps))
+                                    as-maps)))
+           (into {} (map (fn [{:keys [device first_day last_day]}]
+                           [device {:first-day first_day :last-day last_day}])))))))
+
+(defn target-at
+  "{device at}: for each [device from to] of `spans`, the time of the first
+  (`which` :first) or last (:last) lookup of `target` by the device in
+  [from, to) still in the raw log; spans with none are left out."
+  [ds target which spans]
+  (if (empty? spans)
+    {}
+    (let [[ids ps] (target-ids target)
+          agg      (case which :first "MIN" :last "MAX")]
+      (->> (partition-all 300 spans)
+           (mapcat (fn [chunk]
+                     (jdbc/execute! ds (into [(str "WITH s (device, f, t) AS (VALUES "
+                                                   (str/join "," (repeat (count chunk) "(?, ?, ?)")) ")
+                                                    SELECT s.device,
+                                                           (SELECT " agg "(l.at) FROM lookup l
+                                                            WHERE l.device = s.device AND l.at >= s.f AND l.at < s.t
+                                                              AND l.domain_id IN (" ids ")) AS at
+                                                    FROM s")]
+                                             (concat (apply concat chunk) ps))
+                                    as-maps)))
+           (into {} (keep (fn [{:keys [device at]}] (when at [device at]))))))))

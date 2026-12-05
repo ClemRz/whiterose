@@ -210,3 +210,52 @@
     (is (not (vr/before-history? day zone (dec end))))
     (is (vr/before-history? day zone nil) "nothing fetched")
     (is (= #{"flag:looked-up"} (vr/parse-tags "flag:looked-up")))))
+
+(deftest a-pivot-is-in-the-url-and-follows-every-link
+  (let [mac "86:91:de:5a:d0:f5"
+        f   (+ dec-1 36000)
+        t   (+ dec-1 39600)
+        v   (vr/view {"day" "2026-12-01" "from" (str f) "to" (str t) "open" mac
+                      "domain" "Graph.Facebook.com." "tag" "deco:Office"} zone now)
+        l   (vr/links v)
+        tail "&domain=graph.facebook.com&tag=deco%3AOffice"]
+    (is (= "graph.facebook.com" (:domain v)) "lower case, no trailing dot")
+    (is (nil? (:company v)))
+    (is (= (str "?day=2026-11-30&open=" mac tail) (:prev-day l)) "day links keep it")
+    (is (= (str "?open=" mac tail) (:last-24h l)))
+    (is (= (str "?day=2026-12-01&open=" mac tail) (:reset l)) "zoom links keep it")
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t tail) (:close l)) "closing the device keeps it")
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t tail "&") (vr/pick-prefix v)) "a bar click keeps it")
+    (is (= (str "?day=2026-12-01&open=" mac tail "&") (vr/zoom-prefix v)))
+    (is (= (str "?open=" mac tail "&") (vr/pan-prefix v)) "a drag keeps it")
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac "&domain=graph.facebook.com") (vr/tag-query v "deco:Office")))
+    (is (= [["open" mac] ["domain" "graph.facebook.com"] ["tag" "deco:Office"]]
+           (vr/query-pairs (vr/day-form-params v)))
+        "the day picker carries it")
+    (is (some #{["domain" "graph.facebook.com"]} (vr/query-pairs (vr/filter-form-params v))) "the text filter too")
+    (testing "pivoting keeps the window and filters, closes the device"
+      (is (= (str "?day=2026-12-01&from=" f "&to=" t "&company=meta&tag=deco%3AOffice")
+             (vr/pivot-query v {:company "meta"})))
+      (is (= (str "?day=2026-12-01&from=" f "&to=" t "&tag=deco%3AOffice&") (vr/pivot-prefix v)))
+      (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac "&tag=deco%3AOffice") (vr/unpivot-query v))
+          "back to every device"))
+    (is (= "?" (vr/pivot-prefix (vr/view {} zone now))))))
+
+(deftest a-company-pivot-and-bad-pivots
+  (let [v (vr/view {"company" "the_trade-desk.1"} zone now)]
+    (is (= "the_trade-desk.1" (:company v)))
+    (is (= "?company=the_trade-desk.1" (:self (vr/links v)))))
+  (testing "a domain wins over a company"
+    (let [v (vr/view {"domain" "a.example" "company" "google"} zone now)]
+      (is (= ["a.example" nil] [(:domain v) (:company v)]))))
+  (testing "malformed values are no pivot"
+    (is (nil? (:domain (vr/view {"domain" "<script>"} zone now))))
+    (is (nil? (:domain (vr/view {"domain" "a b.example"} zone now))))
+    (is (nil? (:domain (vr/view {"domain" ""} zone now))))
+    (is (nil? (:domain (vr/view {"domain" ["a.example" "b.example"]} zone now))) "one domain only")
+    (is (nil? (:company (vr/view {"company" "goo gle"} zone now))))
+    (is (nil? (:company (vr/view {"company" "_google"} zone now))))
+    (is (nil? (:company (vr/view {"company" (apply str (repeat 81 "a"))} zone now))))
+    (is (= "" (:self (vr/links (vr/view {"domain" "<x>" "company" "&"} zone now))))))
+  (testing "values are encoded in links"
+    (is (= "?company=a.b%2Bc" (vr/query-string {:company "a.b+c"})))))

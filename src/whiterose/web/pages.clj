@@ -16,6 +16,7 @@
             [whiterose.device-picks :as device-picks]
             [whiterose.device-series :as device-series]
             [whiterose.device-tags :as device-tags]
+            [whiterose.domain-info :as domain-info]
             [whiterose.lan-lookups :as lan-lookups]
             [whiterose.mac :as mac]
             [whiterose.source-status :as source-status]
@@ -232,32 +233,41 @@
   [zone sighting]
   [:span.new {:title (str "First looked up by this device " (first-time zone sighting))} "new"])
 
+(defn- domain-name
+  "A domain in a list: a link to the devices that look it up (the pivot),
+  which also opens its card (`js/domain-tip.js`). A name that is not a DNS
+  name cannot be pivoted to, so it is only focusable, for its card."
+  [v domain]
+  (if (domain-info/domain? domain)
+    [:a.domain {:href (str "/" (vr/pivot-query v {:domain domain})) :data-nav ""} domain]
+    [:span.domain {:tabindex "0"} domain]))
+
 (defn- domain-items
   "The `<li>`s of a verdict's domains; `firsts` ({domain sighting}) are
   marked new."
-  [domains firsts zone]
+  [v domains firsts zone]
   (for [{:keys [domain] n :count} domains]
-    [:li [:span.domain {:tabindex "0"} domain]
+    [:li (domain-name v domain)
      (when-let [f (get firsts domain)] (new-mark zone f))
      [:span.n (fmt-num n)]]))
 
 (defn- domain-list
   "One verdict's column of a breakdown. Reverse lookups (address to name)
   fold into one expandable line."
-  [verdict title {:keys [domains requests] n-domains :count} firsts zone]
+  [v verdict title {:keys [domains requests] n-domains :count} firsts zone]
   (let [listed             (count domains)
         {rev true named false} (group-by #(lan-lookups/reverse-lookup? (:domain %)) domains)]
     [:div.domains
      [:h3 [:i {:class (str "swatch " verdict)}] title
       [:span.count (str " · " (plural n-domains "domain") " · " (plural requests "lookup"))]]
      (if (seq domains)
-       [:ol (domain-items named firsts zone)
+       [:ol (domain-items v named firsts zone)
         (when (seq rev)
           [:li.reverse
            [:details
             [:summary [:span (caret false) (str "Reverse lookups (address → name) · " (fmt-num (count rev)))]
              [:span.n (fmt-num (reduce + (map :count rev)))]]
-            [:ol (domain-items rev firsts zone)]]])]
+            [:ol (domain-items v rev firsts zone)]]])]
        [:p.none "None."])
      (when (> n-domains listed)
        [:p.more (str "and " (plural (- n-domains listed) "more domain") ", "
@@ -344,7 +354,7 @@
 (defn- firsts-section
   "What the device did for the first time in the window: joined the network,
   looked up domains, reached TrackerDB companies."
-  [{:keys [domains companies device records-began?]} zone]
+  [{:keys [domains companies device records-began?]} v zone]
   (list
    (when records-began?
      [:p.note "whiterose's records begin in this window: what a device did in their first 24 hours
@@ -355,9 +365,15 @@
      [:div.firsts
       [:div.lists
        (first-list "First looked up" domains
-                   (fn [{:keys [domain]}] [:span.domain {:tabindex "0"} domain]) zone)
+                   (fn [{:keys [domain]}] (domain-name v domain)) zone)
        (first-list "Companies first reached" companies
-                   (fn [{:keys [name domain]}] [:span.who name [:span.ip (str " via " domain)]]) zone)]])))
+                   (fn [{:keys [name domain company]}]
+                     [:span.who [:a {:href     (str "/" (vr/pivot-query v {:company company}))
+                                     :data-nav ""
+                                     :title    (str "Devices that reached " name)}
+                                 name]
+                      [:span.ip (str " via " domain)]])
+                   zone)]])))
 
 (defn- breakdown-panel
   [{:keys [domains firsts log-from from to looked-up looked-up-by]} v zone]
@@ -371,11 +387,11 @@
    (when (and log-from (< from log-from))
      [:p.note (str "Domains are kept for the configured retention; lookups before "
                    (fmt-time zone log-from) " are no longer listed.")])
-   (firsts-section firsts zone)
+   (firsts-section firsts v zone)
    (let [by-domain (into {} (map (juxt :domain identity)) (:domains firsts))]
      [:div.lists
-      (domain-list "blocked" "Blocked" (:blocked domains) by-domain zone)
-      (domain-list "allowed" "Allowed" (:allowed domains) by-domain zone)])
+      (domain-list v "blocked" "Blocked" (:blocked domains) by-domain zone)
+      (domain-list v "allowed" "Allowed" (:allowed domains) by-domain zone)])
    (lan-section looked-up looked-up-by zone)])
 
 (def ^:private stale-seconds
@@ -498,6 +514,20 @@
 (defn- new? [{{:keys [domains companies device]} :new}]
   (or device (pos? (or domains 0)) (pos? (or companies 0))))
 
+(defn- reach-line
+  "In a pivot, when the device first and last looked its target up, over all
+  of whiterose's records (`whiterose.domain-devices`). Nil outside a pivot."
+  [{:keys [reach]} zone]
+  (when-let [{first-at :first last-at :last :keys [since-records?]} reach]
+    [:p.reach
+     [:span "First "
+      (if since-records?
+        [:span.when {:title (str "First looked up " (first-time zone first-at)
+                                 ", in whiterose's first 24 hours: most likely before")}
+         "since records began"]
+        [:span.when (nbsp (first-time zone first-at))])]
+     [:span "Last " [:span.when (nbsp (first-time zone last-at))]]]))
+
 (defn- dom-id [prefix key] (str prefix (str/replace key #"[^0-9A-Za-z]" "-")))
 
 (defn- device-row
@@ -510,7 +540,9 @@
                      ;; A peak pick says the peak itself, with its time.
                      (when-not (some #(= :peak (:kind %)) picks)
                        (str ", peak " (fmt-num (:peak minutes 0)) "/min"))
-                     (when (seq picks) (str "; " (str/join "; " (map :label picks)))))
+                     (when (seq picks) (str "; " (str/join "; " (map :label picks))))
+                     (when-let [d (:daily device)]
+                       (when (pos? d) (str "; " (plural d "more lookup") " on days kept as daily counts only"))))
         open?   (= key (:key breakdown))
         panel   (dom-id "domains-" key)
         n-home  (device-picks/home-devices looked-up)
@@ -528,6 +560,7 @@
                        :title         "Blocked and allowed domains in this time window"}
         "Domains" (caret open?)]]
       (sub-line device)
+      (reach-line device zone)
       (when (or (seq deco) (seq looked-up) (new? device))
         [:div.pills
          (new-pills device v zone)
@@ -550,11 +583,38 @@
      (when open?
        [:div.panel {:id panel} (breakdown-panel breakdown v zone)])]))
 
+(defn- pivot-verb
+  "\"looked up example.com\" or \"reached Google\"."
+  [{:keys [target name]}]
+  (str (if (:domain target) "looked up " "reached ") name))
+
+(defn- pivot-bar
+  "What a pivot shows: the devices that reach its target, how many, the way
+  back to every device, and what its traces count."
+  [v {:keys [target name known? log-from]} devices {:keys [zone]}]
+  [:div.pivot
+   [:h2.pivot-what
+    (if (:domain target)
+      (list "Devices that looked up " [:span.target name])
+      (list "Devices that reached " name))
+    [:span.count (str " · " (plural (count devices) "device"))]]
+   [:a.btn.clear {:href (str "/" (vr/unpivot-query v)) :data-nav ""} "All devices"]
+   (if known?
+     [:p.note (str "Each trace counts only the lookups of "
+                   (if (:domain target) "this domain" (str "the domains TrackerDB lists for " name))
+                   ". First and last are since whiterose's records began.")]
+     [:p.note (str "“" name "” is not a company in the loaded TrackerDB.")])
+   (when (or (nil? log-from) (< (first (:base v)) log-from))
+     [:p.note (if log-from
+                (str "Lookups before " (fmt-time zone log-from)
+                     " are kept as daily counts only: their minutes are hatched.")
+                "No lookup is kept to the minute: the traces are hatched.")])])
+
 (defn- empty-message
   "Why the view has no device, and where to go when it is outside the
   history. With silent devices listed below, it speaks of devices with
   lookups only."
-  [{:keys [from to q tags] :as v} {:keys [zone coverage silent]}]
+  [{:keys [from to q tags] :as v} {:keys [zone coverage silent pivot]}]
   (let [{:keys [fetched-from fetched-until]} coverage
         start-day (when fetched-from (vr/today zone fetched-from))
         none      (if (seq silent) "No device with lookups" "No device")]
@@ -564,6 +624,7 @@
                                    " matches “" q "” in this period.")]
        q                  [:p (str none " matches “" q "” in this period.")]
        (seq tags)         [:p (str none " has these tags in this period.")]
+       pivot              [:p (str "No device " (pivot-verb pivot) " in this period.")]
        (nil? fetched-from) [:p "No history fetched for this period: whiterose fetches from Pi-hole every 5 minutes, or now with Fetch now."]
        (<= to fetched-from)
        [:p (str "whiterose's history starts on " (fmt-time zone fetched-from) ". ")
@@ -609,6 +670,11 @@
   then the `:silent` devices of `ctx` (`whiterose.silent-devices`)."
   [{:keys [from to bucket latest base] :as v} devices {:keys [zone] :as ctx}]
   (let [{:keys [fetched-from fetched-until]} (:coverage ctx)
+        pivot (:pivot ctx)
+        ;; A pivot's traces come from the raw log only: older minutes are not fetched.
+        covered-from (if pivot
+                       (when (and fetched-from (:log-from pivot)) (max fetched-from (:log-from pivot)))
+                       fetched-from)
         ticks (json/write-value-as-string (vr/ticks zone from to))
         axis  {:data-from from :data-to to :data-bucket bucket :data-zone (str zone) :data-ticks ticks}]
     [:div#view (merge axis
@@ -619,12 +685,14 @@
                        :data-self    (:self (vr/links v))
                        :data-zoom-base (vr/zoom-prefix v)
                        :data-pick-base (vr/pick-prefix v)
+                       :data-pivot-base (vr/pivot-prefix v)
                        :data-sel-from  (first (:sel v))
                        :data-sel-to    (second (:sel v))
-                       :data-covered-from  (some-> fetched-from long)
+                       :data-covered-from  (some-> covered-from long)
                        :data-covered-until (some-> fetched-until long)})
      (toolbar v devices ctx)
      (tag-bar v (:facets ctx))
+     (when pivot (pivot-bar v pivot devices ctx))
      (if (seq devices)
        [:div#devices.record
         [:div.axis-row

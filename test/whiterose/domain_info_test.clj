@@ -39,7 +39,7 @@
 (deftest a-domain-matches-its-closest-listed-parent
   (is (= 3 (load!)) "malformed entries are left out")
   (is (= {:matched "g.doubleclick.net" :service "Google Ads" :category "Advertising"
-          :category-description "Ads that track." :company "Google" :company-description "A search company."
+          :category-description "Ads that track." :company-id "google" :company "Google" :company-description "A search company."
           :company-url "https://google.com" :country "US"}
          (store/lookup *ds* "securepubads.G.doubleclick.net")))
   (is (= {:matched "cdnhost.example" :service "Some CDN" :category "Hosting"}

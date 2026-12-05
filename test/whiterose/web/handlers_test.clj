@@ -5,9 +5,11 @@
             [whiterose.secret :as secret]
             [whiterose.store.device-attrs :as attrs]
             [whiterose.store.devices :as devices]
+            [whiterose.store.domain-companies :as domain-companies]
             [whiterose.store.ingest-state :as state]
             [whiterose.store.leases :as leases]
             [whiterose.store.lookups :as lookups]
+            [whiterose.store.trackerdb :as trackerdb]
             [whiterose.test-db :refer [*ds* with-db]]
             [whiterose.web.basic-auth :as basic-auth]
             [whiterose.web.handlers :as handlers])
@@ -76,7 +78,8 @@
     (is (str/includes? closed (str "href=\"/?open=" mac "\"")) "the toggle opens it")
     (is (not (str/includes? closed "a.example")))
     (is (str/includes? open "aria-expanded=\"true\""))
-    (is (str/includes? open "<span class=\"domain\" tabindex=\"0\">a.example</span>") "focusable, for its tooltip")
+    (is (str/includes? open "<a class=\"domain\" data-nav=\"\" href=\"/?domain=a.example\">a.example</a>")
+        "a link to the devices that look it up, focusable for its card")
     (is (str/includes? open "Blocked"))
     (is (str/includes? open "None.") "no blocked domains")))
 
@@ -358,10 +361,10 @@
       (is (re-find #"<span class=\"pill new\" title=\"First seen on the network [A-Z][a-z]{2} \d+ \d\d:\d\d\">New device</span>" all))
       (is (= 1 (count (re-seq #">New device<" all))) "the MacBook was seen before"))
     (let [open (body {"open" mac})]
-      (is (re-find #"<span class=\"domain\" tabindex=\"0\">fresh.example</span><span class=\"new\" title=\"First looked up by this device [A-Z][a-z]{2} \d+ \d\d:\d\d\">new</span>" open))
-      (is (not (re-find #"old.example</span><span class=\"new\"" open)) "looked up two days ago")
+      (is (re-find #"<a class=\"domain\" data-nav=\"\" href=\"/\?domain=fresh.example\">fresh.example</a><span class=\"new\" title=\"First looked up by this device [A-Z][a-z]{2} \d+ \d\d:\d\d\">new</span>" open))
+      (is (not (re-find #"old.example</a><span class=\"new\"" open)) "looked up two days ago")
       (is (str/includes? open "First looked up<span class=\"count\"> · 1</span>"))
-      (is (str/includes? open "<i class=\"swatch allowed\" title=\"First lookup allowed\"></i><span class=\"vh\">allowed: </span><span class=\"domain\" tabindex=\"0\">fresh.example</span>")
+      (is (str/includes? open "<i class=\"swatch allowed\" title=\"First lookup allowed\"></i><span class=\"vh\">allowed: </span><a class=\"domain\" data-nav=\"\" href=\"/?domain=fresh.example\">fresh.example</a>")
           "the first lookup's verdict, named for screen readers")
       (is (not (str/includes? open "records begin"))))
     (testing "the records' first day marks nothing"
@@ -398,3 +401,111 @@
     (testing "without the Deco"
       (run! "not-configured")
       (is (str/includes? (body) "Online status unknown: Pi-hole did not see it in the last run and the Deco is not configured")))))
+
+(deftest a-domain-pivots-to-the-devices-that-look-it-up
+  (seed!)
+  (let [now  (quot (System/currentTimeMillis) 1000)
+        tv   "aa:bb:cc:00:11:22"
+        body #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))]
+    (state/put! *ds* :fetched-from (- now (* 3 86400)))
+    (devices/seen! *ds* {:mac tv :vendor nil :at now})
+    (devices/named! *ds* {:mac tv :name "Living room TV" :source :deco :at now})
+    (lookups/insert! *ds* zone [{:id 60 :at (- now 60.0) :client-ip "192.168.68.110" :device tv
+                                 :domain "b.example" :qtype "A" :status "FORWARDED" :verdict :allowed}])
+    (let [all   (body {})
+          pivot (body {"domain" "a.example"})]
+      (is (str/includes? all "Living room TV"))
+      (is (not (str/includes? all "class=\"pivot\"")) "no pivot without one")
+      (is (str/includes? pivot "<h2 class=\"pivot-what\">Devices that looked up <span class=\"target\">a.example</span><span class=\"count\"> · 1 device</span></h2>"))
+      (is (str/includes? pivot "MacBook &lt;Pro&gt;"))
+      (is (not (str/includes? pivot "Living room TV")) "the TV never looked it up")
+      (is (str/includes? pivot "<a class=\"btn clear\" data-nav=\"\" href=\"/\">All devices</a>"))
+      (is (re-find #"<p class=\"reach\"><span>First <span class=\"when\">[A-Z][a-z]{2}\u00a0\d+\u00a0\d\d:\d\d</span></span><span>Last <span class=\"when\">" pivot)
+          "first and last seen, to the minute")
+      (is (str/includes? pivot "data-pivot-base=\"?\""))
+      (is (str/includes? pivot "href=\"/?day=") "day links keep it…")
+      (is (str/includes? pivot "&amp;domain=a.example\"") "…with the pivot")
+      (is (str/includes? pivot "<input name=\"domain\" type=\"hidden\" value=\"a.example\" />") "the forms carry it"))
+    (testing "the TV's domain: its trace counts that domain only"
+      (lookups/insert! *ds* zone [{:id 61 :at (- now 30.0) :client-ip "192.168.68.110" :device tv
+                                   :domain "c.example" :qtype "A" :status "GRAVITY" :verdict :blocked}])
+      (let [b (body {"domain" "c.example"})]
+        (is (str/includes? b "aria-label=\"Living room TV: 1 lookup, 1 blocked (100.0%), peak 1/min\""))))
+    (testing "a domain nobody looked up"
+      (is (str/includes? (body {"domain" "nowhere.example"}) "No device looked up nowhere.example in this period.")))
+    (testing "a first sighting in the records' first day is not a first"
+      (state/put! *ds* :fetched-from (- now 3600))
+      (is (re-find #"<span class=\"when\" title=\"First looked up [A-Z][a-z]{2} \d+ \d\d:\d\d, in whiterose&apos;s first 24 hours: most likely before\">since records began</span>"
+                   (body {"domain" "a.example"}))))
+    (testing "the patch stream pivots too"
+      (is (str/includes? (:body ((handlers/view (deps)) {:query-params {"domain" "b.example"}})) "Living room TV")))))
+
+(deftest a-pivot-leaves-out-what-is-about-all-lookups
+  (seed!)
+  (seed-silent!)
+  (let [now  (quot (System/currentTimeMillis) 1000)
+        body #(:body ((handlers/page (assoc (deps) :pihole-ips #{"192.168.68.129"})) {:query-params % :csp-nonce "n"}))]
+    (lookups/insert! *ds* zone [{:id 70 :at (- now 60.0) :client-ip "192.168.68.102" :device mac
+                                 :domain "123.68.168.192.in-addr.arpa" :qtype "PTR" :status "CACHE" :verdict :allowed}])
+    (is (str/includes? (body {}) "id=\"silent\""))
+    (is (str/includes? (body {}) ">Looked up 1 home device</a>"))
+    (let [b (body {"domain" "a.example"})]
+      (is (not (str/includes? b "id=\"silent\"")) "no silent devices")
+      (is (not (str/includes? b "Looked up 1 home device")) "no home-network lookups"))))
+
+(deftest a-company-pivots-across-its-domains
+  (seed!)
+  (let [now  (quot (System/currentTimeMillis) 1000)
+        body #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))]
+    (with-redefs [trackerdb/min-domains 1]
+      (trackerdb/import! *ds* {"organizations" {"google" {"name" "Google"}}
+                               "patterns"      {"ads" {"name" "Google Ads" "organization" "google"}}
+                               "domains"       {"doubleclick.net" "ads"}}
+                         "file:test" 1000))
+    (lookups/insert! *ds* zone [{:id 80 :at (- now 60.0) :client-ip "192.168.68.102" :device mac
+                                 :domain "g.doubleclick.net" :qtype "A" :status "GRAVITY" :verdict :blocked}])
+    (domain-companies/refresh! *ds*)
+    (let [b (body {"company" "google"})]
+      (is (str/includes? b "Devices that reached Google<span class=\"count\"> · 1 device</span>"))
+      (is (str/includes? b "the domains TrackerDB lists for Google"))
+      (is (str/includes? b "MacBook &lt;Pro&gt;: 1 lookup, 1 blocked") "only the company's lookups"))
+    (testing "an id TrackerDB does not list says so"
+      (let [b (body {"company" "nobody"})]
+        (is (str/includes? b "“nobody” is not a company in the loaded TrackerDB."))
+        (is (str/includes? b "No device reached nobody in this period."))))
+    (testing "the domain card knows the company's id"
+      (is (str/includes? (:body ((handlers/domain-info (deps)) {:query-params {:d "g.doubleclick.net"}}))
+                         "\"company-id\":\"google\"")))))
+
+(deftest companies-first-reached-link-to-their-pivot
+  (let [now  (quot (System/currentTimeMillis) 1000)]
+    (devices/named! *ds* {:mac mac :name "MacBook" :source :deco :at (- now (* 3 86400))})
+    (with-redefs [trackerdb/min-domains 1]
+      (trackerdb/import! *ds* {"organizations" {"google" {"name" "Google"}}
+                               "patterns"      {"ads" {"name" "Google Ads" "organization" "google"}}
+                               "domains"       {"doubleclick.net" "ads"}}
+                         "file:test" 1000))
+    (lookups/insert! *ds* zone [{:id 90 :at (- now 60.0) :client-ip "192.168.68.102" :device mac
+                                 :domain "doubleclick.net" :qtype "A" :status "GRAVITY" :verdict :blocked}])
+    (domain-companies/refresh! *ds*)
+    (state/put! *ds* :fetched-from (- now (* 3 86400)))
+    (state/put! *ds* :fetched-until now)
+    (let [b (:body ((handlers/page (deps)) {:query-params {"open" mac} :csp-nonce "n"}))]
+      (is (str/includes? b "<span class=\"who\"><a data-nav=\"\" href=\"/?company=google\" title=\"Devices that reached Google\">Google</a><span class=\"ip\"> via doubleclick.net</span></span>")))))
+
+(deftest a-pivot-before-the-raw-log-hatches-its-minutes
+  (seed!)
+  (let [now (quot (System/currentTimeMillis) 1000)
+        old (- now (* 3 86400))
+        day (str (java.time.LocalDate/ofInstant (java.time.Instant/ofEpochSecond old) zone))]
+    (state/put! *ds* :fetched-from (- now (* 5 86400)))
+    (lookups/insert! *ds* zone [{:id 95 :at (double old) :client-ip "192.168.68.102" :device mac
+                                 :domain "a.example" :qtype "A" :status "FORWARDED" :verdict :allowed}])
+    (lookups/prune! *ds* (- now 86400))
+    (let [b (:body ((handlers/page (deps)) {:query-params {"day" day "domain" "a.example"} :csp-nonce "n"}))]
+      (is (str/includes? b "MacBook &lt;Pro&gt;") "listed from the daily counts")
+      (is (str/includes? b "1 more lookup on days kept as daily counts only"))
+      (is (re-find #"Lookups before [A-Z][a-z]{2} \d+ \d\d:\d\d are kept as daily counts only" b))
+      (is (re-find #"data-covered-from=\"(\d+)\"" b))
+      (is (< (- now 86400) (parse-long (second (re-find #"data-covered-from=\"(\d+)\"" b))))
+          "the hatch reaches the raw log's start"))))

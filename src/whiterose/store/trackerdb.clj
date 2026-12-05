@@ -65,7 +65,7 @@
 (defn lookup
   "What TrackerDB says about `domain` (or the closest parent it lists):
   {:matched :service :service-url :category :category-description
-   :company :company-description :company-url :country}, or nil."
+   :company-id :company :company-description :company-url :country}, or nil."
   [ds domain]
   (let [candidates (suffixes (str/lower-case domain))]
     (when-let [{:keys [domain pattern]}
@@ -76,7 +76,7 @@
                                   as-maps)]
       (when-let [r (jdbc/execute-one! ds ["SELECT p.name AS service, p.website_url AS service_url,
                                                   c.name AS category, c.description AS category_description,
-                                                  o.name AS company, o.description AS company_description,
+                                                  o.id AS company_id, o.name AS company, o.description AS company_description,
                                                   o.website_url AS company_url, o.country
                                            FROM tracker_pattern p
                                            LEFT JOIN tracker_category c ON c.id = p.category
