@@ -1,13 +1,13 @@
 # whiterose
 
-**DNS requests per device, per minute, for a home network running [Pi-hole](https://pi-hole.net).**
+**DNS requests per device, over time, for a home network running [Pi-hole](https://pi-hole.net).**
 
 Pi-hole shows queries by IP address. whiterose shows them by device, using
 the nicknames you gave your devices in a TP-Link Deco mesh, and keeps the
-history so you can go back to any day and zoom in on any minute.
+history so you can go back to any day, week or month and zoom in on any minute.
 
-- One bar chart per device: requests per minute over a day, each bar split
-  into blocked and allowed.
+- One bar chart per device, each bar split into blocked and allowed:
+  requests per minute over a day, per hour over a week, per day over a month.
 - Per device, the blocked and allowed domains of the window on screen,
   busiest first. Hover a domain to see what it is: the service, company and
   category from [Ghostery's TrackerDB](https://github.com/ghostery/trackerdb),
@@ -17,6 +17,12 @@ history so you can go back to any day and zoom in on any minute.
 - What is new: the domains a device looked up and the TrackerDB companies it
   reached for the first time, and the devices that joined the network, in
   the window on screen.
+- From a domain or a TrackerDB company to the devices that reach it: click
+  its name to see only their traces, with when each device first and last
+  looked it up.
+- Unusual hours: activity at hours when a device is usually quiet, learned
+  from its last four weeks, is underlined in red and the card is flagged
+  (after a week of history; until then it is "learning").
 - Whether each device is online now: seen in the last run, missed by the
   Deco, or unknown when the Deco was not read.
 - Names only: hide PTR lookups (reverse lookups and service discovery,
@@ -24,8 +30,8 @@ history so you can go back to any day and zoom in on any minute.
   lists and first sightings, with a count of what is hidden.
 - Tags from the Deco on each device (Wi-Fi network, parental-control group,
   the Deco unit it is connected to, Device Isolation); click one to filter.
-- Move day by day, or watch the rolling last 24 hours; or step back to see a
-  week (hourly bars) or a month (daily bars) of the kept history.
+- Move day by day, week by week or month by month, or watch the rolling
+  last 24 hours.
 - Drag across any chart to zoom all of them; Back and Forward work, and every
   view has its own URL.
 - Runs on the Raspberry Pi that runs Pi-hole (tested for a 1 GB Pi 4).
@@ -46,7 +52,7 @@ every 5 min:  Deco client list ─┐   (MAC → nickname, IP)
 device held an IP address, and what each device was called, are stored as
 intervals (`valid_from`, `valid_to`), so every lookup is attributed to the
 device that held its IP *at that moment*, even after addresses change hands.
-Per-minute and per-day counts are kept forever; raw lookups (with their
+Per-minute, per-hour and per-day counts are kept forever; raw lookups (with their
 domains) for a configurable number of days.
 
 | Table | Holds |
@@ -173,26 +179,6 @@ java -jar whiterose.jar check-config               # validate the environment
 - Phones and computers using rotating private Wi-Fi addresses appear as a new
   device after each rotation. Set the address to *Fixed* for your home network,
   or merge the new address into the device it was (below).
-
-## Merging rotated addresses
-
-A card with a locally administered MAC is marked *private*; its tooltip says
-how to merge it. To say that a new address is an earlier device:
-
-```sh
-java -jar whiterose.jar merge b2:27:2e:8d:ce:7a 56:6c:6d:07:fb:fa 2026-12-03T12:00:00-06:00
-```
-
-From that time (epoch seconds or ISO-8601 with an offset; without one, all of
-its lookups), the first MAC's lookups are the second device's: one card, its
-traces, totals, domain lists, first sightings, unusual hours and pivots count
-both, and the card lists the merged address and since when. Merges chain
-(C into B into A) and are refused when they would make a device part of
-itself or overlap another merge of the same MAC. Nothing is rewritten: the
-merge is an interval applied when reading, written to whiterose's database
-only. `unmerge MAC` undoes it whole; `unmerge MAC AT` ends it at AT. Counts
-kept by the hour or the day go whole to the merged device on the hour or day
-a merge starts or ends.
 - "Offline" needs the Deco: Pi-hole sees only the devices that talk to the
   Pi, so without the Deco a device it misses is shown as unknown. Presence
   is as fresh as the last run (5 minutes by default).
@@ -214,6 +200,26 @@ a merge starts or ends.
 - "New" means new since whiterose's records began: nothing first seen in
   their first 24 hours is marked, as it was most likely there before. Once
   raw lookups are pruned, a first sighting is known to the day only.
+
+## Merging rotated addresses
+
+A card with a locally administered MAC is marked *private*; its tooltip says
+how to merge it. To say that a new address is an earlier device:
+
+```sh
+java -jar whiterose.jar merge 9a:00:00:00:00:02 9a:00:00:00:00:01 2026-12-03T12:00:00-06:00
+```
+
+From that time (epoch seconds or ISO-8601 with an offset; without one, all of
+its lookups), the first MAC's lookups are the second device's: one card, its
+traces, totals, domain lists, first sightings, unusual hours and pivots count
+both, and the card lists the merged address and since when. Merges chain
+(C into B into A) and are refused when they would make a device part of
+itself or overlap another merge of the same MAC. Nothing is rewritten: the
+merge is an interval applied when reading, written to whiterose's database
+only. `unmerge MAC` undoes it whole; `unmerge MAC AT` ends it at AT. Counts
+kept by the hour or the day go whole to the merged device on the hour or day
+a merge starts or ends.
 
 ## License
 
