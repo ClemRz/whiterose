@@ -25,7 +25,8 @@
   {:network "Wi-Fi" :group "Group" :deco "Deco" :isolated nil :flag nil})
 
 (def looked-up-flag
-  {:id "flag:looked-up" :kind :flag :label "Looked up home devices"})
+  {:id "flag:looked-up" :kind :flag :label "local"
+   :meaning "that looked up home devices"})
 
 (def unusual-hours-flag
   {:id "flag:unusual-hours" :kind :flag :label "Unusual hours"})
