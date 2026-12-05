@@ -92,8 +92,14 @@ function onKey(e) {
   // Previous / next day, week or month, whichever the view shows.
   else if (e.key === 'ArrowLeft') follow('a[aria-label^="Previous "]');
   else if (e.key === 'ArrowRight') follow('a[aria-label^="Next "]');
-  // Escape collapses the open domains (dropping any selected bar); only - zooms out.
-  else if (e.key === 'Escape') follow('.row.open a.toggle');
+  // Escape collapses the open domains (dropping any selected bar); only - zooms out. A Domains
+  // button focused by the click that opened them lets go, so the key press does not show its
+  // focus ring and hint once they close.
+  else if (e.key === 'Escape') {
+    const toggle = document.querySelector('#view .row.open a.toggle');
+    follow('.row.open a.toggle');
+    if (toggle && document.activeElement === toggle) toggle.blur();
+  }
   else if (e.key === '-') follow('a[data-key="-"]');
 }
 

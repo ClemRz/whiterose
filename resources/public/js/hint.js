@@ -108,7 +108,10 @@ function onKeyDown(e) {
     .filter(w => w && !w.classList.contains(HIDDEN) && shown(w));
   if (!open.length) return;
   open.forEach(w => w.classList.add(HIDDEN));
-  // Esc dismisses the hint and nothing else (not the open domains, not a trace's cursor).
+  // Open domains take Esc on the same press: their Domains button keeps focus once clicked, so
+  // its hint is nearly always showing, and Esc must not need pressing twice to collapse them.
+  if (document.querySelector('#view .row.open a.toggle')) return;
+  // Otherwise Esc dismisses the hint and nothing else (not a trace's cursor).
   e.preventDefault();
   e.stopImmediatePropagation();
 }
