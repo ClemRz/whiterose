@@ -48,7 +48,10 @@
   --page-pad: 24px;
   --font: "Archivo", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-
+  /* The frame every floating box shares (hints, the trace readout, the domain card). */
+  --float-border: 1px solid var(--ink);
+  --float-pad: 6px 10px;
+  --float-type: 400 12px/1.4 var(--font);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -112,17 +115,10 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.025em; line
 .controls { order: 1; display: flex; gap: 8px; align-items: center; }
 /* Source lights: each source's icon and a dot, filled when the last run
    reached it, a ring when it did not, a dashed ring when it is off. The
-   words are in the tooltip. Shape carries the state, never colour (the One
+   words are in its hint. Shape carries the state, never colour (the One
    Pen Rule). */
 .sources { display: inline-flex; gap: 10px; vertical-align: -2px; }
-.source { position: relative; display: inline-flex; align-items: center; gap: 3px; padding: 2px; cursor: help; }
-.source-tip {
-  position: absolute; right: 0; top: calc(100% + 4px); z-index: 8; display: none;
-  width: max-content; max-width: min(46ch, calc(100vw - 32px)); padding: 6px 10px;
-  background: var(--surface); color: var(--ink); border: 1px solid var(--ink);
-  font: 12px/1.4 var(--mono); text-align: left; white-space: normal;
-}
-.source:hover .source-tip, .source:focus-visible .source-tip { display: block; }
+.source { display: inline-flex; align-items: center; gap: 3px; padding: 2px; }
 .source .icon { width: 13px; height: 13px; stroke-width: 1.5; }
 .source .light {
   display: inline-block; width: 6px; height: 6px;
@@ -158,12 +154,13 @@ input[type="search"] { width: 240px; max-width: 100%; }
 .seg button { border-radius: 0; }
 .seg button:first-child { border-radius: 2px 0 0 2px; }
 .seg button:last-child { border-radius: 0 2px 2px 0; margin-left: -1px; }
-/* Day, Week, Month: links in a segmented group, borders overlapping by 1px;
-   the hovered or current one is lifted so its ink border shows whole. */
+/* Day, Week, Month: links in a segmented group (each in its hint's wrapper),
+   borders overlapping by 1px; the hovered or current one is lifted so its
+   ink border shows whole. */
 .seg .btn { border-radius: 0; }
-.seg .btn:first-child { border-radius: 2px 0 0 2px; }
-.seg .btn:last-child { border-radius: 0 2px 2px 0; }
-.seg .btn + .btn { margin-left: -1px; }
+.seg > :first-child > .btn { border-radius: 2px 0 0 2px; }
+.seg > :last-child > .btn { border-radius: 0 2px 2px 0; }
+.seg > .hint + .hint { margin-left: -1px; }
 .seg .btn:hover, .seg .btn[aria-current="true"] { position: relative; z-index: 1; }
 .ranges { margin-right: 10px; }
 
@@ -253,28 +250,18 @@ input[type="search"] { width: 240px; max-width: 100%; }
 }
 .axis-row { align-items: end; height: 24px; border-bottom: 1px solid var(--ink); }
 .axis-lead { position: relative; align-self: center; color: var(--ink-2); font-size: 12px; }
-.shortcuts { display: inline-flex; padding: 3px; cursor: help; }
+.shortcuts { display: inline-flex; padding: 3px; }
 .shortcuts .icon { width: 16px; height: 16px; stroke-width: 1.5; }
 .shortcuts:hover { color: var(--ink); }
-.shortcuts-tip {
-  position: absolute; left: 0; top: calc(100% + 2px); z-index: 8; display: none;
-  width: max-content; max-width: min(46ch, calc(100vw - 32px)); margin: 0; padding: 8px 12px;
-  grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-items: baseline;
-  background: var(--surface); color: var(--ink); border: 1px solid var(--ink); line-height: 1.4;
-}
-.shortcuts:hover + .shortcuts-tip, .shortcuts:focus-visible + .shortcuts-tip { display: grid; }
-/* Both lists share the tooltip's two columns: keys left, what they do right. */
-.shortcuts-tip dl { display: contents; }
-.shortcuts-tip .tip-section {
+/* Both lists of the shortcuts hint share its two columns: keys left, what they do right. */
+.keys { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-items: baseline; }
+.keys dl { display: contents; }
+.keys .tip-section {
   grid-column: 1 / -1; margin: 6px 0 0; padding-top: 6px; border-top: 1px solid var(--rule);
   font-weight: 600; color: var(--ink);
 }
-.shortcuts-tip dt { white-space: nowrap; }
-.shortcuts-tip dd { margin: 0; color: var(--ink-2); }
-.shortcuts-tip kbd {
-  font: 11px/1 var(--mono); padding: 1px 4px; border: 1px solid var(--rule-strong); border-radius: 2px;
-  background: var(--ground);
-}
+.keys dt { white-space: nowrap; }
+.keys dd { margin: 0; color: var(--ink-2); }
 wr-axis { display: block; height: 23px; min-width: 0; }
 
 .row { border-bottom: 1px solid var(--rule); align-items: stretch; }
@@ -288,8 +275,10 @@ h2.name, h3.name {
 }
 /* Online now: the source lights' marks (filled, ring, dashed), before the
    name on screen but after it for screen readers, which reach the name first. */
+.title > .presence-hint { order: -1; flex: none; margin-right: -2px; }
+.title > .name-hint { flex: 0 1 auto; min-width: 0; }
 .presence {
-  order: -1; flex: none; width: 6px; height: 6px; margin-right: -2px;
+  flex: none; width: 6px; height: 6px;
   border-radius: 50%; border: 1px solid var(--ink-2); background: var(--ink-2);
 }
 .presence.offline { background: transparent; }
@@ -299,10 +288,12 @@ h2.name, h3.name {
   font-size: 12px; color: var(--ink-2);
 }
 .btn.toggle[aria-expanded="true"] { color: var(--ground); background: var(--ink); border-color: var(--ink); }
-.sub {
-  color: var(--ink-2); font: 12px/1.4 var(--mono);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
+/* The addresses take an ellipsis when too long; the private marker after
+   them never does (nor clips its hint). */
+.sub { display: flex; min-width: 0; color: var(--ink-2); font: 12px/1.4 var(--mono); white-space: nowrap; }
+.sub .addresses { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sub .sep { flex: none; white-space: pre; }
+.sub .hint { flex: none; }
 .sub .mac { color: var(--ink); }
 .reach { display: flex; flex-wrap: wrap; gap: 0 12px; margin: 0; color: var(--ink-2); font-size: 12px; }
 .reach .when { color: var(--ink); font-family: var(--mono); }
@@ -360,11 +351,12 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
   flex: none; margin-right: auto; padding: 1px 4px; border: 1px solid var(--ink); border-radius: 2px;
   font: 500 10.5px/1.2 var(--mono); color: var(--ink); align-self: center;
 }
+.domains li > .new-hint { flex: none; margin-right: auto; align-self: center; }
 .first-device { margin: 0; font-size: 12px; }
 .first-device .new { margin-right: 4px; }
 .firsts { padding-bottom: 12px; border-bottom: 1px solid var(--rule); }
 .domains .first { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
-.domains .first .swatch { align-self: center; }
+.domains .first .hint { align-self: center; }
 .domains .ip { color: var(--ink-2); font-family: var(--mono); font-size: 12px; }
 
 /* --------------------------------------------------------- silent devices */
@@ -389,19 +381,52 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
 
 /* --------------------------------------------------------------- tooltips */
 
-#tip {
-  position: fixed; pointer-events: none; display: none; z-index: 10;
-  background: var(--surface); color: var(--ink); border: 1px solid var(--rule-strong);
-  padding: 6px 8px; font: 12px/1.4 var(--font); white-space: nowrap;
+/* One frame for every floating box: static hints, the trace readout (#tip,
+   chart.js) and the domain card (#dtip, domain-tip.js). Each keeps its own
+   behaviour. */
+.hint-tip, #tip, #dtip {
+  background: var(--surface); color: var(--ink); border: var(--float-border);
+  padding: var(--float-pad); font: var(--float-type); letter-spacing: normal; text-align: left;
 }
+
+/* A static hint (pages.clj's `hint`): the trigger, then its hint, in a
+   wrapper it is placed against. Shown while the trigger is hovered or has
+   keyboard focus, on any focus of a mark that is not a control (a tap),
+   and while the hint itself is hovered; js/hint.js adds Esc and moves it to
+   the side that stays on screen (.hint-end, .hint-up). */
+.hint { position: relative; display: inline-flex; align-items: center; }
+.hint-tip {
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: 8; display: none;
+  width: max-content; max-width: min(46ch, calc(100vw - 32px));
+  white-space: normal; overflow-wrap: anywhere; cursor: auto;
+}
+/* A bridge over the gap, so the pointer can move onto the hint. */
+.hint-tip::before { content: ""; position: absolute; left: -1px; right: -1px; bottom: 100%; height: 6px; }
+.hint.hint-end > .hint-tip { left: auto; right: 0; }
+.hint.hint-up > .hint-tip { top: auto; bottom: calc(100% + 4px); }
+.hint.hint-up > .hint-tip::before { bottom: auto; top: 100%; }
+@media (hover: hover) {
+  .hint > :hover + .hint-tip, .hint > .hint-tip:hover { display: block; }
+}
+.hint > :focus-visible + .hint-tip, .hint > [tabindex="0"]:focus + .hint-tip { display: block; }
+:root .hint.hint-hidden > .hint-tip { display: none; }
+.hint > [tabindex="0"] { cursor: help; }
+/* Words with a hint (not marks or controls) carry a dotted rule under them. */
+.private, .also, .learning, .hint > .when, .who .hint > .ip {
+  text-decoration: underline dotted var(--rule-strong); text-underline-offset: 3px;
+}
+.hint-tip kbd {
+  font: 11px/1 var(--mono); padding: 1px 4px; border: 1px solid var(--rule-strong); border-radius: 2px;
+  background: var(--ground);
+}
+/* Regions at the page's right edge open their hints from the trigger's end. */
+.status .hint-tip, .legend .hint-tip { left: auto; right: 0; }
+
+#tip { position: fixed; pointer-events: none; display: none; z-index: 10; white-space: nowrap; }
 #tip .tip-when { font-family: var(--mono); }
 #tip .tip-pick { font-family: var(--mono); color: var(--pen); }
 #tip .tip-hint { color: var(--ink-3); }
-#dtip {
-  position: fixed; display: none; z-index: 20; width: min(420px, calc(100vw - 16px)); max-height: 60vh; overflow-y: auto;
-  background: var(--surface); color: var(--ink); border: 1px solid var(--ink);
-  padding: 10px 12px; font-size: 12px;
-}
+#dtip { position: fixed; display: none; z-index: 20; width: min(420px, calc(100vw - 16px)); max-height: 60vh; overflow-y: auto; }
 #dtip .dt-head { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
 #dtip code { font-family: var(--mono); overflow-wrap: anywhere; }
 #dtip a { color: var(--allowed); }
@@ -421,8 +446,9 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
   :root { --lead: 280px; }
   /* The freshness line takes its own line under the wordmark and the controls. */
   .status { order: 3; flex-basis: 100%; margin-left: 0; }
-  .source-tip { right: auto; left: 0; }
+  .status .hint-tip { right: auto; left: 0; }
   .controls { margin-left: auto; }
+  .controls .hint-tip { left: auto; right: 0; }
 }
 
 @media (max-width: 720px) {
@@ -432,6 +458,7 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
   .wide { display: none; }
   .narrow { display: inline; }
   .legend .wide { display: inline; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .legend .hint-tip { left: 0; right: auto; }
   .top { padding: 6px 0; gap: 4px 10px; min-height: 0; }
   .controls { gap: 6px; }
   .controls button { padding: 0 8px; }
@@ -447,6 +474,10 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
     flex-wrap: nowrap; overflow-x: auto; flex: 1 1 100%; padding: 2px 0 4px;
     scrollbar-width: thin; overscroll-behavior-x: contain;
   }
+  /* The scrolling tag row would clip its hints: they open under the filter row instead. */
+  .tagbar { position: relative; }
+  .tags .hint { position: static; }
+  .tags .hint-tip { top: 100%; left: 0; }
   .limits { margin-left: 0; order: -1; flex: none; max-width: 9.5em; }
   .limits summary { line-height: 1.2; text-wrap: balance; }
   .tagbar .filter { order: -2; }
@@ -455,7 +486,8 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
   .axis-lead { display: none; }
   .row, .silent li { grid-template-columns: minmax(0, 1fr); padding-bottom: 6px; }
   .lead { padding-bottom: 4px; }
-  .sub { white-space: normal; overflow-wrap: anywhere; }
+  .sub { flex-wrap: wrap; }
+  .sub .addresses { white-space: normal; overflow-wrap: anywhere; }
   .pills { flex-wrap: wrap; }
   wr-chart { height: 64px; }
   .lists { grid-template-columns: 1fr; }

@@ -36,6 +36,23 @@
     (state/put! *ds* :fetched-from (- now 86400))
     (state/put! *ds* :fetched-until now)))
 
+(defn- hints-resolve
+  "Every hint in `body` is a tooltip named by exactly one `aria-describedby`
+  and every `aria-describedby` names one, ids are unique, and `title` is
+  left only on the device names (their whole text, when the ellipsis cuts it)."
+  [body]
+  (let [ids   (map second (re-seq #" id=\"([^\"]+)\"" body))
+        tips  (map second (re-seq #"<(?:span|div) class=\"hint-tip\" id=\"([^\"]+)\" role=\"tooltip\">" body))
+        refs  (map second (re-seq #"aria-describedby=\"([^\"]+)\"" body))
+        dupes (fn [xs] (keep (fn [[x n]] (when (> n 1) x)) (frequencies xs)))]
+    (is (seq tips) "the page has hints")
+    (is (empty? (dupes ids)) "ids are unique on the page")
+    (is (empty? (dupes refs)) "each hint describes one trigger")
+    (is (= (set tips) (set refs)) "every hint is described, every description is a hint")
+    (is (= (count tips) (count (re-seq #"class=\"hint-tip\"" body))) "every hint has an id")
+    (is (every? #{"h2" "h3"} (map second (re-seq #"<(\w+) [^>]*\btitle=\"" body)))
+        "no title attribute but the names'")))
+
 (deftest page-renders-devices-escaped-with-the-csp-nonce
   (seed!)
   (let [{:keys [status body]} ((handlers/page (deps)) {:query-params {} :csp-nonce "n0nce"})]
@@ -54,9 +71,13 @@
     (state/record-source! *ds* :deco {:at (- now 86400) :outcome "ok"})
     (state/record-source! *ds* :deco {:at now :outcome "failed" :error "timeout"})
     (let [body (:body ((handlers/page (deps)) {:query-params {} :csp-nonce "n"}))]
-      (is (str/includes? body "<span aria-label=\"Pi-hole: reached in the last run") "Pi-hole was reached")
-      (is (re-find #"<span aria-label=\"Deco: unreachable since \w{3} \d+ \d\d:\d\d \(timed out\)" body)
-          "why, in the tooltip")
+      (is (re-find #"<span aria-describedby=\"hint-source-pihole\" aria-label=\"Pi-hole reached\" class=\"source ok\" role=\"img\" tabindex=\"0\">" body)
+          "Pi-hole was reached")
+      (is (str/includes? body "<span class=\"hint-tip\" id=\"hint-source-pihole\" role=\"tooltip\">Pi-hole: reached in the last run"))
+      (is (str/includes? body "aria-label=\"Deco unreachable\" class=\"source failing\""))
+      (is (re-find #"id=\"hint-source-deco\" role=\"tooltip\">Deco: unreachable since \w{3} \d+ \d\d:\d\d \(timed out\)" body)
+          "why, in its hint")
+      (hints-resolve body)
       (is (not (str/includes? body "no ingest since")) "no schedule: never stale"))
     (testing "a schedule that stopped running is flagged"
       (state/record-source! *ds* :pihole {:at (- now 3600) :outcome "ok"})
@@ -64,7 +85,8 @@
       (let [body (:body ((handlers/page (assoc-in (deps) [:ingest :interval-seconds] 300))
                          {:query-params {} :csp-nonce "n"}))]
         (is (str/includes? body "no ingest since"))
-        (is (str/includes? body "<span aria-label=\"Deco: not configured"))))))
+        (is (str/includes? body "aria-label=\"Deco not configured\" class=\"source off\""))
+        (is (str/includes? body "role=\"tooltip\">Deco: not configured, devices are named from Pi-hole only"))))))
 
 (deftest view-is-a-datastar-patch
   (seed!)
@@ -157,7 +179,13 @@
     (is (re-find #"since Dec&nbsp;|since [A-Z][a-z]{2}\u00a0\d" body) "a date never breaks")
     (is (str/includes? body "hard-coded DNS"))
     (is (str/includes? body "Private address: may reappear as a new device") "86:… is locally administered")
-    (is (str/includes? body " · private<span class=\"vh\">") "a short marker, explained to screen readers")
+    (is (re-find #"<span class=\"sep\"> · </span><span class=\"hint\"><span aria-describedby=\"(hint-device-[^\"]+-private)\" class=\"private\" tabindex=\"0\">private</span><span class=\"hint-tip\" id=\"\1\" role=\"tooltip\">Private address: may reappear" body)
+        "a short marker, explained in its hint")
+    (is (re-find #"<span class=\"hint\"><span aria-describedby=\"hint-key-nodata\" class=\"key\" tabindex=\"0\"><i class=\"swatch nodata\"></i>not fetched</span><span class=\"hint-tip\" id=\"hint-key-nodata\" role=\"tooltip\">Not fetched from Pi-hole yet" body)
+        "a legend key says what it means")
+    (is (re-find #"<span class=\"hint\"><a aria-describedby=\"(hint-tag-\d+)\" class=\"pill group\" data-nav=\"\" href=\"[^\"]+\">.*?</a><span class=\"hint-tip\" id=\"\1\" role=\"tooltip\">Show only devices with Group IoT. The group name comes from whiterose&apos;s settings" body)
+        "a configured tag says where its name comes from")
+    (hints-resolve body)
     (is (str/includes? body "<span class=\"configured\">IoT</span>") "a configured name is set in italics")
     (is (str/includes? body "<span class=\"configured\">Isolated</span>"))
     (is (not (str/includes? body "<span class=\"kind\">settings</span>")) "no settings suffix")
@@ -198,7 +226,29 @@
       (is (str/includes? (body {"tag" "flag:looked-up"}) "Looked up home devices<span class=\"n\">1</span>")))
     (let [open (body {"open" mac})]
       (is (str/includes? open "Home devices it looked up"))
-      (is (str/includes? open "Unknown device<span class=\"ip\"> 192.168.68.123</span>")))))
+      (is (str/includes? open "Unknown device<span class=\"ip\"> 192.168.68.123</span>"))
+      (hints-resolve open))
+    (is (re-find #"<a aria-describedby=\"hint-device-86-91-de-5a-d0-f5-lan\" class=\"pill lan\"[^>]*>Looked up 1 home device</a><span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-lan\" role=\"tooltip\">It asked for the names" (body {}))
+        "the flag says what it means")))
+
+(deftest the-toolbar-and-the-header-hint-what-their-labels-do-not-say
+  (seed!)
+  (let [now  (quot (System/currentTimeMillis) 1000)
+        body #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))
+        all  (body {})
+        zoom (body {"from" (str (- now 7200)) "to" (str (- now 3600))})]
+    (testing "the shortcuts and Fetch now"
+      (is (str/includes? all "<div class=\"hint\"><span aria-describedby=\"hint-shortcuts\" aria-label=\"Shortcuts\" class=\"shortcuts\" role=\"img\" tabindex=\"0\">"))
+      (is (str/includes? all "<div class=\"hint-tip\" id=\"hint-shortcuts\" role=\"tooltip\"><div class=\"keys\"><dl><dt>Drag a trace</dt>"))
+      (is (str/includes? all "<button aria-describedby=\"hint-fetch-now\" class=\"btn\" id=\"fetch-now\" type=\"button\">Fetch now</button><span class=\"hint-tip\" id=\"hint-fetch-now\" role=\"tooltip\">Fetch new lookups from Pi-hole now"))
+      (is (not (str/includes? all "shortcuts-tip")) "one pattern")
+      (is (not (str/includes? all "source-tip")))
+      (is (str/includes? all "aria-describedby=\"hint-device-86-91-de-5a-d0-f5-domains\" aria-expanded=\"false\"") "the Domains toggle says what it lists")
+      (hints-resolve all))
+    (testing "zoomed: zoom out names its key, reset says where it goes"
+      (is (re-find #"<a aria-describedby=\"hint-zoom-out\" class=\"btn\" data-key=\"-\" data-nav=\"\" href=\"/\?[^\"]+\">Zoom out</a><span class=\"hint-tip\" id=\"hint-zoom-out\" role=\"tooltip\">Twice the time span, or press <kbd>-</kbd></span>" zoom))
+      (is (re-find #"id=\"hint-reset-zoom\" role=\"tooltip\">Back to the whole (day|last 24 h)</span>" zoom))
+      (hints-resolve zoom))))
 
 (deftest a-picked-bar-lists-only-its-domains
   (seed!)
@@ -321,7 +371,9 @@
     (is (re-find #"<h3 class=\"name\" title=\"Echo Dot\">Echo Dot</h3>" all))
     (is (str/includes? all "192.168.68.112") "its address, from the lease")
     (is (re-find #"Last seen online <span class=\"when\">[A-Z][a-z]{2} \d" all))
-    (is (str/includes? all "Last lookup <span class=\"when\" title=\"No lookup from it in whiterose&apos;s history\">never</span>"))
+    (is (str/includes? all (str "Last lookup <span class=\"hint\"><span aria-describedby=\"hint-silent-74-58-f3-a6-ef-59-never\" class=\"when\" tabindex=\"0\">never</span>"
+                                "<span class=\"hint-tip\" id=\"hint-silent-74-58-f3-a6-ef-59-never\" role=\"tooltip\">No lookup from it in whiterose&apos;s history</span></span>")))
+    (hints-resolve all)
     (is (not (str/includes? all "raspi4")) "the Pi-hole host's lookups are the Pi-hole card's")
     (is (re-find #"<li data-filter=\"echo dot 74:58:f3:a6:ef:59 amazon technologies inc. 192.168.68.112\" id=\"silent-74-58-f3-a6-ef-59\">" all)
         "the client-side filter can hide it")
@@ -359,16 +411,20 @@
     (state/put! *ds* :fetched-from (- now (* 3 86400)))
     (state/put! *ds* :fetched-until now)
     (let [all (body {})]
-      (is (str/includes? all (str "<a class=\"pill new\" data-nav=\"\" href=\"/?open=" mac "\"")))
-      (is (str/includes? all ">New: 1 domain</a>"))
-      (is (re-find #"<span class=\"pill new\" title=\"First seen on the network [A-Z][a-z]{2} \d+ \d\d:\d\d\">New device</span>" all))
+      (is (str/includes? all (str "<a aria-describedby=\"hint-device-86-91-de-5a-d0-f5-new\" class=\"pill new\" data-nav=\"\" href=\"/?open=" mac "\"")))
+      (is (str/includes? all ">New: 1 domain</a><span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-new\" role=\"tooltip\">First looked up by this device in this window: open its domains</span>"))
+      (is (re-find #"<span aria-describedby=\"hint-device-aa-bb-cc-00-11-22-new-device\" class=\"pill new\" tabindex=\"0\">New device</span><span class=\"hint-tip\" id=\"hint-device-aa-bb-cc-00-11-22-new-device\" role=\"tooltip\">First seen on the network [A-Z][a-z]{2} \d+ \d\d:\d\d</span>" all))
+      (hints-resolve all)
       (is (= 1 (count (re-seq #">New device<" all))) "the MacBook was seen before"))
     (let [open (body {"open" mac})]
-      (is (re-find #"<a class=\"domain\" data-nav=\"\" href=\"/\?domain=fresh.example\">fresh.example</a><span class=\"new\" title=\"First looked up by this device [A-Z][a-z]{2} \d+ \d\d:\d\d\">new</span>" open))
-      (is (not (re-find #"old.example</a><span class=\"new\"" open)) "looked up two days ago")
+      (is (re-find #"<a class=\"domain\" data-nav=\"\" href=\"/\?domain=fresh.example\">fresh.example</a><span class=\"hint new-hint\"><span aria-describedby=\"hint-new-allowed-\d+\" class=\"new\" tabindex=\"0\">new</span><span class=\"hint-tip\" id=\"hint-new-allowed-\d+\" role=\"tooltip\">First looked up by this device [A-Z][a-z]{2} \d+ \d\d:\d\d</span></span>" open))
+      (is (not (re-find #"old.example</a><span class=\"hint new-hint\"" open)) "looked up two days ago")
       (is (str/includes? open "First looked up<span class=\"count\"> · 1</span>"))
-      (is (str/includes? open "<i class=\"swatch allowed\" title=\"First lookup allowed\"></i><span class=\"vh\">allowed: </span><a class=\"domain\" data-nav=\"\" href=\"/?domain=fresh.example\">fresh.example</a>")
-          "the first lookup's verdict, named for screen readers")
+      (is (str/includes? open (str "<span class=\"first\"><span class=\"hint\"><i aria-describedby=\"hint-first-domain-0\" aria-label=\"allowed\" class=\"swatch allowed\" role=\"img\" tabindex=\"0\"></i>"
+                                   "<span class=\"hint-tip\" id=\"hint-first-domain-0\" role=\"tooltip\">First lookup allowed</span></span>"
+                                   "<a class=\"domain\" data-nav=\"\" href=\"/?domain=fresh.example\">fresh.example</a>"))
+          "the first lookup's verdict, named for screen readers, its hint saying which")
+      (hints-resolve open)
       (is (not (str/includes? open "records begin"))))
     (testing "the records' first day marks nothing"
       (state/put! *ds* :fetched-from (- now 3600))
@@ -392,15 +448,16 @@
     (leases/observe! *ds* {:ip "192.168.68.102" :mac mac :source :deco :at now})
     (run! "ok")
     (let [b (body)]
-      (is (re-find #"<span aria-label=\"Online: seen in the last run, \w{3} \d+ \d\d:\d\d\" class=\"presence online\" role=\"img\"" b)
+      (is (re-find #"<span aria-describedby=\"hint-device-86-91-de-5a-d0-f5-presence\" aria-label=\"Online\" class=\"presence online\" role=\"img\" tabindex=\"0\"></span><span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-presence\" role=\"tooltip\">Online: seen in the last run, \w{3} \d+ \d\d:\d\d</span>" b)
           "the MacBook, seen in this run")
-      (is (re-find #"<span aria-label=\"Offline: not seen by the Deco in the last run, last seen online \w{3} \d+ \d\d:\d\d\" class=\"presence offline\"" b)
+      (is (re-find #"aria-label=\"Offline\" class=\"presence offline\" role=\"img\" tabindex=\"0\"></span><span class=\"hint-tip\" id=\"hint-silent-[^\"]+\" role=\"tooltip\">Offline: not seen by the Deco in the last run, last seen online \w{3} \d+ \d\d:\d\d</span>" b)
           "the silent Echo, last seen a minute before")
-      (is (re-find #"</h2><span aria-label=\"Online:[^\"]*\" class=\"presence online\"" b)
-          "after the name, for screen readers"))
+      (is (re-find #"</h2><span class=\"hint presence-hint\"><span aria-describedby=\"[^\"]+\" aria-label=\"Online\" class=\"presence online\"" b)
+          "after the name, for screen readers")
+      (hints-resolve b))
     (testing "missed while the Deco failed: unknown, a dashed ring"
       (run! "failed")
-      (is (re-find #"<span aria-label=\"Online status unknown: the Deco was not reached in the last run, last seen online [^\"]+\" class=\"presence unknown\"" (body))))
+      (is (re-find #"aria-label=\"Online status unknown\" class=\"presence unknown\" role=\"img\" tabindex=\"0\"></span><span class=\"hint-tip\" id=\"[^\"]+\" role=\"tooltip\">Online status unknown: the Deco was not reached in the last run, last seen online " (body))))
     (testing "without the Deco"
       (run! "not-configured")
       (is (str/includes? (body) "Online status unknown: Pi-hole did not see it in the last run and the Deco is not configured")))))
@@ -438,8 +495,10 @@
       (is (str/includes? (body {"domain" "nowhere.example"}) "No device looked up nowhere.example in this period.")))
     (testing "a first sighting in the records' first day is not a first"
       (state/put! *ds* :fetched-from (- now 3600))
-      (is (re-find #"<span class=\"when\" title=\"First looked up [A-Z][a-z]{2} \d+ \d\d:\d\d, in whiterose&apos;s first 24 hours: most likely before\">since records began</span>"
-                   (body {"domain" "a.example"}))))
+      (let [b (body {"domain" "a.example"})]
+        (is (re-find #"First <span class=\"hint\"><span aria-describedby=\"(hint-device-[^\"]+-first)\" class=\"when\" tabindex=\"0\">since records began</span><span class=\"hint-tip\" id=\"\1\" role=\"tooltip\">First looked up [A-Z][a-z]{2} \d+ \d\d:\d\d, in whiterose&apos;s first 24 hours: most likely before</span></span>"
+                     b))
+        (hints-resolve b)))
     (testing "the patch stream pivots too"
       (is (str/includes? (:body ((handlers/view (deps)) {:query-params {"domain" "b.example"}})) "Living room TV")))))
 
@@ -494,7 +553,10 @@
     (state/put! *ds* :fetched-from (- now (* 3 86400)))
     (state/put! *ds* :fetched-until now)
     (let [b (:body ((handlers/page (deps)) {:query-params {"open" mac} :csp-nonce "n"}))]
-      (is (str/includes? b "<span class=\"who\"><a data-nav=\"\" href=\"/?company=google\" title=\"Devices that reached Google\">Google</a><span class=\"ip\"> via doubleclick.net</span></span>")))))
+      (is (str/includes? b (str "<span class=\"who\"><span class=\"hint\"><a aria-describedby=\"hint-company-google\" data-nav=\"\" href=\"/?company=google\">Google</a>"
+                                "<span class=\"hint-tip\" id=\"hint-company-google\" role=\"tooltip\">Devices that reached Google</span></span>"
+                                "<span class=\"ip\"> via doubleclick.net</span></span>")))
+      (hints-resolve b))))
 
 (deftest a-pivot-before-the-raw-log-hatches-its-minutes
   (seed!)
@@ -519,10 +581,19 @@
         day  (body {})
         week (body {"range" "week"})
         month (body {"range" "month"})]
-    (is (re-find #"<div aria-label=\"Range\" class=\"seg ranges\" role=\"group\"><a aria-current=\"true\" class=\"btn\" data-nav=\"\" href=\"/\" title=\"[^\"]+\">Day</a><a class=\"btn\" data-nav=\"\" href=\"/\?range=week\" title=\"[^\"]+\">Week</a><a class=\"btn\" data-nav=\"\" href=\"/\?range=month\" title=\"[^\"]+\">Month</a></div>" day)
-        "links, the current range pressed")
+    (is (re-find (re-pattern (str "<div aria-label=\"Range\" class=\"seg ranges\" role=\"group\">"
+                                  "<span class=\"hint\"><a aria-current=\"true\" aria-describedby=\"hint-range-day\" class=\"btn\" data-nav=\"\" href=\"/\">Day</a>"
+                                  "<span class=\"hint-tip\" id=\"hint-range-day\" role=\"tooltip\">A day, minute by minute</span></span>"
+                                  "<span class=\"hint\"><a aria-describedby=\"hint-range-week\" class=\"btn\" data-nav=\"\" href=\"/\\?range=week\">Week</a>"
+                                  "<span class=\"hint-tip\" id=\"hint-range-week\" role=\"tooltip\">[^<]+</span></span>"
+                                  "<span class=\"hint\"><a aria-describedby=\"hint-range-month\" class=\"btn\" data-nav=\"\" href=\"/\\?range=month\">Month</a>"
+                                  "<span class=\"hint-tip\" id=\"hint-range-month\" role=\"tooltip\">[^<]+</span></span></div>"))
+                 day)
+        "links, the current range pressed, each with what it shows")
+    (is (not (re-find #"aria-label=\"(Previous|Next) day\"[^>]* title=" day)) "an icon button's name is enough")
+    (hints-resolve day)
     (is (str/includes? day "data-pan-step=\"60\""))
-    (is (re-find #"<a aria-current=\"true\" class=\"btn\" data-nav=\"\" href=\"/\?range=week\"[^>]*>Week</a>" week))
+    (is (re-find #"<a aria-current=\"true\" aria-describedby=\"hint-range-week\" class=\"btn\" data-nav=\"\" href=\"/\?range=week\">Week</a>" week))
     (is (str/includes? week "aria-label=\"Previous week\""))
     (is (str/includes? week "<span aria-disabled=\"true\" aria-label=\"Next week\" class=\"btn disabled\">") "no week after this one")
     (is (str/includes? week "data-bucket=\"3600\""))
@@ -548,17 +619,17 @@
                                  :domain "old.example" :qtype "A" :status "FORWARDED" :verdict :allowed}])
     (lookups/prune! *ds* (- now 86400))
     (let [b (body {})]
-      (is (re-find #">old.example</a>(<span class=\"new\"[^>]*>new</span>)?<span class=\"n\">1</span>" b)
+      (is (re-find #">old.example</a>(<span class=\"hint new-hint\">.*?</span></span>)?<span class=\"n\">1</span>" b)
           "the whole month: pruned days from their daily counts")
       (is (not (str/includes? b "no longer listed"))))
     (let [b (body {"sel" (str d0 "-" d1)})]
-      (is (re-find #">old.example</a>(<span class=\"new\"[^>]*>new</span>)?<span class=\"n\">1</span>" b) "its day's bar")
+      (is (re-find #">old.example</a>(<span class=\"hint new-hint\">.*?</span></span>)?<span class=\"n\">1</span>" b) "its day's bar")
       (is (str/includes? b (str "Bar " (.format (java.time.format.DateTimeFormatter/ofPattern "MMM d") ld) " only"))
           "a whole-day bar is named by its day"))
     (let [h (* 3600 (quot old 3600))
           b (body {"sel" (str h "-" (+ h 3600))})]
       (when (<= d0 h (- d1 3600))
-        (is (not (re-find #">old.example</a>(<span class=\"new\"[^>]*>new</span>)?<span class=\"n\">" b))
+        (is (not (re-find #">old.example</a>(<span class=\"hint new-hint\">.*?</span></span>)?<span class=\"n\">" b))
             "an hour of it: the raw log no longer has it")
         (is (re-find #"lookups before [A-Z][a-z]{2} \d+ \d\d:\d\d are no longer listed" b))
         (is (str/includes? b " (1 h) only"))))))
@@ -599,10 +670,12 @@
         (is (str/includes? b (str "data-unusual=\"" span "unusual 03:00–04:00 · 150 lookups · usually quiet 00:00–18:00\"")))
         (is (str/includes? b "Living room TV: 150 lookups, peak 60/min; unusual 03:00–04:00 · 150 lookups · usually quiet 00:00–18:00\"")
             "in the trace's figures")
-        (is (re-find (re-pattern (str "<a class=\"pill unusual\" data-nav=\"\" href=\"/\\?day=" ld "&amp;open=" tv
-                                      "&amp;sel=" (+ start (* 3 3600)) "-" (+ start (* 4 3600)) "\" title=\"Busy at hours it is usually quiet, in this window \\(03:00–04:00\\)"))
+        (is (re-find (re-pattern (str "<a aria-describedby=\"(hint-device-[^\"]+-unusual)\" class=\"pill unusual\" data-nav=\"\" href=\"/\\?day=" ld "&amp;open=" tv
+                                      "&amp;sel=" (+ start (* 3 3600)) "-" (+ start (* 4 3600)) "\">Unusual hours</a>"
+                                      "<span class=\"hint-tip\" id=\"\\1\" role=\"tooltip\">Busy at hours it is usually quiet, in this window \\(03:00–04:00\\)"))
                      b)
             "a link to its domains in that hour")
+        (hints-resolve b)
         (is (str/includes? b "tag=flag%3Aunusual-hours\""))
         (is (str/includes? (body {"day" (str ld) "tag" "flag:unusual-hours"}) "Living room TV"))
         (is (not (str/includes? b "Learning its hours")))))
@@ -625,7 +698,8 @@
 (deftest a-device-without-enough-history-is-learning
   (seed!)
   (let [b (:body ((handlers/page (deps)) {:query-params {} :csp-nonce "n"}))]
-    (is (str/includes? b "<span class=\"learning\" title=\"Learning when this device is usually quiet: 0 days of history so far. Hours it is busy when usually quiet are marked from 7 days on.\">Learning its hours</span>"))
+    (is (str/includes? b (str "<span aria-describedby=\"hint-device-86-91-de-5a-d0-f5-learning\" class=\"learning\" tabindex=\"0\">Learning its hours</span>"
+                              "<span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-learning\" role=\"tooltip\">Learning when this device is usually quiet: 0 days of history so far. Hours it is busy when usually quiet are marked from 7 days on.</span>")))
     (is (not (str/includes? b "data-unusual")))
     (is (not (str/includes? b "flag%3Aunusual-hours")) "no facet")))
 
@@ -651,10 +725,12 @@
     (let [all (body {})]
       (is (= 1 (cards all)) "one card")
       (is (str/includes? all "aria-label=\"MacBook &lt;Pro&gt;: 3 lookups") "its lookups add up")
-      (is (re-find (re-pattern (str "<p class=\"merged\"[^>]*>Also <span><span class=\"mac\">" rotated
+      (is (re-find (re-pattern (str "<p class=\"merged\"><span class=\"hint\"><span aria-describedby=\"hint-device-86-91-de-5a-d0-f5-merged\" class=\"also\" tabindex=\"0\">Also</span>"
+                                    "<span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-merged\" role=\"tooltip\">Merged into this device by hand \\(whiterose merge\\)[^<]*</span></span> <span><span class=\"mac\">" rotated
                                     "</span> <span class=\"when\">since [A-Z][a-z]{2}.\\d+.\\d\\d:\\d\\d</span></span></p>"))
                    all)
           "the card lists the merged address and since when")
+      (hints-resolve all)
       (is (str/includes? all "href=\"/?tag=deco%3AKitchen\"") "the newest of its addresses' tags")
       (is (not (str/includes? all "deco%3AOffice")))
       (is (str/includes? (body {"q" "ce:7a"}) "<wr-chart") "found by its merged address"))
@@ -689,12 +765,14 @@
         all  (body {})
         only (body {"qtype" "-PTR"})]
     (testing "every lookup by default, with a way to names only"
-      (is (str/includes? all "<a aria-current=\"true\" class=\"btn\" data-nav=\"\" href=\"/\""))
+      (is (str/includes? all "<a aria-current=\"true\" aria-describedby=\"hint-qtype-all\" class=\"btn\" data-nav=\"\" href=\"/\">All lookups</a>"))
       (is (str/includes? all "href=\"/?qtype=-PTR\""))
       (is (str/includes? all "id=\"device-74-58-f3-a6-ef-59\"") "the PTR-only device has a card")
       (is (not (str/includes? all "PTR lookups hidden"))))
     (testing "names only"
-      (is (re-find #"<a aria-current=\"true\" class=\"btn\" data-nav=\"\" href=\"/\?qtype=-PTR\" title=\"Hide PTR lookups" only))
+      (is (str/includes? only (str "<a aria-current=\"true\" aria-describedby=\"hint-qtype-names\" class=\"btn\" data-nav=\"\" href=\"/?qtype=-PTR\">Names only</a>"
+                                   "<span class=\"hint-tip\" id=\"hint-qtype-names\" role=\"tooltip\">Hide PTR lookups")))
+      (hints-resolve only)
       (is (not (str/includes? only "<span class=\"hidden\">")) "no summary beside the switch")
       (is (str/includes? only "MacBook &lt;Pro&gt;: 1 lookup") "the trace counts the name only")
       (is (str/includes? only "; 3 PTR lookups hidden") "and says what it hides")

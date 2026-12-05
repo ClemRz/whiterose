@@ -94,7 +94,7 @@ function onKey(e) {
   else if (e.key === 'ArrowRight') follow('a[aria-label^="Next "]');
   // Escape collapses the open domains (dropping any selected bar); only - zooms out.
   else if (e.key === 'Escape') follow('.row.open a.toggle');
-  else if (e.key === '-') follow('a[title^="Zoom out"]');
+  else if (e.key === '-') follow('a[data-key="-"]');
 }
 
 /** True when the view is the rolling last 24 h: no day, no moved range, no zoom, no week or month
