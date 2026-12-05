@@ -107,6 +107,16 @@
    :group   "M6 7a2.25 2.25 0 1 0 0-4.5A2.25 2.25 0 0 0 6 7ZM1.5 13.5a4.5 4.5 0 0 1 9 0M10.5 2.6a2.25 2.25 0 0 1 0 4.3M12 9.2a4.5 4.5 0 0 1 2.5 4.3"
    :deco    "M8 14.5S3.25 10 3.25 6.25a4.75 4.75 0 0 1 9.5 0C12.75 10 8 14.5 8 14.5ZM8 8a1.75 1.75 0 1 0 0-3.5A1.75 1.75 0 0 0 8 8Z"})
 
+(def ^:private looked-up-icon
+  "A magnifier: the mark of the looked-up flag, on its filter tag and on a
+  card."
+  [:svg.icon {:viewBox "0 0 16 16" :aria-hidden "true" :focusable "false"}
+   [:path {:d "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10ZM10.5 10.5 14 14"}]])
+
+(def ^:private flag-icons
+  "A flag's mark, drawn before its label."
+  {(:id device-tags/looked-up-flag) looked-up-icon})
+
 (def ^:private shortcuts
   "A keyboard icon in the axis row whose hint lists the pointer and
   keyboard shortcuts. The hint only describes what JavaScript does, so it
@@ -501,7 +511,7 @@
 (defn- pill
   "A tag as a link that adds it to the filter, or removes it when selected,
   with its hint `hint-id`. With `n`, the number of devices that have it."
-  [v {:keys [id kind label last-seen from-settings?]} {:keys [now zone n hint-id]}]
+  [v {:keys [id kind label meaning last-seen from-settings?]} {:keys [now zone n hint-id]}]
   (let [on?    (contains? (:tags v) id)
         stale? (and last-seen now (> (- now last-seen) stale-seconds))
         prefix (device-tags/kind-label kind)]
@@ -515,11 +525,14 @@
                 (list [:svg.icon {:viewBox "0 0 16 16" :aria-hidden "true" :focusable "false"} [:path {:d d}]]
                       [:span.vh prefix])
                 prefix)])
+           (when-let [icon (flag-icons id)] [:span.kind icon])
            (if from-settings? [:span.configured label] label)
            (when stale? [:span.kind "last"])
            (when n [:span.n (fmt-num n)])]
-          (str (if on? "Stop filtering on " "Show only devices with ")
-               (if prefix (str prefix " " label) label)
+          (str (if meaning
+                 (str (if on? "Stop filtering on devices " "Show only devices ") meaning)
+                 (str (if on? "Stop filtering on " "Show only devices with ")
+                      (if prefix (str prefix " " label) label)))
                (when (= :flag kind) " in this window")
                (when stale? (str " (last connected " (fmt-time zone last-seen) ")"))
                (when from-settings?
@@ -715,11 +728,8 @@
           [:a {:class    (cond-> "pill lan" on? (str " on"))
                :href     (str "/" (vr/tag-query v flag))
                :data-nav ""}
-           [:span.kind
-            [:svg.icon {:viewBox "0 0 16 16" :aria-hidden "true" :focusable "false"}
-             [:path {:d "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10ZM10.5 10.5 14 14"}]]
-            [:span.vh "Looked up"]]
-           (plural n "home device")]
+           [:span.kind looked-up-icon [:span.vh "Looked up"]]
+           (str (fmt-num n) " local")]
           (str "Looked up the names of " (plural n "home device") " in this window: "
                (if on? "stop filtering on devices that did" "show only devices that did")))))
 

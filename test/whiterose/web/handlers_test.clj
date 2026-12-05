@@ -218,7 +218,7 @@
                                  :domain "123.68.168.192.in-addr.arpa" :qtype "PTR" :status "CACHE"
                                  :verdict :allowed}]))
   (let [body #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))]
-    (is (re-find #"class=\"pill lan\" data-nav=\"\" href=\"/\?tag=flag%3Alooked-up\"><span class=\"kind\"><svg[^>]*>.*?</svg><span class=\"vh\">Looked up</span></span>1 home device</a>" (body {}))
+    (is (re-find #"class=\"pill lan\" data-nav=\"\" href=\"/\?tag=flag%3Alooked-up\"><span class=\"kind\"><svg[^>]*>.*?</svg><span class=\"vh\">Looked up</span></span>1 local</a>" (body {}))
         "the pill filters on the flag, like a tag")
     (is (str/includes? (body {"tag" "flag:looked-up"}) "class=\"pill lan on\" data-nav=\"\" href=\"/\"")
         "selected, it removes the flag from the filter")
@@ -226,12 +226,14 @@
     (testing "the facet filters on the window's flag"
       (is (str/includes? (body {}) "href=\"/?tag=flag%3Alooked-up\""))
       (is (str/includes? (body {"tag" "flag:looked-up"}) "<wr-chart"))
-      (is (str/includes? (body {"tag" "flag:looked-up"}) "Looked up home devices<span class=\"n\">1</span>")))
+      (is (re-find #"class=\"pill flag on\"[^>]*><span class=\"kind\"><svg[^>]*>.*?</svg></span>local<span class=\"n\">1</span></a><span class=\"hint-tip\"[^>]*>Stop filtering on devices that looked up home devices in this window</span>"
+                   (body {"tag" "flag:looked-up"}))
+          "the facet carries the magnifier and says what local means"))
     (let [open (body {"open" mac})]
       (is (str/includes? open "Home devices it looked up"))
       (is (str/includes? open "Unknown device<span class=\"ip\"> 192.168.68.123</span>"))
       (hints-resolve open))
-    (is (re-find #"<a aria-describedby=\"hint-device-86-91-de-5a-d0-f5-lan\" class=\"pill lan\"[^>]*>.*?1 home device</a><span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-lan\" role=\"tooltip\">Looked up the names of 1 home device in this window: show only devices that did" (body {}))
+    (is (re-find #"<a aria-describedby=\"hint-device-86-91-de-5a-d0-f5-lan\" class=\"pill lan\"[^>]*>.*?1 local</a><span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-lan\" role=\"tooltip\">Looked up the names of 1 home device in this window: show only devices that did" (body {}))
         "the flag says what it means")))
 
 (deftest the-toolbar-and-the-header-hint-what-their-labels-do-not-say
@@ -515,7 +517,7 @@
     (lookups/insert! *ds* zone [{:id 70 :at (- now 60.0) :client-ip "192.168.68.102" :device mac
                                  :domain "123.68.168.192.in-addr.arpa" :qtype "PTR" :status "CACHE" :verdict :allowed}])
     (is (str/includes? (body {}) "id=\"silent\""))
-    (is (str/includes? (body {}) ">1 home device</a>"))
+    (is (str/includes? (body {}) ">1 local</a>"))
     (let [b (body {"domain" "a.example"})]
       (is (not (str/includes? b "id=\"silent\"")) "no silent devices")
       (is (not (str/includes? b "pill lan")) "no home-network lookups"))))
