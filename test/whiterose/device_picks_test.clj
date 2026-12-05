@@ -26,6 +26,14 @@
          (picks/peak-pick {:peak 1381 :peak-at t1050 :p90 3 :busy 40} zone nil)))
   (is (nil? (picks/peak-pick {:peak 30 :peak-at t1050 :p90 10 :busy 40} zone 20.0))))
 
+(deftest a-week-or-month-dates-its-picks
+  (let [ps (picks/picks {:looked-up [{:ip "192.168.68.7" :to "b" :first (+ t1050 60.0)}]
+                         :minutes   {:peak 90 :peak-at t1050 :p90 4 :busy 30}}
+                        zone nil true)]
+    (is (= ["peak 90/min · Dec 2 10:50" "looked up 1 home device · Dec 2 10:51"] (mapv :label ps))))
+  (is (= "looked up 1 home device · 10:51"
+         (:label (picks/probe-pick [{:ip "192.168.68.7" :to "b" :first (+ t1050 60.0)}] zone false)))))
+
 (deftest picks-in-time-order-and-encoded
   (let [ps (picks/picks {:looked-up [{:ip "192.168.68.7" :to "b" :first (+ t1050 60.0)}]
                          :minutes   {:peak 90 :peak-at t1050 :p90 4 :busy 30}}

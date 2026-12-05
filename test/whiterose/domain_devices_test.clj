@@ -84,15 +84,30 @@
     (is (= {:domain "graph.facebook.net"} (:target p)))
     (is (= ["graph.facebook.net" true] [(:name p) (:known? p)]))
     (is (= {phone 2} (get-in p [:counts :base-totals])) "the TV never looked it up")
-    (is (= #{[phone (quot (+ dec1 (* 10 h)) 60) 1 0 0] [phone (quot (+ dec1 (* 12 h)) 60) 0 1 0]}
-           (set (map (juxt :device :minute :allowed :blocked :other) (get-in p [:counts :rows]))))
-        "its own lookups only, by minute and verdict")
+    (is (= #{[phone 600 1 0 0] [phone 720 0 1 0]}
+           (set (map (juxt :device :bar :allowed :blocked :other) (get-in p [:counts :rows]))))
+        "its own lookups only, by one-minute bar (10:00 and 12:00) and verdict")
+    (is (= #{{:device phone :n 1 :minutes 2 :first_minute (quot (+ dec1 (* 10 h)) 60)}}
+           (set (get-in p [:counts :histogram])))
+        "two minutes of one lookup each, the first at 10:00")
     (is (= {:first {:at (double nov20) :exact? false} :last {:at (+ dec1 (* 12 h) 30.0) :exact? true}
             :since-records? false}
            (get-in p [:reach phone]))
         "first on Nov 20 (pruned: the day), last to the second")
     (is (= {} (:daily p)))
     (is (= (+ dec1 (* 10 h) 5.0) (:log-from p)))))
+
+(deftest a-week-counts-the-target-by-hour
+  (seed!)
+  (let [p (dd/for-view *ds* zone (view {"range" "week" "day" "2026-12-01" "domain" "graph.facebook.net"}) records)]
+    (is (= #{[phone 34 1 0 0] [phone 36 0 1 0]}
+           (set (map (juxt :device :bar :allowed :blocked :other) (get-in p [:counts :rows]))))
+        "Tuesday 10:00 and 12:00 of the week from Monday Nov 30")
+    (is (= {phone 2} (get-in p [:counts :base-totals]))))
+  (testing "a month lists the pruned day's device from the daily counts"
+    (let [p (dd/for-view *ds* zone (view {"range" "month" "day" "2026-11-05" "domain" "graph.facebook.net"}) records)]
+      (is (= {phone 1} (:daily p)))
+      (is (= [] (get-in p [:counts :rows])) "its minutes are gone"))))
 
 (deftest a-company-spans-its-domains
   (seed!)

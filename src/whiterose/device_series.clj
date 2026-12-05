@@ -58,20 +58,20 @@
 
 (defn bucket-rows
   "{device {:blocked [n ...] :allowed [n ...] :other [n ...]}}: requests per
-  bar and verdict for `rows` of minute counts, with `bars` bars of `bucket`
-  seconds from epoch second `from`. Pure."
-  [rows {:keys [from bucket bars]}]
+  bar and verdict for `rows` of bar counts ({:device :bar :allowed :blocked
+  :other}, `whiterose.store.lookups/bar-counts`), with `bars` bars; rows of
+  another bar are left out. Pure."
+  [rows {:keys [bars]}]
   (let [zeros (vec (repeat bars 0))
         blank (zipmap verdicts (repeat zeros))]
-    (reduce (fn [acc {:keys [device minute] :as row}]
-              (let [i (quot (- (* 60 minute) from) bucket)]
-                (if (< -1 i bars)
-                  (update acc device
-                          (fn [by-verdict]
-                            (reduce (fn [m k] (update-in m [k i] + (get row k 0)))
-                                    (or by-verdict blank)
-                                    verdicts)))
-                  acc)))
+    (reduce (fn [acc {:keys [device bar] :as row}]
+              (if (< -1 bar bars)
+                (update acc device
+                        (fn [by-verdict]
+                          (reduce (fn [m k] (update-in m [k bar] + (get row k 0)))
+                                  (or by-verdict blank)
+                                  verdicts)))
+                acc))
             {}
             rows)))
 
@@ -87,29 +87,34 @@
           verdicts)))
 
 (defn- p90
-  "The 90th percentile (nearest rank) of the sorted numbers `xs` (non-empty)."
-  [xs]
-  (nth xs (dec (long (Math/ceil (* 0.9 (count xs)))))))
+  "The 90th percentile (nearest rank) of the minutes of `histogram`, [[n
+  minutes] ...] sorted by n, holding `busy` minutes in all (positive)."
+  [histogram busy]
+  (let [rank (long (Math/ceil (* 0.9 busy)))]
+    (reduce (fn [seen [n minutes]]
+              (let [seen (+ seen minutes)]
+                (if (>= seen rank) (reduced n) seen)))
+            0
+            histogram)))
 
-(defn minute-stats
-  "{device {:peak :peak-at :busy :p90}} for `rows` of minute counts: each
-  device's busiest minute (lookups, and its start in epoch seconds; the
+(defn histogram-stats
+  "{device {:peak :peak-at :busy :p90}} for `rows` of a minute histogram
+  ({:device :n :minutes :first_minute}, `whiterose.store.lookups/minute-histogram`):
+  each device's busiest minute (lookups, and its start in epoch seconds; the
   earliest on a tie), how many minutes had any lookup, and the 90th
   percentile of those minutes. Pure."
   [rows]
   (->> rows
+       (filter #(pos? (:n %)))
        (group-by :device)
        (into {} (map (fn [[device rs]]
-                       (let [n      #(+ (get % :allowed 0) (get % :blocked 0) (get % :other 0))
-                             counts (vec (sort (filter pos? (map n rs))))
-                             top    (reduce (fn [a r] (if (or (> (n r) (n a))
-                                                              (and (= (n r) (n a)) (< (:minute r) (:minute a))))
-                                                        r a))
-                                            rs)]
-                         [device {:peak    (n top)
-                                  :peak-at (* 60 (long (:minute top)))
-                                  :busy    (count counts)
-                                  :p90     (if (seq counts) (p90 counts) 0)}]))))))
+                       (let [sorted (sort-by :n rs)
+                             top    (last sorted)
+                             busy   (reduce + (map :minutes rs))]
+                         [device {:peak    (:n top)
+                                  :peak-at (* 60 (long (:first_minute top)))
+                                  :busy    busy
+                                  :p90     (p90 (map (juxt :n :minutes) sorted) busy)}]))))))
 
 (defn device-order
   "Device keys ordered by `base-totals` ({key total}) busiest first, ties by
@@ -124,24 +129,28 @@
   :allowed :blocked :other :peak :counts :bars :minutes}], for the visible
   window: `:counts` are all lookups per bar, `:bars` the same split by
   verdict ({:blocked [..] :allowed [..] :other [..]}), `:peak` the tallest
-  bar, `:minutes` the `minute-stats` (nil when idle in the window).
+  bar, `:minutes` the `histogram-stats` (nil when idle in the window).
 
-  The set and order come from the whole base window (the day, or the last
-  24 h), busiest first, so zooming changes the bars, never which cards are
-  shown or their order. A device idle in the zoomed window keeps its card,
-  with zeros.
+  The set and order come from the whole base window (the day, the last
+  24 h, the week or the month), busiest first, so zooming changes the bars,
+  never which cards are shown or their order. A device idle in the zoomed
+  window keeps its card, with zeros.
 
-  `counts` ({:rows :base-totals}: the window's minute counts and the base
-  window's {device total}) replace every lookup's counts, as the pivot's do
+  The counts are summed in SQL (`whiterose.store.lookups/bar-counts`,
+  `minute-histogram`), so a month costs a few rows per bar and device, not
+  its minutes. `counts` ({:rows :histogram :base-totals}: the window's bar
+  counts and minute histogram, and the base window's {device total})
+  replace every lookup's counts, as the pivot's do
   (`whiterose.domain-devices`)."
   ([ds v] (series ds v nil))
   ([ds {:keys [from to base bars] :as v} counts]
    (let [[bf bt] (or base [from to])
-         {:keys [rows base-totals]}
-         (or counts {:rows        (lookups/minute-counts ds (quot from 60) (quot (+ to 59) 60))
-                     :base-totals (lookups/device-totals ds (quot bf 60) (quot (+ bt 59) 60))})
+         {:keys [rows histogram base-totals]}
+         (or counts {:rows        (lookups/bar-counts ds v)
+                     :histogram   (lookups/minute-histogram ds from to)
+                     :base-totals (lookups/device-totals ds bf bt)})
          bars-of (bucket-rows rows v)
-         minutes (minute-stats rows)
+         minutes (histogram-stats histogram)
          order   (device-order base-totals (keys bars-of))
          stored  (devices/labels ds (filterv mac/normalize order) nil)
          labels  (device-labels order stored)
@@ -170,11 +179,20 @@
 (s/def ::peak-at int?)
 (s/def ::busy nat-int?)
 (s/def ::p90 nat-int?)
-(s/fdef minute-stats
-  :args (s/cat :rows (s/coll-of (s/keys :req-un [::device ::minute])))
+(s/fdef histogram-stats
+  :args (s/cat :rows (s/coll-of (s/keys :req-un [::device ::n ::minutes ::first_minute])))
   :ret  (s/map-of any? (s/keys :req-un [::peak ::peak-at ::busy ::p90])))
 (s/def ::device string?)
-(s/def ::minute int?)
+(s/def ::n nat-int?)
+(s/def ::minutes pos-int?)
+(s/def ::first_minute int?)
+
+(s/def ::bar int?)
+(s/fdef bucket-rows
+  :args (s/cat :rows (s/coll-of (s/keys :req-un [::device ::bar]))
+               :v (s/keys :req-un [::bars]))
+  :ret  map?)
+(s/def ::bars nat-int?)
 
 (s/fdef search-text
   :args (s/cat :device map?)

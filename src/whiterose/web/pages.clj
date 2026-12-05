@@ -21,7 +21,7 @@
             [whiterose.mac :as mac]
             [whiterose.source-status :as source-status]
             [whiterose.view-range :as vr])
-  (:import (java.time Instant ZoneId ZonedDateTime)
+  (:import (java.time Instant LocalDate ZoneId ZonedDateTime)
            (java.time.format DateTimeFormatter)))
 
 (def navigate-bridge
@@ -88,7 +88,7 @@
        [:dt "Click a bar"] [:dd "its domains"]
        [:dt (kbds "-")] [:dd "zoom out"]
        [:dt (kbds "Esc")] [:dd "close the open domains"]
-       [:dt (kbds "←" "→")] [:dd "previous / next day"]
+       [:dt (kbds "←" "→")] [:dd "previous / next day, week or month"]
        [:dt (kbds "↓" "↑")] [:dd "select the first / last trace"]]
       [:p.tip-section "On a focused trace"]
       [:dl
@@ -122,20 +122,43 @@
   (when (pos? blocked)
     (format "%s blocked (%.1f%%)" (fmt-num blocked) (* 100.0 (/ blocked total)))))
 
+(def ^:private range-names {:day "Day" :week "Week" :month "Month"})
+
+(def ^:private range-titles
+  {:day   "A day, minute by minute"
+   :week  "A week, Monday to Sunday, hour by hour"
+   :month "A month, day by day"})
+
+(defn- range-switch
+  "Day, Week, Month: the same view over another range, the current one
+  pressed (a link back to its whole range)."
+  [{:keys [range]} links]
+  [:div.seg.ranges {:role "group" :aria-label "Range"}
+   (for [r vr/ranges]
+     [:a {:class        "btn"
+          :href         (str "/" (get-in links [:ranges r]))
+          :data-nav     ""
+          :title        (range-titles r)
+          :aria-current (when (= r range) "true")}
+      (range-names r)])])
+
 (defn- toolbar
-  [{:keys [mode day today zoomed?] :as v} devices {:keys [zone coverage]}]
+  [{:keys [range mode day today zoomed?] :as v} devices {:keys [zone coverage]}]
   (let [links (vr/links v)
-        prev  (.minusDays ^java.time.LocalDate day 1)
+        unit  (str/lower-case (range-names range))
+        prev  (vr/previous-period range day)
         live? (= :last24 mode)]
     [:nav.toolbar {:aria-label "Time range"}
      [:div.when
-      (nav-link (when-not (vr/before-history? prev zone (:fetched-from coverage)) (:prev-day links))
-                arrow-left {:title "Previous day" :aria-label "Previous day"})
+      (range-switch v links)
+      (nav-link (when-not (vr/before-history? range prev zone (:fetched-from coverage)) (:prev-day links))
+                arrow-left {:title (str "Previous " unit) :aria-label (str "Previous " unit)})
       [:form.day {:method "get" :action "/"}
-       [:input {:type "date" :name "day" :value (str day) :max (str today) :aria-label "Day"}]
+       [:input {:type "date" :name "day" :value (str day) :max (str today)
+                :aria-label (case range :day "Day" :week "A day of the week to show" :month "A day of the month to show")}]
        (hidden-inputs (vr/day-form-params v))
        [:noscript [:button.btn {:type "submit"} "Go"]]]
-      (nav-link (:next-day links) arrow-right {:title "Next day" :aria-label "Next day"})
+      (nav-link (:next-day links) arrow-right {:title (str "Next " unit) :aria-label (str "Next " unit)})
       [:a {:class    (str "btn" (when live? (if zoomed? " within" " on")))
            :href     (str "/" (:last-24h links))
            :data-nav ""
@@ -375,18 +398,35 @@
                       [:span.ip (str " via " domain)]])
                    zone)]])))
 
+(defn- bar-text
+  "A selected bar or range of bars: its days (\"Dec 2\", \"Dec 2–Dec 4\")
+  when it is whole days, else its start and end and how long it lasts
+  (\"Dec 2 10:00–11:00 (1 h)\")."
+  [zone from to]
+  (let [{:keys [days spans]} (vr/split-days zone from to)
+        day   #(.format short-day (LocalDate/parse %))
+        span  (- to from)]
+    (if (and (seq days) (empty? spans))
+      (if (= 1 (count days)) (day (first days)) (str (day (first days)) "–" (day (peek days))))
+      (str (when-text zone from (if (> span 60) to from))
+           (when (> span 60)
+             (if (and (>= span 3600) (zero? (mod span 3600)))
+               (str " (" (quot span 3600) " h)")
+               (str " (" (quot span 60) " min)")))))))
+
 (defn- breakdown-panel
-  [{:keys [domains firsts log-from from to looked-up looked-up-by]} v zone]
+  [{:keys [domains firsts log-from from to looked-up looked-up-by daily? lost?]} v zone]
   [:div.breakdown
    (when (:sel v)
      [:p.selection
-      [:span (str "Bar " (when-text zone from (if (> (- to from) 60) to from))
-                  (when (> (- to from) 60) (str " (" (quot (- to from) 60) " min)"))
-                  " only")]
+      [:span (str "Bar " (bar-text zone from to) " only")]
       [:a.btn.clear {:href (str "/" (:unsel (vr/links v))) :data-nav ""} "Whole window"]])
-   (when (and log-from (< from log-from))
-     [:p.note (str "Domains are kept for the configured retention; lookups before "
-                   (fmt-time zone log-from) " are no longer listed.")])
+   (when lost?
+     [:p.note (if daily?
+                (str "Lookups before " (fmt-time zone log-from) " are kept as daily counts only: domains are"
+                     " listed for this window's whole days, not for the hours around them.")
+                (str "Domains are kept for the configured retention; lookups before "
+                     (fmt-time zone log-from) " are no longer listed."))])
    (firsts-section firsts v zone)
    (let [by-domain (into {} (map (juxt :domain identity)) (:domains firsts))]
      [:div.lists
@@ -534,7 +574,7 @@
   [{:keys [key name named? total blocked bars tags looked-up minutes] :as device} v
    {:keys [breakdown zone now peak-median] :as ctx}]
   (let [share   (blocked-share blocked total)
-        picks   (device-picks/picks device zone peak-median)
+        picks   (device-picks/picks device zone peak-median (> (- (:to v) (:from v)) vr/max-base-seconds))
         ;; The trace's figures: its accessible label, and its text without JavaScript.
         figures (str (plural total "lookup") (when share (str ", " share))
                      ;; A peak pick says the peak itself, with its time.
@@ -686,6 +726,8 @@
                        :data-zoom-base (vr/zoom-prefix v)
                        :data-pick-base (vr/pick-prefix v)
                        :data-pivot-base (vr/pivot-prefix v)
+                       :data-pan-step  (vr/pan-step v)
+                       :data-edges     (some->> (:edges v) (str/join ","))
                        :data-sel-from  (first (:sel v))
                        :data-sel-to    (second (:sel v))
                        :data-covered-from  (some-> covered-from long)

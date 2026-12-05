@@ -2,8 +2,9 @@
   "The DNS lookup log and the counts derived from it.
 
   `insert!` is idempotent: a lookup id already stored is skipped, and only the
-  lookups actually inserted are added to `minute_count` and
-  `daily_domain_count`, so re-reading an overlapping range never double counts."
+  lookups actually inserted are added to `minute_count`, its hourly rollup
+  `hour_count` and `daily_domain_count`, so re-reading an overlapping range
+  never double counts."
   (:require [clojure.string :as str]
             [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs])
@@ -52,20 +53,23 @@
   [acc zone at device domain-id verdict sign]
   (-> acc
       (update :minutes add-counts [device (long (quot (long at) 60))] verdict sign)
+      (update :hours add-counts [device (long (quot (long at) 3600))] verdict sign)
       (update :days add-counts [(local-day zone at) device domain-id] verdict sign)))
 
 (defn- add-counts!
-  "Apply count deltas {:minutes {[device minute] [a b o]} :days {[day device
-  domain-id] [a b o]}} to `minute_count` and `daily_domain_count`."
-  [tx {:keys [minutes days]}]
-  (when (seq minutes)
-    (jdbc/execute-batch! tx "INSERT INTO minute_count (device, minute, allowed, blocked, other)
-                             VALUES (?, ?, ?, ?, ?)
-                             ON CONFLICT (device, minute) DO UPDATE SET
-                               allowed = allowed + excluded.allowed,
-                               blocked = blocked + excluded.blocked,
-                               other   = other   + excluded.other"
-                         (mapv (fn [[[device minute] counts]] (into [device minute] counts)) minutes)
+  "Apply count deltas {:minutes {[device minute] [a b o]} :hours {[device
+  hour] [a b o]} :days {[day device domain-id] [a b o]}} to `minute_count`,
+  `hour_count` and `daily_domain_count`."
+  [tx {:keys [minutes hours days]}]
+  (doseq [[table unit deltas] [["minute_count" "minute" minutes] ["hour_count" "hour" hours]]
+          :when (seq deltas)]
+    (jdbc/execute-batch! tx (str "INSERT INTO " table " (device, " unit ", allowed, blocked, other)
+                                  VALUES (?, ?, ?, ?, ?)
+                                  ON CONFLICT (device, " unit ") DO UPDATE SET
+                                    allowed = allowed + excluded.allowed,
+                                    blocked = blocked + excluded.blocked,
+                                    other   = other   + excluded.other")
+                         (mapv (fn [[[device t] counts]] (into [device t] counts)) deltas)
                          {}))
   (when (seq days)
     (jdbc/execute-batch! tx "INSERT INTO daily_domain_count (day, device, domain_id, allowed, blocked, other)
@@ -99,7 +103,7 @@
                            {})
       (add-counts! tx (reduce (fn [acc {:keys [at device verdict] :as l}]
                                 (count-lookup acc zone at device (domain (:domain l)) verdict 1))
-                              {:minutes {} :days {}}
+                              {:minutes {} :hours {} :days {}}
                               fresh)))
     (count fresh)))
 
@@ -123,7 +127,7 @@
                                (-> acc
                                    (count-lookup zone at device domain_id v -1)
                                    (count-lookup zone at to domain_id v 1))))
-                           {:minutes {} :days {}}
+                           {:minutes {} :hours {} :days {}}
                            moves)
             moved  (set (map :device moves))]
         (add-counts! tx deltas)
@@ -131,6 +135,9 @@
         (doseq [[device minute] (keys (:minutes deltas)) :when (moved device)]
           (jdbc/execute! tx ["DELETE FROM minute_count WHERE device = ? AND minute = ?
                                 AND allowed = 0 AND blocked = 0 AND other = 0" device minute]))
+        (doseq [[device hour] (keys (:hours deltas)) :when (moved device)]
+          (jdbc/execute! tx ["DELETE FROM hour_count WHERE device = ? AND hour = ?
+                                AND allowed = 0 AND blocked = 0 AND other = 0" device hour]))
         (doseq [[day device domain-id] (keys (:days deltas)) :when (moved device)]
           (jdbc/execute! tx ["DELETE FROM daily_domain_count WHERE day = ? AND device = ? AND domain_id = ?
                                 AND allowed = 0 AND blocked = 0 AND other = 0" day device domain-id]))))
@@ -163,13 +170,73 @@
                       WHERE minute >= ? AND minute < ?" from-minute to-minute]
                  as-maps))
 
+(defn- bar-index
+  "[sql params]: the bar of window `w` that time `x` (an SQL expression in
+  epoch seconds, inside the window) falls in: uniform bars of `:bucket`
+  seconds from `:from`, or the bars between `:edges` (epoch seconds, the
+  first bar's start to the last one's end) when given."
+  [x {:keys [from bucket edges]}]
+  (if edges
+    (let [inner (subvec (vec edges) 1 (dec (count edges)))]
+      [(str "CASE " (str/join " " (repeat (count inner) (str "WHEN " x " < ? THEN ?"))) " ELSE ? END")
+       (conj (into [] (comp (map-indexed (fn [i e] [e i])) cat) inner) (count inner))])
+    [(str "CAST((" x " - ?) / ? AS INTEGER)") [from bucket]]))
+
+(defn- whole-hours?
+  "Whether every boundary of window `w` falls on a whole hour, so its bars
+  can be summed from `hour_count`."
+  [{:keys [from to bucket edges]}]
+  (let [hour? #(zero? (mod (long %) 3600))]
+    (and (hour? from) (hour? to) (if edges (every? hour? edges) (hour? bucket)))))
+
+(defn bar-counts
+  "Rows {:device :bar :allowed :blocked :other}: each device's lookups per
+  bar of window `w` {:from :to :bucket :edges} (epoch seconds, whole
+  minutes; see `bar-index`), bars without any left out. Summed in SQL, from
+  the hourly rollup when the bars are whole hours, so a month is read as
+  hours, never as minutes."
+  [ds {:keys [from to] :as w}]
+  (let [[table unit size] (if (whole-hours? w) ["hour_count" "hour" 3600] ["minute_count" "minute" 60])
+        [bar ps] (bar-index (str unit " * " size) w)]
+    (jdbc/execute! ds (into [(str "SELECT device, " bar " AS bar, SUM(allowed) AS allowed,
+                                          SUM(blocked) AS blocked, SUM(other) AS other
+                                   FROM " table " WHERE " unit " >= ? AND " unit " < ?
+                                   GROUP BY device, bar")]
+                            (concat ps [(quot from size) (quot (+ to size -1) size)]))
+                   as-maps)))
+
 (defn device-totals
-  "{device total-requests} for minutes in [from-minute, to-minute)."
-  [ds from-minute to-minute]
-  (->> (jdbc/execute! ds ["SELECT device, SUM(allowed + blocked + other) AS total FROM minute_count
-                           WHERE minute >= ? AND minute < ? GROUP BY device" from-minute to-minute]
-                      as-maps)
-       (into {} (map (juxt :device :total)))))
+  "{device lookups} in [from, to) (epoch seconds, whole minutes), from the
+  hourly rollup when both are whole hours."
+  [ds from to]
+  (let [[table unit size] (if (whole-hours? {:from from :to to :bucket 3600})
+                            ["hour_count" "hour" 3600]
+                            ["minute_count" "minute" 60])]
+    (->> (jdbc/execute! ds [(str "SELECT device, SUM(allowed + blocked + other) AS total FROM " table "
+                                  WHERE " unit " >= ? AND " unit " < ? GROUP BY device")
+                            (quot from size) (quot (+ to size -1) size)]
+                        as-maps)
+         (into {} (map (juxt :device :total))))))
+
+(defn minute-histogram
+  "Rows {:device :n :minutes :first_minute}: for each device and each number
+  `n` > 0 of lookups a minute in [from, to) had, how many minutes had it and
+  the first of them. What a device's busiest and usual minutes are read
+  from (`whiterose.device-series/histogram-stats`), at a few rows per device
+  whatever the window. The devices come from the hourly rollup, and each
+  one's minutes are read along the primary key, which a month of them makes
+  much faster than the minute index."
+  [ds from to]
+  (let [fm (quot from 60) tm (quot (+ to 59) 60)]
+    (jdbc/execute! ds ["WITH d AS MATERIALIZED (
+                          SELECT DISTINCT device FROM hour_count WHERE hour >= ? AND hour < ?)
+                        SELECT m.device, m.allowed + m.blocked + m.other AS n,
+                               COUNT(*) AS minutes, MIN(m.minute) AS first_minute
+                        FROM d CROSS JOIN minute_count m ON m.device = d.device AND m.minute >= ? AND m.minute < ?
+                        WHERE m.allowed + m.blocked + m.other > 0
+                        GROUP BY m.device, n"
+                       (quot fm 60) (quot (+ tm 59) 60) fm tm]
+                   as-maps)))
 
 (defn devices-ips
   "{device #{client-ip}} for the lookups in [from, to) still in the raw log."
@@ -178,29 +245,54 @@
                       as-maps)
        (reduce (fn [acc {:keys [device client_ip]}] (update acc device (fnil conj (sorted-set)) client_ip)) {})))
 
-(defn domain-counts
-  "The domains `device` looked up in [from, to), from the raw log:
-  {:blocked {:domains [{:domain :count}] :count n :requests n} :allowed {...}},
-  each list busiest first (ties by name) and cut to `limit`; `:count` and
-  `:requests` cover every domain, listed or not. Lookups with another verdict
-  are left out."
-  [ds device from to limit]
-  (let [rows (jdbc/execute! ds ["SELECT d.name AS domain, l.verdict, COUNT(*) AS n
-                                 FROM lookup l JOIN domain d ON d.id = l.domain_id
-                                 WHERE l.device = ? AND l.at >= ? AND l.at < ?
-                                   AND l.verdict IN ('allowed', 'blocked')
-                                 GROUP BY l.domain_id, l.verdict
-                                 ORDER BY n DESC, d.name"
-                                device from to]
-                           as-maps)
-        by   (group-by :verdict rows)]
+(defn domain-summary
+  "Rows {:domain :verdict :n} (a domain may repeat) as {:blocked {:domains
+  [{:domain :count}] :count n :requests n} :allowed {...}}: each list
+  busiest first (ties by name) and cut to `limit`; `:count` and `:requests`
+  cover every domain, listed or not. Other verdicts are left out. Pure."
+  [rows limit]
+  (let [by (->> rows
+                (reduce (fn [acc {:keys [domain verdict n]}] (update acc [verdict domain] (fnil + 0) n)) {})
+                (group-by (comp first key)))]
     (into {}
           (map (fn [k]
-                 (let [rs (get by (name k))]
-                   [k {:domains  (into [] (comp (take limit) (map (fn [r] {:domain (:domain r) :count (:n r)}))) rs)
+                 (let [rs (->> (get by (name k))
+                               (keep (fn [[[_ domain] n]] (when (pos? n) {:domain domain :count n})))
+                               (sort-by (juxt (comp - :count) :domain)))]
+                   [k {:domains  (into [] (take limit) rs)
                        :count    (count rs)
-                       :requests (reduce + 0 (map :n rs))}])))
+                       :requests (reduce + 0 (map :count rs))}])))
           [:blocked :allowed])))
+
+(defn domain-counts
+  "The domains `device` looked up (`domain-summary`, lists cut to `limit`):
+  in [from, to), from the raw log; or in the windows `spans` ([[from to]
+  ...]) from the raw log plus on `days` (ISO dates) from the daily counts,
+  kept forever (`whiterose.view-range/split-days`)."
+  ([ds device from to limit] (domain-counts ds device {:spans [[from to]] :days []} limit))
+  ([ds device {:keys [spans days]} limit]
+   (domain-summary
+    (concat
+     (mapcat (fn [[from to]]
+               (jdbc/execute! ds ["SELECT d.name AS domain, l.verdict, COUNT(*) AS n
+                                   FROM lookup l JOIN domain d ON d.id = l.domain_id
+                                   WHERE l.device = ? AND l.at >= ? AND l.at < ?
+                                     AND l.verdict IN ('allowed', 'blocked')
+                                   GROUP BY l.domain_id, l.verdict"
+                                  device from to]
+                              as-maps))
+             spans)
+     (when (seq days)
+       (->> (jdbc/execute! ds (into [(str "SELECT d.name AS domain, SUM(c.allowed) AS allowed, SUM(c.blocked) AS blocked
+                                           FROM daily_domain_count c JOIN domain d ON d.id = c.domain_id
+                                           WHERE c.day IN (" (placeholders (count days)) ") AND c.device = ?
+                                           GROUP BY c.domain_id")]
+                                    (concat days [device]))
+                           as-maps)
+            (mapcat (fn [{:keys [domain allowed blocked]}]
+                      [{:domain domain :verdict "allowed" :n allowed}
+                       {:domain domain :verdict "blocked" :n blocked}])))))
+    limit)))
 
 (defn first-domains
   "The domains each device looked up for the first time on a day in
@@ -290,20 +382,34 @@
     ["SELECT id FROM domain WHERE name = ?" [domain]]
     ["SELECT domain_id FROM domain_company WHERE company = ?" [company]]))
 
-(defn target-minute-counts
-  "Rows {:device :minute :allowed :blocked :other} of `target`'s lookups in
-  [from, to), from the raw log (indexed by domain), one per device and
-  minute: the shape of `minute-counts`."
-  [ds target from to]
-  (let [[ids ps] (target-ids target)]
-    (jdbc/execute! ds (into [(str "SELECT device, CAST(at / 60 AS INTEGER) AS minute,
+(defn target-bar-counts
+  "Rows {:device :bar :allowed :blocked :other} of `target`'s lookups in
+  window `w` {:from :to :bucket :edges}, from the raw log (indexed by
+  domain): the shape of `bar-counts`."
+  [ds target {:keys [from to] :as w}]
+  (let [[ids ps]  (target-ids target)
+        [bar bps] (bar-index "at" w)]
+    (jdbc/execute! ds (into [(str "SELECT device, " bar " AS bar,
                                           SUM(verdict = 'allowed') AS allowed,
                                           SUM(verdict = 'blocked') AS blocked,
                                           SUM(verdict = 'other') AS other
                                    FROM lookup
                                    WHERE domain_id IN (" ids ") AND at >= ? AND at < ?
-                                   GROUP BY device, minute")]
-                             (concat ps [from to]))
+                                   GROUP BY device, bar")]
+                            (concat bps ps [from to]))
+                   as-maps)))
+
+(defn target-minute-histogram
+  "`minute-histogram` of `target`'s lookups in [from, to), from the raw log."
+  [ds target from to]
+  (let [[ids ps] (target-ids target)]
+    (jdbc/execute! ds (into [(str "SELECT device, n, COUNT(*) AS minutes, MIN(minute) AS first_minute
+                                   FROM (SELECT device, CAST(at / 60 AS INTEGER) AS minute, COUNT(*) AS n
+                                         FROM lookup
+                                         WHERE domain_id IN (" ids ") AND at >= ? AND at < ?
+                                         GROUP BY device, minute)
+                                   GROUP BY device, n")]
+                            (concat ps [from to]))
                    as-maps)))
 
 (defn target-device-totals

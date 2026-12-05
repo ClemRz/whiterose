@@ -60,19 +60,26 @@
 (defn- breakdown
   "The open device of view `v`: its domains and home-network lookups in the
   selected bar (or the whole window), what it did there for the first time,
-  and since when the raw log is complete (older lookups were pruned)."
+  and since when the raw log is complete (older lookups were pruned). The
+  window's whole days list their domains from the daily counts, kept
+  forever; only the hours around them come from the raw log, so `:lost?`
+  when some of those are older than it."
   [ds zone {:keys [open from to sel]} view-keys records]
   (when open
-    (let [[f t] (or sel [from to])
-          es    (labeled-edges ds f t view-keys)]
+    (let [[f t]    (or sel [from to])
+          es       (labeled-edges ds f t view-keys)
+          split    (vr/split-days zone f t)
+          log-from (lookups/oldest-at ds)]
       {:key          open
        :from         f
        :to           t
-       :domains      (lookups/domain-counts ds open f t domain-list-limit)
+       :domains      (lookups/domain-counts ds open split domain-list-limit)
        :firsts       (first-seen/for-device ds zone open f t records)
        :looked-up    (filterv #(= open (:from %)) es)
        :looked-up-by (filterv #(= open (:to %)) es)
-       :log-from     (lookups/oldest-at ds)})))
+       :log-from     log-from
+       :daily?       (boolean (seq (:days split)))
+       :lost?        (boolean (and log-from (some (fn [[a _]] (< a log-from)) (:spans split))))})))
 
 (defn- with-tags
   "`devices` with their `:tags`."

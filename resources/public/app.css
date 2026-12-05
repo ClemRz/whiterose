@@ -158,6 +158,14 @@ input[type="search"] { width: 240px; max-width: 100%; }
 .seg button { border-radius: 0; }
 .seg button:first-child { border-radius: 2px 0 0 2px; }
 .seg button:last-child { border-radius: 0 2px 2px 0; margin-left: -1px; }
+/* Day, Week, Month: links in a segmented group, borders overlapping by 1px;
+   the hovered or current one is lifted so its ink border shows whole. */
+.seg .btn { border-radius: 0; }
+.seg .btn:first-child { border-radius: 2px 0 0 2px; }
+.seg .btn:last-child { border-radius: 0 2px 2px 0; }
+.seg .btn + .btn { margin-left: -1px; }
+.seg .btn:hover, .seg .btn[aria-current="true"] { position: relative; z-index: 1; }
+.ranges { margin-right: 10px; }
 
 /* ----------------------------------------------------------------- toolbar */
 
@@ -421,6 +429,7 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
   .controls button { padding: 0 8px; }
   .toolbar { gap: 4px 10px; padding: 6px var(--page-pad); }
   .when { gap: 4px; }
+  .ranges { margin-right: 4px; }
   .range { flex-basis: 100%; margin-left: 0; }
   .legend { flex-wrap: nowrap; font-size: 12px; gap: 10px; }
   .tagbar { flex-wrap: wrap; gap: 4px 8px; padding: 4px 0; }

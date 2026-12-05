@@ -89,17 +89,19 @@ function onKey(e) {
     const t = e.key === 'ArrowDown' ? all[0] : all[all.length - 1];
     if (t) { e.preventDefault(); t.focus(); }
   }
-  else if (e.key === 'ArrowLeft') follow('a[aria-label="Previous day"]');
-  else if (e.key === 'ArrowRight') follow('a[aria-label="Next day"]');
+  // Previous / next day, week or month, whichever the view shows.
+  else if (e.key === 'ArrowLeft') follow('a[aria-label^="Previous "]');
+  else if (e.key === 'ArrowRight') follow('a[aria-label^="Next "]');
   // Escape collapses the open domains (dropping any selected bar); only - zooms out.
   else if (e.key === 'Escape') follow('.row.open a.toggle');
   else if (e.key === '-') follow('a[title^="Zoom out"]');
 }
 
-/** True when the view is the rolling last 24 h: no day, no moved range, no zoom. */
+/** True when the view is the rolling last 24 h: no day, no moved range, no zoom, no week or month
+ *  (the current week or month is not refetched every minute: a month is heavy for the Pi). */
 function isLive() {
   const params = new URLSearchParams(window.location.search);
-  return !!document.getElementById('view') && !['day', 'base', 'from'].some(k => params.has(k));
+  return !!document.getElementById('view') && !['day', 'base', 'from', 'range'].some(k => params.has(k));
 }
 
 export function install() {

@@ -24,13 +24,39 @@
       (is (= [0 1] (mapv :total s)) "totals are for the zoomed window")
       (is (= [0 1] (mapv :allowed s))))))
 
-(deftest bucket-rows-sums-minutes-into-bars
-  (let [rows [{:device "a" :minute 1 :allowed 2 :blocked 1 :other 0}
-              {:device "a" :minute 2 :allowed 1 :blocked 0 :other 0}
-              {:device "a" :minute 3 :allowed 5 :blocked 0 :other 1}
-              {:device "b" :minute 9 :allowed 1 :blocked 0 :other 0}]]   ; outside the window
+(deftest a-week-and-a-month-read-their-bars-in-sql
+  (let [db    (test-db/fresh-ds)
+        zone  (ZoneId/of "UTC")
+        now   1796235000                                   ; Wed, Dec 2 2026
+        lk    (fn [id at device verdict] {:id id :at (double at) :client-ip "10.0.0.1" :device device
+                                          :domain "x.example" :qtype "A" :status "FORWARDED" :verdict verdict})
+        week  (vr/view {"range" "week" "day" "2026-11-18"} zone now)
+        from  (:from week)]
+    ;; Monday 00:00 three lookups in a minute, Tuesday 10:30 one blocked; another device on Sunday 23:59.
+    (lookups/insert! db zone [(lk 1 (+ from 1) "busy" :allowed) (lk 2 (+ from 2) "busy" :allowed)
+                              (lk 3 (+ from 3) "busy" :allowed) (lk 4 (+ from 86400 37800) "busy" :blocked)
+                              (lk 5 (+ from (* 7 86400) -1) "late" :allowed)
+                              (lk 6 (+ from (* 7 86400)) "next-week" :allowed)])
+    (let [s (ds/series db week)
+          busy (first s)]
+      (is (= ["busy" "late"] (mapv :key s)) "the week's devices only")
+      (is (= 168 (count (:counts busy))))
+      (is (= [3 1] [(nth (:counts busy) 0) (nth (:counts busy) 34)]) "Monday 00:00 and Tuesday 10:00 hours")
+      (is (= 1 (get-in busy [:bars :blocked 34])))
+      (is (= {:peak 3 :peak-at from :busy 2 :p90 3} (:minutes busy)) "its minutes, not its hours")
+      (is (= 1 (peek (:counts (second s))))))
+    (let [s (ds/series db (vr/view {"range" "month" "day" "2026-11-18"} zone now))]
+      (is (= 30 (count (:counts (first s)))))
+      (is (= [3 1] (take 2 (drop 15 (:counts (first s))))) "Nov 16 and 17"))))
+
+(deftest bucket-rows-lays-bar-counts-out-by-verdict
+  (let [rows [{:device "a" :bar 0 :allowed 3 :blocked 1 :other 0}
+              {:device "a" :bar 1 :allowed 5 :blocked 0 :other 1}
+              {:device "b" :bar 2 :allowed 1 :blocked 0 :other 0}     ; outside the window
+              {:device "c" :bar -1 :allowed 1 :blocked 0 :other 0}]]  ; before it
     (is (= {"a" {:blocked [1 0] :allowed [3 5] :other [0 1]}}
-           (ds/bucket-rows rows {:from 60 :bucket 120 :bars 2})))))
+           (ds/bucket-rows rows {:bars 2})))
+    (is (= {} (ds/bucket-rows [] {:bars 2})))))
 
 (deftest totals-of-a-device
   (is (= {:counts [4 6] :peak 6 :total 10 :blocked 1 :allowed 8 :other 1}
@@ -72,13 +98,18 @@
     (is (ds/matches-query? "apple" d))
     (is (not (ds/matches-query? "android" d)))))
 
-(deftest minute-stats-find-the-busiest-and-the-usual-minute
-  (is (= {"a" {:peak 9 :peak-at 120 :busy 4 :p90 9}
-          "b" {:peak 0 :peak-at 300 :busy 0 :p90 0}}
-         (ds/minute-stats [{:device "a" :minute 1 :allowed 2 :blocked 1 :other 0}
-                           {:device "a" :minute 2 :allowed 8 :blocked 1 :other 0}
-                           {:device "a" :minute 3 :allowed 1 :blocked 0 :other 0}
-                           {:device "a" :minute 4 :allowed 9 :blocked 0 :other 0}
-                           {:device "b" :minute 5 :allowed 0 :blocked 0 :other 0}])))
-  (is (= 9 (:p90 (get (ds/minute-stats (for [m (range 10)] {:device "a" :minute m :allowed (inc m)})) "a")))
-      "nearest rank: the 9th of 10"))
+(deftest histogram-stats-find-the-busiest-and-the-usual-minute
+  ;; "a": minutes of 3 (minute 1), 9 (minutes 2 and 4) and 1 (minute 3) lookups.
+  (is (= {"a" {:peak 9 :peak-at 120 :busy 4 :p90 9}}
+         (ds/histogram-stats [{:device "a" :n 3 :minutes 1 :first_minute 1}
+                              {:device "a" :n 9 :minutes 2 :first_minute 2}
+                              {:device "a" :n 1 :minutes 1 :first_minute 3}
+                              {:device "b" :n 0 :minutes 4 :first_minute 5}]))
+      "the earliest busiest minute; a device with no busy minute is idle")
+  (is (= 9 (:p90 (get (ds/histogram-stats (for [n (range 1 11)] {:device "a" :n n :minutes 1 :first_minute n})) "a")))
+      "nearest rank: the 9th of 10")
+  (is (= 2 (:p90 (get (ds/histogram-stats [{:device "a" :n 1 :minutes 5 :first_minute 0}
+                                           {:device "a" :n 2 :minutes 4 :first_minute 9}
+                                           {:device "a" :n 50 :minutes 1 :first_minute 7}]) "a")))
+      "ranks run through each count's minutes")
+  (is (= {} (ds/histogram-stats [])) "nothing in the window"))

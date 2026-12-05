@@ -78,7 +78,7 @@
 
 (defn for-view
   "The pivot of view `v`, or nil without one: {:target :name :known? :counts
-  {:rows :base-totals} :daily {device n} :reach {device ...} :log-from}.
+  {:rows :histogram :base-totals} :daily {device n} :reach {device ...} :log-from}.
   `:counts` feed `whiterose.device-series/series`; `:daily` are the lookups
   on days of the base window only the daily counts hold (`pruned-days`);
   `:name` is the domain, or the company's TrackerDB name (its id when
@@ -98,7 +98,8 @@
       {:target   t
        :name     (or (:domain t) company (:company t))
        :known?   (boolean (or (:domain t) company))
-       :counts   {:rows        (lookups/target-minute-counts ds t from to)
+       :counts   {:rows        (lookups/target-bar-counts ds t v)
+                  :histogram   (lookups/target-minute-histogram ds t from to)
                   :base-totals (merge-with max raw daily)}
        :daily    daily
        :reach    (reach zone spans (edge :first-day :first) (edge :last-day :last) lookups-from)

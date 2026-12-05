@@ -242,7 +242,7 @@
     (let [now  (quot (System/currentTimeMillis) 1000)
           zoom (body {"from" (str (- now 3600)) "to" (str now)})]
       (is (str/includes? zoom "class=\"btn within\"") "zoomed inside the last 24 h: outlined, not pressed")
-      (is (not (str/includes? zoom "aria-current=\"true\""))))))
+      (is (not (re-find #"<a [^>]*aria-current=\"true\"[^>]*>Last 24 h<" zoom))))))
 
 (deftest the-view-carries-the-latest-end-a-drag-may-reach
   (seed!)
@@ -509,3 +509,60 @@
       (is (re-find #"data-covered-from=\"(\d+)\"" b))
       (is (< (- now 86400) (parse-long (second (re-find #"data-covered-from=\"(\d+)\"" b))))
           "the hatch reaches the raw log's start"))))
+
+(deftest a-week-and-a-month-are-ranges-of-the-toolbar
+  (seed!)
+  (let [body #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))
+        day  (body {})
+        week (body {"range" "week"})
+        month (body {"range" "month"})]
+    (is (re-find #"<div aria-label=\"Range\" class=\"seg ranges\" role=\"group\"><a aria-current=\"true\" class=\"btn\" data-nav=\"\" href=\"/\" title=\"[^\"]+\">Day</a><a class=\"btn\" data-nav=\"\" href=\"/\?range=week\" title=\"[^\"]+\">Week</a><a class=\"btn\" data-nav=\"\" href=\"/\?range=month\" title=\"[^\"]+\">Month</a></div>" day)
+        "links, the current range pressed")
+    (is (str/includes? day "data-pan-step=\"60\""))
+    (is (re-find #"<a aria-current=\"true\" class=\"btn\" data-nav=\"\" href=\"/\?range=week\"[^>]*>Week</a>" week))
+    (is (str/includes? week "aria-label=\"Previous week\""))
+    (is (str/includes? week "<span aria-disabled=\"true\" aria-label=\"Next week\" class=\"btn disabled\">") "no week after this one")
+    (is (str/includes? week "data-bucket=\"3600\""))
+    (is (str/includes? week "data-pan-step=\"3600\""))
+    (is (not (str/includes? week "data-edges")))
+    (is (str/includes? week "<input name=\"range\" type=\"hidden\" value=\"week\" />") "the day picker keeps the range")
+    (is (not (re-find #"class=\"btn on\"[^>]*>Last 24 h<" week)) "not the last 24 h")
+    (is (str/includes? week "<wr-chart"))
+    (is (str/includes? month "aria-label=\"Previous month\""))
+    (is (re-find #"data-edges=\"\d+(,\d+){27,31}\"" month) "a month's days")
+    (is (re-find #"<span class=\"range\">[A-Z][a-z]+ \d{4}</span>" month) "named as a month")))
+
+(deftest a-month-lists-old-days-from-the-daily-counts
+  (seed!)
+  (let [now  (quot (System/currentTimeMillis) 1000)
+        old  (- now (* 3 86400))
+        ld   (java.time.LocalDate/ofInstant (java.time.Instant/ofEpochSecond old) zone)
+        [d0 d1] [(.toEpochSecond (.atStartOfDay ld zone)) (.toEpochSecond (.atStartOfDay (.plusDays ld 1) zone))]
+        body #(:body ((handlers/page (deps)) {:query-params (merge {"range" "month" "day" (str ld) "open" mac} %)
+                                              :csp-nonce "n"}))]
+    (state/put! *ds* :fetched-from (- now (* 5 86400)))
+    (lookups/insert! *ds* zone [{:id 96 :at (double old) :client-ip "192.168.68.102" :device mac
+                                 :domain "old.example" :qtype "A" :status "FORWARDED" :verdict :allowed}])
+    (lookups/prune! *ds* (- now 86400))
+    (let [b (body {})]
+      (is (re-find #">old.example</a>(<span class=\"new\"[^>]*>new</span>)?<span class=\"n\">1</span>" b)
+          "the whole month: pruned days from their daily counts")
+      (is (not (str/includes? b "no longer listed"))))
+    (let [b (body {"sel" (str d0 "-" d1)})]
+      (is (re-find #">old.example</a>(<span class=\"new\"[^>]*>new</span>)?<span class=\"n\">1</span>" b) "its day's bar")
+      (is (str/includes? b (str "Bar " (.format (java.time.format.DateTimeFormatter/ofPattern "MMM d") ld) " only"))
+          "a whole-day bar is named by its day"))
+    (let [h (* 3600 (quot old 3600))
+          b (body {"sel" (str h "-" (+ h 3600))})]
+      (when (<= d0 h (- d1 3600))
+        (is (not (re-find #">old.example</a>(<span class=\"new\"[^>]*>new</span>)?<span class=\"n\">" b))
+            "an hour of it: the raw log no longer has it")
+        (is (re-find #"lookups before [A-Z][a-z]{2} \d+ \d\d:\d\d are no longer listed" b))
+        (is (str/includes? b " (1 h) only"))))))
+
+(deftest a-pivot-over-a-week
+  (seed!)
+  (let [b (:body ((handlers/page (deps)) {:query-params {"range" "week" "domain" "a.example"} :csp-nonce "n"}))]
+    (is (str/includes? b "Devices that looked up <span class=\"target\">a.example</span>"))
+    (is (str/includes? b "MacBook &lt;Pro&gt;: 1 lookup"))
+    (is (str/includes? b "href=\"/?range=month&amp;domain=a.example\"") "switching range keeps the pivot")))

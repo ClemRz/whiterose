@@ -87,7 +87,7 @@ document.getElementById('fetch-now')?.addEventListener('click', e => fetchNow(e.
 // redraw when the time axis changes.
 new MutationObserver(applyFilter).observe(document.querySelector('main'), {
   childList: true, subtree: true,
-  attributes: true, attributeFilter: ['data-from', 'data-to', 'data-ticks', 'data-bucket', 'data-sel-from', 'data-sel-to'],
+  attributes: true, attributeFilter: ['data-from', 'data-to', 'data-ticks', 'data-bucket', 'data-edges', 'data-sel-from', 'data-sel-to'],
 });
 
 applyScale(readPref(SCALE_KEY) === 'shared' ? 'shared' : 'own');

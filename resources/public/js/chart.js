@@ -8,6 +8,9 @@
 // The time axis comes from the enclosing #view: data-from, data-to,
 // data-bucket (seconds per bar), data-ticks (JSON [{at, label}] computed by
 // the server in the configured zone), data-zone, data-covered-from/until.
+// A month's bars are its local days: data-edges lists their bounds (epoch
+// seconds, bars + 1 of them), so a daylight-saving day is a 23- or 25-hour
+// bar, drawn that wide, and selections and zooms snap to its midnights.
 // The canvas lives in a shadow root, so Datastar morphing #view never
 // touches it; attribute changes trigger a redraw. Colours are the page's
 // tokens (--ink, --rule, --allowed, --pen, ...), read once per frame.
@@ -89,6 +92,8 @@ function windowFrom(d, base = {}) {
     latest: num(d.latest, base.latest ?? null),
     baseFrom: num(d.baseFrom, base.baseFrom ?? null), baseTo: num(d.baseTo, base.baseTo ?? null),
     panBase: d.panBase || base.panBase || '?',
+    panStep: num(d.panStep, base.panStep ?? 60),
+    edges: d.edges ? d.edges.split(',').map(Number) : (base.edges ?? null),
   };
 }
 
@@ -133,9 +138,9 @@ export function parsePicks(raw) {
 }
 
 /** `text` cut to fit `width` with "…": [text, its width]. A trailing
- *  " · HH:MM" is kept whole, so a cut label still says when. */
+ *  " · HH:MM" (or " · Dec 2 HH:MM") is kept whole, so a cut label still says when. */
 function truncate(g, text, width) {
-  const m = text.match(/^(.*?)( · \d{1,2}:\d{2})$/);
+  const m = text.match(/^(.*?)( · (?:\S+ \d{1,2} )?\d{1,2}:\d{2})$/);
   const head = m ? m[1] : text, tail = m ? m[2] : '';
   let lo = 0, hi = head.length;
   while (lo < hi) {
@@ -209,21 +214,38 @@ function formats(zone) {
       [zone]: {
         dt: new Intl.DateTimeFormat(undefined, {timeZone: zone, weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'}),
         hm: new Intl.DateTimeFormat(undefined, {timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23'}),
+        whm: new Intl.DateTimeFormat(undefined, {timeZone: zone, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'}),
+        day: new Intl.DateTimeFormat(undefined, {timeZone: zone, weekday: 'short', month: 'short', day: 'numeric'}),
       },
     };
   }
   return timeFormats[zone];
 }
+const DAY = 86400;
+const dateOf = t => new Date(t * 1000);
+/** "Mon, Nov 30", or "Mon, Nov 30 – Wed, Dec 2", when [t, t + span) is whole local days; else null. */
+function fmtDays(f, t, span) {
+  if (span < DAY - 3600 || f.hm.format(dateOf(t)) !== '00:00' || f.hm.format(dateOf(t + span)) !== '00:00') return null;
+  return span <= DAY + 3600 ? f.day.format(dateOf(t)) : `${f.day.format(dateOf(t))} – ${f.day.format(dateOf(t + span - 1))}`;
+}
 function fmtWhen(zone, t, span) {
   const f = formats(zone);
-  const start = f.dt.format(new Date(t * 1000));
-  return span <= 60 ? start : `${start}–${f.hm.format(new Date((t + span) * 1000))}`;
+  const days = fmtDays(f, t, span);
+  if (days) return days;
+  const start = f.dt.format(dateOf(t));
+  if (span <= 60) return start;
+  return span > DAY ? `${start} – ${f.dt.format(dateOf(t + span))}` : `${start}–${f.hm.format(dateOf(t + span))}`;
 }
-function fmtHM(zone, t, span) {
+/** The time of [t, t + span) on the axis and for screen readers; `dated` (a view longer than a day) adds the weekday. */
+function fmtHM(zone, t, span, dated = false) {
   const f = formats(zone);
-  const start = f.hm.format(new Date(t * 1000));
-  return span <= 60 ? start : `${start}–${f.hm.format(new Date((t + span) * 1000))}`;
+  const days = fmtDays(f, t, span);
+  if (days) return days;
+  const start = (dated ? f.whm : f.hm).format(dateOf(t));
+  return span <= 60 ? start : `${start}–${f.hm.format(dateOf(t + span))}`;
 }
+/** Whether `view` spans more than a day (25 hours, a daylight-saving day). */
+const longView = view => view.to - view.from > DAY + 3600;
 
 /**
  * Slides every trace and the axis `px` CSS pixels sideways (0 puts them back).
@@ -393,30 +415,53 @@ class WrChart extends HTMLElement {
     if (!w || !h) { this.geom = null; this.colPeak = 0; return; }
     const pw = w - PAD.l - PAD.r, ph = h - PAD.t - PAD.b;
     const n = this.counts.length || 1, bw = pw / n;
-    const k = Math.max(1, Math.ceil(MIN_COL_DEVICE_PX / (bw * dpr)));
+    // A month's days are few: never shared, each drawn between its midnights.
+    const edges = view.edges && view.edges.length === n + 1 ? view.edges : null;
+    const k = edges ? 1 : Math.max(1, Math.ceil(MIN_COL_DEVICE_PX / (bw * dpr)));
     this.cols = k === 1 ? {...this.series, counts: this.counts, busiest: this.counts}
       : aggregate(this.series, this.counts, k);
     // The busiest bar does not depend on k, so the y maximum is the same at every width.
     this.colPeak = this.counts.length ? Math.max(...this.counts) : this.peak;
-    this.geom = {dpr, w, h, pw, ph, n, bw, k, units: Math.max(1, Math.ceil(n / k)), view};
+    this.geom = {dpr, w, h, pw, ph, n, bw, k, units: Math.max(1, Math.ceil(n / k)), view, edges};
+  }
+
+  /** The start of bar i (0..n; n is the end of the last), in epoch seconds. */
+  barT(i) {
+    const {n, view, edges} = this.geom;
+    return edges ? edges[Math.min(n, i)] : Math.min(view.to, view.from + i * view.bucket);
+  }
+
+  /** The left edge of bar i (0..n), in CSS pixels. */
+  barX(i) {
+    const {n, bw, pw, view, edges} = this.geom;
+    return edges ? PAD.l + ((edges[Math.min(n, i)] - view.from) / (view.to - view.from)) * pw
+      : PAD.l + Math.min(n, i) * bw;
+  }
+
+  /** The bar holding time `t`. */
+  barAt(t) {
+    const {n, view, edges} = this.geom;
+    let i;
+    if (edges) { i = 0; while (i < n - 1 && edges[i + 1] <= t) i++; }
+    else i = Math.floor((t - view.from) / view.bucket);
+    return Math.min(n - 1, Math.max(0, i));
   }
 
   /** [t0, t1) of units u0..u1 (inclusive). */
   spanOf(u0, u1 = u0) {
-    const {k, view} = this.geom;
-    const t0 = view.from + Math.min(u0, u1) * k * view.bucket;
-    const t1 = Math.min(view.to, view.from + (Math.max(u0, u1) + 1) * k * view.bucket);
-    return {t0, t1};
+    const {k} = this.geom;
+    return {t0: this.barT(Math.min(u0, u1) * k), t1: this.barT((Math.max(u0, u1) + 1) * k)};
   }
 
   unitAt(px) {
-    const {pw, n, k, units} = this.geom;
+    const {pw, n, k, units, edges} = this.geom;
+    if (edges) return this.barAt(this.timeAt(px));
     return Math.min(units - 1, Math.max(0, Math.floor(((px - PAD.l) / pw) * n / k)));
   }
 
   unitCenter(u) {
-    const {n, k, bw} = this.geom;
-    return PAD.l + ((u * k + Math.min(n, (u + 1) * k)) / 2) * bw;
+    const {k} = this.geom;
+    return (this.barX(u * k) + this.barX((u + 1) * k)) / 2;
   }
 
   /** Summed counts of units u0..u1 (inclusive), their busiest bar, and how many bars they span. */
@@ -432,11 +477,12 @@ class WrChart extends HTMLElement {
     return s;
   }
 
-  /** "busiest minute 165" for a span of several bars, or '' for one bar. */
+  /** "busiest minute 165" (or hour, or day) for a span of several bars, or '' for one bar. */
   busiestText(s) {
     if (s.bars <= 1) return '';
-    const bucket = this.geom.view.bucket;
-    return `busiest ${bucket === 60 ? 'minute' : 'bar'} ${fmtNum(s.busiest)}`;
+    const {view: {bucket}, edges} = this.geom;
+    const unit = edges ? 'day' : bucket === 60 ? 'minute' : bucket === 3600 ? 'hour' : 'bar';
+    return `busiest ${unit} ${fmtNum(s.busiest)}`;
   }
 
   /** Picks whose time falls in [t0, t1). */
@@ -512,7 +558,7 @@ class WrChart extends HTMLElement {
     // non-zero segment keeps at least one device pixel. Wide bars get a gap.
     const colors = SEGMENTS.map(seg => pal[seg.color]);
     const baseD = Math.round(base * dpr), phd = ph * dpr;
-    const edge = u => Math.round((PAD.l + Math.min(n, u * k) * bw) * dpr);
+    const edge = u => Math.round(this.barX(u * k) * dpr);
     const gapD = k === 1 ? Math.round((bw >= 8 ? 2 : bw >= 4 ? 1 : 0) * dpr) : 0;
     const {counts, busiest} = this.cols;
     const tops = new Array(units).fill(baseD);
@@ -621,7 +667,8 @@ class WrChart extends HTMLElement {
     g.textAlign = 'left';
     const taken = marks.labels;
     for (const p of picks) {
-      const u = Math.min(this.geom.units - 1, Math.max(0, Math.floor((p.t - view.from) / (this.geom.k * view.bucket))));
+      const u = this.geom.edges ? this.barAt(p.t)
+        : Math.min(this.geom.units - 1, Math.max(0, Math.floor((p.t - view.from) / (this.geom.k * view.bucket))));
       const cx = this.unitCenter(u);
       const tx = Math.round(cx * dpr) + 0.5;
       const bottom = Math.max(1, Math.round(barTop(u) * dpr));
@@ -679,8 +726,9 @@ class WrChart extends HTMLElement {
    * when it leads nowhere, `px` is how far the traces slide meanwhile.
    * Dragging right shows earlier times. The range (`baseFrom`..`baseTo`) and
    * the window inside it move together by the dragged time, in whole
-   * minutes: never past now (`latest`), nor further back than the history
-   * (when the range starts after it).
+   * minutes (hours in a week, days in a month: `panStep`): never past now
+   * (`latest`), nor further back than the history (when the range starts
+   * after it).
    */
   panTo(dx) {
     const {pw, view} = this.geom;
@@ -690,8 +738,9 @@ class WrChart extends HTMLElement {
     const hi = view.latest === null ? Infinity : Math.max(b1, view.latest) - b1;
     const clamp = d => Math.min(hi, Math.max(lo, d));
     const raw = -dx / pw * span;
-    const d = clamp(Math.round(raw / 60) * 60);
-    // The traces follow the pointer exactly; only the new range is whole minutes.
+    const step = view.panStep || 60;
+    const d = clamp(Math.round(raw / step) * step);
+    // The traces follow the pointer exactly; only the new range is whole steps.
     const px = -clamp(raw) / span * pw;
     const label = fmtWhen(view.zone, view.from + d, span);
     if (d === 0) {
@@ -764,9 +813,11 @@ class WrChart extends HTMLElement {
         go();
         return;
       }
-      const {view} = this.geom;
-      const f = Math.floor(Math.min(d.t0, d.t1) / view.bucket) * view.bucket;
-      const t = Math.ceil(Math.max(d.t0, d.t1) / view.bucket) * view.bucket;
+      const {view, edges} = this.geom;
+      const lo = Math.min(d.t0, d.t1), hi = Math.max(d.t0, d.t1);
+      // Out to whole bars: a month's local days, else whole buckets.
+      const f = edges ? this.barT(this.barAt(lo)) : Math.floor(lo / view.bucket) * view.bucket;
+      const t = edges ? this.barT(this.barAt(hi) + 1) : Math.ceil(hi / view.bucket) * view.bucket;
       shared.hover = null; hideTip();
       navigate(`${view.zoomBase}from=${f}&to=${t}`);
     });
@@ -830,7 +881,7 @@ class WrChart extends HTMLElement {
             this.tipHtml(a, b, ranged ? 'Enter to zoom in · Shift+↓ for its domains' : 'Enter or Shift+↓ for its domains · Shift+←/→ select a range'));
     const picks = this.picksIn(t0, t1).map(p => `. Pick: ${p.label}`).join('');
     const busiest = this.busiestText(s);
-    this.live.textContent = `${fmtHM(view.zone, t0, t1 - t0)} · ${plural(s.total, 'lookup')}, ${fmtNum(s.blocked)} blocked`
+    this.live.textContent = `${fmtHM(view.zone, t0, t1 - t0, longView(view))} · ${plural(s.total, 'lookup')}, ${fmtNum(s.blocked)} blocked`
       + (busiest ? ` · ${busiest}` : '') + picks + (ranged ? '. Enter to zoom in.' : '');
     redrawAll();
   }
@@ -976,7 +1027,7 @@ class WrAxis extends HTMLElement {
     let mark = null;
     if (shared.hover && view.zone && !dragging()) {
       const {t0, t1} = shared.hover;
-      const label = fmtHM(view.zone, t0, t1 - t0);
+      const label = fmtHM(view.zone, t0, t1 - t0, longView(view));
       const tw = g.measureText(label).width;
       const cx = Math.min(Math.max(x((t0 + t1) / 2), PAD.l + tw / 2 + 3), PAD.l + pw - tw / 2 - 3);
       mark = {cx, tw, label, hx: x((t0 + t1) / 2)};

@@ -21,7 +21,8 @@ history so you can go back to any day and zoom in on any minute.
   Deco, or unknown when the Deco was not read.
 - Tags from the Deco on each device (Wi-Fi network, parental-control group,
   the Deco unit it is connected to, Device Isolation); click one to filter.
-- Move day by day, or watch the rolling last 24 hours.
+- Move day by day, or watch the rolling last 24 hours; or step back to see a
+  week (hourly bars) or a month (daily bars) of the kept history.
 - Drag across any chart to zoom all of them; Back and Forward work, and every
   view has its own URL.
 - Runs on the Raspberry Pi that runs Pi-hole (tested for a 1 GB Pi 4).
@@ -52,6 +53,7 @@ domains) for a configurable number of days.
 | `device_name` | device ↔ nickname intervals (user names win over Deco names) |
 | `device_attr` | device ↔ Wi-Fi network, group, Deco unit intervals |
 | `minute_count` | requests per device per minute (allowed / blocked / other), kept forever |
+| `hour_count` | the same per hour, kept forever: what week and month views read |
 | `daily_domain_count` | requests per device per domain per day, kept forever |
 | `tracker_*` | Ghostery's TrackerDB (domain → service, company, category), replaced monthly |
 | `domain_company` | each stored domain's TrackerDB company, rebuilt with each TrackerDB release |

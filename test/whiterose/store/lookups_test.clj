@@ -1,5 +1,5 @@
 (ns whiterose.store.lookups-test
-  (:require [clojure.test :refer [deftest is use-fixtures]]
+  (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]
             [whiterose.store.lookups :as lookups]
@@ -95,3 +95,90 @@
   (is (= {dev 7200} (lookups/last-lookup-at *ds* [dev "aa:bb:cc:dd:ee:ff"]))
       "the start of its last minute; a device with none is left out")
   (is (= {} (lookups/last-lookup-at *ds* []))))
+
+(defn- hours [] (q "SELECT device, hour, allowed, blocked, other FROM hour_count ORDER BY hour, device"))
+
+(deftest the-hourly-rollup-follows-the-minutes
+  (lookups/insert! *ds* zone [(lookup 1 60.0 "a.example" :allowed)
+                              (lookup 2 3599.0 "ads.example" :blocked)
+                              (lookup 3 3600.0 "a.example" :other)])
+  (is (= [{:device dev :hour 0 :allowed 1 :blocked 1 :other 0}
+          {:device dev :hour 1 :allowed 0 :blocked 0 :other 1}]
+         (hours)))
+  (lookups/insert! *ds* zone [(lookup 1 60.0 "a.example" :allowed)])
+  (is (= 1 (:allowed (first (hours)))) "re-reading adds nothing")
+  (testing "a re-attribution moves the hours too, and drops the emptied ones"
+    (lookups/reattribute! *ds* zone "192.168.68.102" 3000 4000 (fn [_ _] "phone"))
+    (is (= [{:device dev :hour 0 :allowed 1 :blocked 0 :other 0}
+            {:device "phone" :hour 0 :allowed 0 :blocked 1 :other 0}
+            {:device "phone" :hour 1 :allowed 0 :blocked 0 :other 1}]
+           (hours)))))
+
+(defn- spread!
+  "Lookups of `dev` over two days: one a minute for the first three minutes
+  of each hour (two at minute 2), blocked at minute 1."
+  []
+  (lookups/insert! *ds* zone
+                   (for [h (range 48) m (range 3) k (range (if (= 2 m) 2 1))
+                         :let [at (+ (* h 3600) (* m 60) k)]]
+                     (lookup (+ (* 1000 h) (* 10 m) k) (double at) "a.example" (if (= 1 m) :blocked :allowed)))))
+
+(deftest bars-are-summed-in-sql-from-hours-or-minutes
+  (spread!)
+  (testing "hourly bars come from the rollup"
+    (let [rows (lookups/bar-counts *ds* {:from 0 :to 86400 :bucket 3600})]
+      (is (= 24 (count rows)))
+      (is (= {:device dev :bar 5 :allowed 3 :blocked 1 :other 0} (first (filter #(= 5 (:bar %)) rows))))))
+  (testing "daily bars between edges"
+    (is (= #{{:device dev :bar 0 :allowed 72 :blocked 24 :other 0}
+             {:device dev :bar 1 :allowed 72 :blocked 24 :other 0}}
+           (set (lookups/bar-counts *ds* {:from 0 :to 172800 :bucket 86400 :edges [0 86400 172800]}))))
+    (is (= #{{:device dev :bar 0 :allowed 3 :blocked 1 :other 0}
+             {:device dev :bar 1 :allowed 141 :blocked 47 :other 0}}
+           (set (lookups/bar-counts *ds* {:from 0 :to 172800 :bucket 86400 :edges [0 3600 172800]})))
+        "edges need not be evenly spaced"))
+  (testing "bars that are not whole hours come from the minutes"
+    (is (= #{{:device dev :bar 0 :allowed 1 :blocked 1 :other 0}
+             {:device dev :bar 1 :allowed 2 :blocked 0 :other 0}}
+           (set (lookups/bar-counts *ds* {:from 0 :to 240 :bucket 120}))))
+    (is (= (lookups/bar-counts *ds* {:from 0 :to 7200 :bucket 3600})
+           (map #(update % :bar long) (lookups/bar-counts *ds* {:from 0 :to 7140 :bucket 3600})))
+        "the same sums either way"))
+  (testing "totals"
+    (is (= {dev 96} (lookups/device-totals *ds* 0 86400)) "from hours")
+    (is (= {dev 4} (lookups/device-totals *ds* 0 180)) "from minutes")
+    (is (= {} (lookups/device-totals *ds* 200000 300000)))))
+
+(deftest the-minute-histogram-counts-minutes-by-lookups
+  (spread!)
+  (is (= #{{:device dev :n 1 :minutes 4 :first_minute 0}
+           {:device dev :n 2 :minutes 2 :first_minute 2}}
+         (set (lookups/minute-histogram *ds* 0 7200)))
+      "two hours: four minutes of one lookup, two of two")
+  (is (= [] (lookups/minute-histogram *ds* 200000 300000))))
+
+(deftest domain-lists-read-whole-days-from-the-daily-counts
+  (lookups/insert! *ds* zone [(lookup 1 100.0 "a.example" :allowed)
+                              (lookup 2 200.0 "ads.example" :blocked)
+                              (lookup 3 86500.0 "a.example" :allowed)
+                              (lookup 4 172900.0 "b.example" :allowed)])
+  (lookups/prune! *ds* 86400)
+  (is (= {:allowed {:domains [{:domain "a.example" :count 2} {:domain "b.example" :count 1}] :count 2 :requests 3}
+          :blocked {:domains [{:domain "ads.example" :count 1}] :count 1 :requests 1}}
+         (lookups/domain-counts *ds* dev {:days ["1970-01-01"] :spans [[86400 180000]]} 10))
+      "a pruned day from its daily counts, the rest from the raw log")
+  (is (= {:allowed {:domains [{:domain "a.example" :count 1}] :count 1 :requests 1}
+          :blocked {:domains [] :count 0 :requests 0}}
+         (lookups/domain-counts *ds* dev 0 100000 10))
+      "the raw log alone has lost the first day"))
+
+(deftest a-domain-summary-merges-and-ranks
+  (is (= {:allowed {:domains [{:domain "b" :count 5}] :count 2 :requests 8}
+          :blocked {:domains [] :count 0 :requests 0}}
+         (lookups/domain-summary [{:domain "a" :verdict "allowed" :n 1}
+                                  {:domain "b" :verdict "allowed" :n 5}
+                                  {:domain "a" :verdict "allowed" :n 2}
+                                  {:domain "a" :verdict "blocked" :n 0}
+                                  {:domain "x" :verdict "other" :n 9}]
+                                 1))
+      "a domain's rows add up; zero counts and other verdicts are left out; ties by name"))

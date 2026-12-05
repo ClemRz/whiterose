@@ -47,9 +47,12 @@
   2)
 
 (def ^:private hm (DateTimeFormatter/ofPattern "HH:mm"))
+(def ^:private dated-hm (DateTimeFormatter/ofPattern "MMM d HH:mm"))
 
-(defn- clock [^ZoneId zone at]
-  (.format hm (ZonedDateTime/ofInstant (Instant/ofEpochSecond (long at)) zone)))
+(defn- clock
+  "\"10:50\", or with `dated?` (a window longer than a day) \"Dec 2 10:50\"."
+  [^ZoneId zone at dated?]
+  (.format ^DateTimeFormatter (if dated? dated-hm hm) (ZonedDateTime/ofInstant (Instant/ofEpochSecond (long at)) zone)))
 
 (defn home-devices
   "How many home devices the lookup `edges` (one device's, from
@@ -59,18 +62,20 @@
   (count (into #{} (map #(or (:to %) (str "ip:" (:ip %)))) edges)))
 
 (defn probe-pick
-  "The probe pick for a device's lookup `edges` in the window, or nil. Pure."
-  [edges zone]
-  (when (seq edges)
-    (let [at (long (reduce min (map :first edges)))
-          n  (home-devices edges)]
-      {:at    at
-       :kind  :probe
-       :label (str "looked up " n " home device" (when-not (= 1 n) "s") " · " (clock zone at))})))
+  "The probe pick for a device's lookup `edges` in the window, or nil; with
+  `dated?`, its label says the day too. Pure."
+  ([edges zone] (probe-pick edges zone false))
+  ([edges zone dated?]
+   (when (seq edges)
+     (let [at (long (reduce min (map :first edges)))
+           n  (home-devices edges)]
+       {:at    at
+        :kind  :probe
+        :label (str "looked up " n " home device" (when-not (= 1 n) "s") " · " (clock zone at dated?))}))))
 
 (defn outlier?
   "Whether a device's busiest minute stands out from its usual ones, for its
-  `whiterose.device-series/minute-stats`. Pure."
+  `whiterose.device-series/histogram-stats`. Pure."
   [{:keys [peak p90 busy]}]
   (boolean (and peak p90 busy
                 (>= busy min-busy-minutes)
@@ -79,7 +84,7 @@
 
 (defn page-median
   "The median busiest minute of the page's devices, from their
-  `whiterose.device-series/minute-stats` (nil for idle ones), or nil when
+  `whiterose.device-series/histogram-stats` (nil for idle ones), or nil when
   none was busy: the level a short burst has to stand above. Pure."
   [all-stats]
   (let [peaks (vec (sort (keep :peak all-stats)))
@@ -104,22 +109,24 @@
 (defn peak-pick
   "The peak pick for a device's minute `stats`, or nil when its busiest
   minute is neither an outlier nor, with the page's `median` peak, a
-  standout. Pure."
-  [stats zone median]
-  (when (or (outlier? stats) (standout? stats median))
-    {:at    (:peak-at stats)
-     :kind  :peak
-     :label (format "peak %,d/min · %s" (long (:peak stats)) (clock zone (:peak-at stats)))}))
+  standout; with `dated?`, its label says the day too. Pure."
+  ([stats zone median] (peak-pick stats zone median false))
+  ([stats zone median dated?]
+   (when (or (outlier? stats) (standout? stats median))
+     {:at    (:peak-at stats)
+      :kind  :peak
+      :label (format "peak %,d/min · %s" (long (:peak stats)) (clock zone (:peak-at stats) dated?))})))
 
 (defn picks
   "The picks of `device` ({:looked-up edges :minutes stats}) in `zone`, with
   the page's `median` peak (`page-median`, nil when unknown), in time order.
-  Pure."
-  [{:keys [looked-up minutes]} zone median]
-  (->> [(probe-pick looked-up zone) (peak-pick minutes zone median)]
-       (remove nil?)
-       (sort-by :at)
-       vec))
+  With `dated?` (a week or a month), their labels say the day too. Pure."
+  ([device zone median] (picks device zone median false))
+  ([{:keys [looked-up minutes]} zone median dated?]
+   (->> [(probe-pick looked-up zone dated?) (peak-pick minutes zone median dated?)]
+        (remove nil?)
+        (sort-by :at)
+        vec)))
 
 (defn encode
   "The `data-picks` attribute for `picks`: \"at|kind|label\" entries joined
@@ -143,7 +150,7 @@
   :ret  nat-int?)
 
 (s/fdef probe-pick
-  :args (s/cat :edges (s/nilable (s/coll-of ::edge)) :zone ::zone)
+  :args (s/cat :edges (s/nilable (s/coll-of ::edge)) :zone ::zone :dated? (s/? boolean?))
   :ret  (s/nilable ::pick))
 
 (s/fdef outlier?
@@ -161,11 +168,11 @@
   :ret  boolean?)
 
 (s/fdef peak-pick
-  :args (s/cat :stats (s/nilable map?) :zone ::zone :median ::median)
+  :args (s/cat :stats (s/nilable map?) :zone ::zone :median ::median :dated? (s/? boolean?))
   :ret  (s/nilable ::pick))
 
 (s/fdef picks
-  :args (s/cat :device map? :zone ::zone :median ::median)
+  :args (s/cat :device map? :zone ::zone :median ::median :dated? (s/? boolean?))
   :ret  (s/coll-of ::pick :kind vector?))
 
 (s/fdef encode
