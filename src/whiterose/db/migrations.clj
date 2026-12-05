@@ -18,7 +18,8 @@
    {:version 3 :name "trackerdb" :resource "migrations/003-trackerdb.sql"}
    {:version 4 :name "user-leases" :resource "migrations/004-user-leases.sql"}
    {:version 5 :name "first-seen" :resource "migrations/005-first-seen.sql"}
-   {:version 6 :name "hour-count" :resource "migrations/006-hour-count.sql"}])
+   {:version 6 :name "hour-count" :resource "migrations/006-hour-count.sql"}
+   {:version 7 :name "device-merge" :resource "migrations/007-device-merge.sql"}])
 
 (defn split-statements
   "The SQL statements in `sql`: split on `;` at line ends, `--` comment lines

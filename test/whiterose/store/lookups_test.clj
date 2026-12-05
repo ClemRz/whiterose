@@ -54,10 +54,10 @@
   (is (= {:allowed {:domains [{:domain "b.example" :count 2} {:domain "a.example" :count 1}]
                     :count 3 :requests 4}
           :blocked {:domains [{:domain "ads.example" :count 1}] :count 1 :requests 1}}
-         (lookups/domain-counts *ds* dev 0 500 2))
+         (lookups/domain-counts *ds* dev {:spans [[0 500]] :days []} 2))
       "busiest first, ties by name, cut to the limit; totals cover every domain")
   (is (= {:allowed {:domains [] :count 0 :requests 0} :blocked {:domains [] :count 0 :requests 0}}
-         (lookups/domain-counts *ds* "ip:10.0.0.9" 0 500 2)))
+         (lookups/domain-counts *ds* "ip:10.0.0.9" {:spans [[0 500]] :days []} 2)))
   (is (= 100.0 (lookups/oldest-at *ds*))))
 
 (deftest reattribute-moves-lookups-and-their-counts
@@ -169,7 +169,7 @@
       "a pruned day from its daily counts, the rest from the raw log")
   (is (= {:allowed {:domains [{:domain "a.example" :count 1}] :count 1 :requests 1}
           :blocked {:domains [] :count 0 :requests 0}}
-         (lookups/domain-counts *ds* dev 0 100000 10))
+         (lookups/domain-counts *ds* dev {:spans [[0 100000]] :days []} 10))
       "the raw log alone has lost the first day"))
 
 (deftest a-domain-summary-merges-and-ranks

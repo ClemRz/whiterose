@@ -2,6 +2,7 @@
   "Per-device lookup counts for a view, bucketed into bars."
   (:require [clojure.spec.alpha :as s]
             [clojure.string :as str]
+            [whiterose.device-merges :as device-merges]
             [whiterose.mac :as mac]
             [whiterose.store.devices :as devices]
             [whiterose.store.lookups :as lookups]))
@@ -42,9 +43,9 @@
 
 (defn search-text
   "The lower-case text the device filter (`q`) searches: the display name,
-  MAC, vendor and IPs of `device`. Pure."
-  [{:keys [name mac vendor ips]}]
-  (str/lower-case (str/join " " (remove str/blank? (concat [name mac vendor] ips)))))
+  MAC, vendor, IPs and merged MACs of `device`. Pure."
+  [{:keys [name mac vendor ips merged]}]
+  (str/lower-case (str/join " " (remove str/blank? (concat [name mac vendor] ips (map :mac merged))))))
 
 (defn matches-query?
   "Whether `device` passes the text filter `q` (nil passes all): its
@@ -125,11 +126,14 @@
     (into ordered (remove known) (sort extra))))
 
 (defn series
-  "The devices of view `v`: [{:key :name :named? :mac :vendor :ips :total
-  :allowed :blocked :other :peak :counts :bars :minutes}], for the visible
-  window: `:counts` are all lookups per bar, `:bars` the same split by
-  verdict ({:blocked [..] :allowed [..] :other [..]}), `:peak` the tallest
-  bar, `:minutes` the `histogram-stats` (nil when idle in the window).
+  "The devices of view `v`: [{:key :name :named? :mac :vendor :ips :merged
+  :total :allowed :blocked :other :peak :counts :bars :minutes}], for the
+  visible window: `:counts` are all lookups per bar, `:bars` the same split
+  by verdict ({:blocked [..] :allowed [..] :other [..]}), `:peak` the
+  tallest bar, `:minutes` the `histogram-stats` (nil when idle in the
+  window), `:merged` the MACs merged into it and when
+  (`whiterose.device-merges/periods`): a merged device's MACs are one card,
+  by the merges in force (`intervals`).
 
   The set and order come from the whole base window (the day, the last
   24 h, the week or the month), busiest first, so zooming changes the bars,
@@ -142,19 +146,20 @@
   counts and minute histogram, and the base window's {device total})
   replace every lookup's counts, as the pivot's do
   (`whiterose.domain-devices`)."
-  ([ds v] (series ds v nil))
-  ([ds {:keys [from to base bars] :as v} counts]
+  ([ds v] (series ds v [] nil))
+  ([ds v intervals] (series ds v intervals nil))
+  ([ds {:keys [from to base bars] :as v} intervals counts]
    (let [[bf bt] (or base [from to])
          {:keys [rows histogram base-totals]}
-         (or counts {:rows        (lookups/bar-counts ds v)
-                     :histogram   (lookups/minute-histogram ds from to)
-                     :base-totals (lookups/device-totals ds bf bt)})
+         (or counts {:rows        (lookups/bar-counts ds v intervals)
+                     :histogram   (lookups/minute-histogram ds from to intervals)
+                     :base-totals (lookups/device-totals ds bf bt intervals)})
          bars-of (bucket-rows rows v)
          minutes (histogram-stats histogram)
          order   (device-order base-totals (keys bars-of))
          stored  (devices/labels ds (filterv mac/normalize order) nil)
          labels  (device-labels order stored)
-         ips     (lookups/devices-ips ds from to)
+         ips     (lookups/devices-ips ds from to intervals)
          idle    (zipmap verdicts (repeat (vec (repeat bars 0))))]
      (mapv (fn [key]
              (let [by-verdict (get bars-of key idle)]
@@ -163,6 +168,7 @@
                        :mac    (when (and (mac/normalize key) (not= key mac/null-mac)) key)
                        :vendor (:vendor (get stored key))
                        :ips    (vec (get ips key))
+                       :merged (device-merges/periods intervals key)
                        :bars   by-verdict
                        :minutes (get minutes key)}
                       (totals by-verdict))))

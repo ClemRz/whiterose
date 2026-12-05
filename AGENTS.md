@@ -20,6 +20,7 @@ Guidance for coding agents working in this repository.
 | `src/whiterose/first_seen.clj` | domains, TrackerDB companies and devices first seen in the window |
 | `src/whiterose/domain_devices.clj` | the pivot: devices that reach a domain or company, first and last seen |
 | `src/whiterose/source_status.clj` | whether the last run reached Pi-hole and the Deco, and why not (pure) |
+| `src/whiterose/device_merges.clj` | MACs merged into one device, as intervals; chains flattened (pure) |
 | `src/whiterose/presence.clj` | whether each device is online now, offline or unknown, from the last run (pure) |
 | `src/whiterose/web/` | Pedestal routes, handlers, Hiccup pages, CSP, Basic auth |
 | `resources/public/js/` | `<wr-chart>` element and navigation (no build step) |
@@ -34,6 +35,10 @@ Guidance for coding agents working in this repository.
   a revealed value in `ex-info` data. Error messages name variables, not values.
 - **Time first.** The lookup log is append-only; changing facts are intervals
   (`valid_from` / `valid_to`). Do not update facts in place.
+- **Merged MACs** (`device_merge`) apply when reading, never by rewriting
+  rows: a read that groups or filters by device names it through
+  `whiterose.store.merges/device-sql` or `match-sql`, with the intervals
+  `render-view` loads once per request.
 - **Schema changes** are new files in `resources/migrations/` listed in
   `whiterose.db.migrations/migrations`.
 - **The page works without JavaScript.** Controls are links or GET forms;

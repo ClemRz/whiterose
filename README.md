@@ -52,6 +52,7 @@ domains) for a configurable number of days.
 | `ip_lease` | device ↔ IP intervals |
 | `device_name` | device ↔ nickname intervals (user names win over Deco names) |
 | `device_attr` | device ↔ Wi-Fi network, group, Deco unit intervals |
+| `device_merge` | MAC ↔ the device it is, entered by hand (`whiterose merge`), as intervals |
 | `minute_count` | requests per device per minute (allowed / blocked / other), kept forever |
 | `hour_count` | the same per hour, kept forever: what week and month views read |
 | `daily_domain_count` | requests per device per domain per day, kept forever |
@@ -150,6 +151,9 @@ Every setting is an environment variable; see [`.env.example`](.env.example).
 ```
 java -jar whiterose.jar serve                      # web UI + scheduled ingest (default)
 java -jar whiterose.jar ingest [--backfill-days N] # one run; N extends history back
+java -jar whiterose.jar merge MAC INTO [FROM]      # MAC's lookups are INTO's from FROM (default: always)
+java -jar whiterose.jar unmerge MAC [AT]           # undo MAC's merge from AT (default: whole)
+java -jar whiterose.jar merges                     # list the merges
 java -jar whiterose.jar migrate                    # apply database migrations
 java -jar whiterose.jar check-config               # validate the environment
 ```
@@ -163,7 +167,28 @@ java -jar whiterose.jar check-config               # validate the environment
   sees online are listed under *Silent devices*, with when they last looked
   anything up.
 - Phones and computers using rotating private Wi-Fi addresses appear as a new
-  device after each rotation. Set the address to *Fixed* for your home network.
+  device after each rotation. Set the address to *Fixed* for your home network,
+  or merge the new address into the device it was (below).
+
+## Merging rotated addresses
+
+A card with a locally administered MAC is marked *private*; its tooltip says
+how to merge it. To say that a new address is an earlier device:
+
+```sh
+java -jar whiterose.jar merge b2:27:2e:8d:ce:7a 56:6c:6d:07:fb:fa 2026-12-03T12:00:00-06:00
+```
+
+From that time (epoch seconds or ISO-8601 with an offset; without one, all of
+its lookups), the first MAC's lookups are the second device's: one card, its
+traces, totals, domain lists, first sightings, unusual hours and pivots count
+both, and the card lists the merged address and since when. Merges chain
+(C into B into A) and are refused when they would make a device part of
+itself or overlap another merge of the same MAC. Nothing is rewritten: the
+merge is an interval applied when reading, written to whiterose's database
+only. `unmerge MAC` undoes it whole; `unmerge MAC AT` ends it at AT. Counts
+kept by the hour or the day go whole to the merged device on the hour or day
+a merge starts or ends.
 - "Offline" needs the Deco: Pi-hole sees only the devices that talk to the
   Pi, so without the Deco a device it misses is shown as unknown. Presence
   is as fresh as the last run (5 minutes by default).

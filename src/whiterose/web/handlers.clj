@@ -6,6 +6,7 @@
             [starfederation.datastar.clojure.api :as d*]
             [starfederation.datastar.clojure.api.sse :as sse]
             [starfederation.datastar.clojure.protocols :as d*-protocols]
+            [whiterose.device-merges :as device-merges]
             [whiterose.device-picks :as device-picks]
             [whiterose.device-series :as device-series]
             [whiterose.device-tags :as device-tags]
@@ -23,6 +24,7 @@
             [whiterose.store.ingest-state :as ingest-state]
             [whiterose.store.leases :as leases]
             [whiterose.store.lookups :as lookups]
+            [whiterose.store.merges :as merges]
             [whiterose.unusual-hours :as unusual-hours]
             [whiterose.view-range :as vr]
             [whiterose.web.pages :as pages])
@@ -64,18 +66,19 @@
   and since when the raw log is complete (older lookups were pruned). The
   window's whole days list their domains from the daily counts, kept
   forever; only the hours around them come from the raw log, so `:lost?`
-  when some of those are older than it."
-  [ds zone {:keys [open from to sel]} view-keys records]
+  when some of those are older than it. A merged device's MACs are one
+  device (`intervals`)."
+  [ds zone {:keys [open from to sel]} view-keys records intervals]
   (when open
     (let [[f t]    (or sel [from to])
-          es       (labeled-edges ds f t view-keys)
+          es       (labeled-edges ds f t view-keys intervals)
           split    (vr/split-days zone f t)
           log-from (lookups/oldest-at ds)]
       {:key          open
        :from         f
        :to           t
-       :domains      (lookups/domain-counts ds open split domain-list-limit)
-       :firsts       (first-seen/for-device ds zone open f t records)
+       :domains      (lookups/domain-counts ds open split domain-list-limit intervals)
+       :firsts       (first-seen/for-device ds zone open f t records intervals)
        :looked-up    (filterv #(= open (:from %)) es)
        :looked-up-by (filterv #(= open (:to %)) es)
        :log-from     log-from
@@ -83,19 +86,24 @@
        :lost?        (boolean (and log-from (some (fn [[a _]] (< a log-from)) (:spans split))))})))
 
 (defn- with-tags
-  "`devices` with their `:tags`."
-  [ds devices tag-config]
-  (let [attrs (device-attrs/current ds (into [] (keep :mac) devices))]
+  "`devices` with their `:tags`: a merged device's are the newest of the
+  MACs it is `now` (`whiterose.device-merges/current-macs`)."
+  [ds devices tag-config intervals now]
+  (let [macs  (into {} (keep (fn [{:keys [mac]}] (when mac [mac (device-merges/current-macs intervals mac now)])))
+                    devices)
+        attrs (device-attrs/current ds (vec (into #{} cat (vals macs))))]
     (mapv (fn [{:keys [mac] :as d}]
-            (assoc d :tags (if mac (device-tags/tags mac (get attrs mac) tag-config) [])))
+            (assoc d :tags (if mac
+                             (device-tags/tags mac (device-merges/newest-attrs attrs (get macs mac)) tag-config)
+                             [])))
           devices)))
 
 (defn- labeled-edges
   "`whiterose.lan-lookups/edges` in [from, to), each with `:from-name` and
   `:to-name`, named as the cards of the view's devices (`view-keys`) are, so
   shared nicknames carry the same short MAC."
-  [ds from to view-keys]
-  (let [es     (lan-lookups/edges ds from to)
+  [ds from to view-keys intervals]
+  (let [es     (lan-lookups/edges ds from to intervals)
         keys   (into (set view-keys) (comp (mapcat (juxt :from :to)) (remove nil?)) es)
         labels (device-series/device-labels keys (devices/labels ds (filterv mac/normalize keys) nil))
         label  #(:name (get labels %))]
@@ -106,8 +114,8 @@
 (defn- with-lan-lookups
   "`devices` with `:looked-up` (home devices each one looked up in the window)
   and `:looked-up-by`."
-  [ds devices {:keys [from to]}]
-  (let [es     (labeled-edges ds from to (map :key devices))
+  [ds devices {:keys [from to]} intervals]
+  (let [es     (labeled-edges ds from to (map :key devices) intervals)
         out    (group-by :from es)
         in     (group-by :to es)]
     (mapv #(assoc % :looked-up (get out (:key %) []) :looked-up-by (get in (:key %) [])) devices)))
@@ -123,17 +131,22 @@
 
 (defn- with-presence
   "`devices` with `:presence`, whether each is online now
-  (`whiterose.presence/state`); nil for a card that is not a device's MAC."
-  [ds devices ctx]
-  (let [seen (leases/last-seen ds (into [] (keep :mac) devices))]
-    (mapv #(assoc % :presence (when-let [m (:mac %)] (presence/state (get seen m) ctx))) devices)))
+  (`whiterose.presence/state`); nil for a card that is not a device's MAC. A
+  merged device was last seen when the latest of the MACs it is `now` was."
+  [ds devices ctx intervals now]
+  (let [macs (into {} (keep (fn [{:keys [mac]}] (when mac [mac (device-merges/current-macs intervals mac now)])))
+                   devices)
+        seen (leases/last-seen ds (vec (into #{} cat (vals macs))))]
+    (mapv #(assoc % :presence (when-let [m (:mac %)]
+                                (presence/state (some->> (seq (keep seen (get macs m))) (reduce max)) ctx)))
+          devices)))
 
 (defn- with-unusual-hours
   "`devices` with `:hours`, the baseline of their usual hours, and
   `:unusual`, the window's spans at hours each one is usually quiet
   (`whiterose.unusual-hours`)."
-  [ds zone devices v fetched-from]
-  (let [by-device (unusual-hours/for-view ds zone v (mapv :key devices) fetched-from)]
+  [ds zone devices v fetched-from intervals]
+  (let [by-device (unusual-hours/for-view ds zone v (mapv :key devices) fetched-from intervals)]
     (mapv (fn [{:keys [key] :as d}]
             (let [{:keys [baseline spans]} (get by-device key)]
               (assoc d :hours baseline :unusual spans)))
@@ -156,35 +169,39 @@
   `?company=`) lists only the devices that reach its target, their traces
   counting its lookups only, with no home-network lookups, first sightings,
   unusual hours or silent devices: those are about all of a device's
-  lookups."
+  lookups. The merges in force are read once, here: every read below takes
+  them, so a merged device's MACs are one card throughout."
   [{:keys [ds zone] :as deps} query-params]
   (let [now     (now-seconds)
         v       (vr/view query-params zone now)
         ctx     (view-context deps now)
         records {:lookups-from (get-in ctx [:coverage :fetched-from])
                  :devices-from (devices/records-from ds)}
-        pivot   (domain-devices/for-view ds zone v records)
-        firsts  (if pivot {} (first-seen/for-view ds zone v records))
+        merged  (merges/intervals ds zone)
+        tagged  #(with-tags ds % (select-keys deps [:group-names :isolated]) merged now)
+        present #(with-presence ds % (get-in ctx [:sources :presence]) merged now)
+        pivot   (domain-devices/for-view ds zone v records merged)
+        firsts  (if pivot {} (first-seen/for-view ds zone v records merged))
         all     (if pivot
-                  (-> (device-series/series ds v (:counts pivot))
-                      (#(with-tags ds % (select-keys deps [:group-names :isolated])))
+                  (-> (device-series/series ds v merged (:counts pivot))
+                      tagged
                       (with-reach pivot)
-                      (#(with-presence ds % (get-in ctx [:sources :presence]))))
-                  (-> (device-series/series ds v)
-                      (#(with-tags ds % (select-keys deps [:group-names :isolated])))
-                      (#(with-lan-lookups ds % v))
+                      present)
+                  (-> (device-series/series ds v merged)
+                      tagged
+                      (#(with-lan-lookups ds % v merged))
                       (with-firsts firsts)
-                      (#(with-unusual-hours ds zone % v (get-in ctx [:coverage :fetched-from])))
+                      (#(with-unusual-hours ds zone % v (get-in ctx [:coverage :fetched-from]) merged))
                       with-flags
-                      (#(with-presence ds % (get-in ctx [:sources :presence])))))
+                      present))
         found   (filterv #(device-series/matches-query? (:q v) %) all)
         silent  (if pivot
                   []
-                  (-> (silent-devices/for-view ds v (map :key all) (:pihole-ips deps))
-                      (#(with-tags ds % (select-keys deps [:group-names :isolated])))
+                  (-> (silent-devices/for-view ds v (map :key all) (:pihole-ips deps) merged)
+                      tagged
                       (#(filterv (partial device-series/matches-query? (:q v)) %))
                       (with-firsts firsts)
-                      (#(with-presence ds % (get-in ctx [:sources :presence])))))
+                      present))
         tagged? #(device-tags/matches? (:tags v) (:tags %))]
     {:view   (pages/view-region v
                                 (filterv tagged? found)
@@ -194,7 +211,7 @@
                                        :facets    (device-tags/facets (into found silent) (:tags v))
                                        :silent    (filterv tagged? silent)
                                        :pivot     (some-> pivot (dissoc :counts :reach :daily))
-                                       :breakdown (breakdown ds zone v (map :key all) records)))
+                                       :breakdown (breakdown ds zone v (map :key all) records merged)))
      :status (pages/status-line ctx zone)}))
 
 (defn page

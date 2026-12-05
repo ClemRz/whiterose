@@ -11,8 +11,13 @@
   History starts with whiterose's records: what is first seen in their first
   `grace-seconds` was most likely there before, so it is not new (\"since
   records began\"). Lookups' records start with the oldest time fetched from
-  Pi-hole, devices' with the first device whiterose saw."
+  Pi-hole, devices' with the first device whiterose saw.
+
+  A merged device's MACs are one device (`intervals`,
+  `whiterose.store.merges`): a domain is new when none of them looked it up
+  before, and a MAC merged into a device is not a new device."
   (:require [clojure.spec.alpha :as s]
+            [whiterose.device-merges :as device-merges]
             [whiterose.store.devices :as devices]
             [whiterose.store.domain-companies :as domain-companies]
             [whiterose.store.lookups :as lookups])
@@ -90,31 +95,44 @@
 (defn- firsts
   "{:domains :companies} first seen in [from, to), for `device` or every
   device (nil)."
-  [ds zone from to lookups-from device]
+  [ds zone from to lookups-from device intervals]
   (if (or (nil? lookups-from) (<= to (+ lookups-from grace-seconds)))
     {:domains [] :companies []}
     (let [day-from (lookups/local-day zone from)
           rows     (->> (lookups/first-domains ds {:day-from day-from
                                                    :day-to   (lookups/local-day zone (dec to))
                                                    :since    (day-start zone day-from)
-                                                   :device   device})
+                                                   :device   device}
+                                               intervals)
                         (mapv (partial sighting zone)))
           before   (domain-companies/reached-before ds (into #{} (comp (filter :company) (map (juxt :device :company))) rows)
-                                                    day-from)]
+                                                    day-from intervals)]
       {:domains   (new-domains rows from to lookups-from)
        :companies (new-companies rows before from to lookups-from)})))
+
+(defn- first-seen-between
+  "{device first-seen} for the devices first seen in [from, to), a merged
+  device first seen at the first sighting of any of its MACs."
+  [ds from to intervals]
+  (let [seen (devices/first-seen-between ds from to)]
+    (if (empty? intervals)
+      seen
+      (->> (merge seen (devices/first-seen-of ds (vec (device-merges/involved intervals))))
+           (device-merges/first-seen intervals)
+           (into {} (filter (fn [[_ at]] (and (<= from at) (< at to)))))))))
 
 (defn for-view
   "First sightings in view `v`'s window, for the cards: {:counts {device
   {:domains n :companies n}} :devices {mac first-seen}}. `records` are
-  {:lookups-from :devices-from}."
-  [ds zone {:keys [from to]} {:keys [lookups-from devices-from]}]
-  (let [{:keys [domains companies]} (firsts ds zone from to lookups-from nil)
-        tally (fn [k rows] (reduce (fn [acc {:keys [device]}] (update-in acc [device k] (fnil inc 0))) {} rows))]
-    {:counts  (merge-with merge (tally :domains domains) (tally :companies companies))
-     :devices (into {}
-                    (filter (fn [[_ at]] (new? at from to devices-from)))
-                    (devices/first-seen-between ds from to))}))
+  {:lookups-from :devices-from}; `intervals` the merges in force."
+  ([ds zone v records] (for-view ds zone v records []))
+  ([ds zone {:keys [from to]} {:keys [lookups-from devices-from]} intervals]
+   (let [{:keys [domains companies]} (firsts ds zone from to lookups-from nil intervals)
+         tally (fn [k rows] (reduce (fn [acc {:keys [device]}] (update-in acc [device k] (fnil inc 0))) {} rows))]
+     {:counts  (merge-with merge (tally :domains domains) (tally :companies companies))
+      :devices (into {}
+                     (filter (fn [[_ at]] (new? at from to devices-from)))
+                     (first-seen-between ds from to intervals))})))
 
 (defn for-device
   "What `device` did for the first time in [from, to): {:domains [{:domain
@@ -122,17 +140,18 @@
   :exact? :verdict}] (a company's verdict is its first domain's)
   :device first-seen-or-nil :records-began? bool}; `:records-began?` when
   the window overlaps the first records, whose first sightings are not
-  marked."
-  [ds zone device from to {:keys [lookups-from devices-from]}]
-  (let [{:keys [domains companies]} (firsts ds zone from to lookups-from device)
-        names (domain-companies/names ds (map :company companies))
-        seen  (get (devices/first-seen-between ds from to) device)]
-    {:domains        (mapv #(select-keys % [:domain :company :at :exact? :verdict]) domains)
-     :companies      (mapv #(assoc (select-keys % [:company :domain :at :exact? :verdict])
-                                   :name (get names (:company %) (:company %)))
-                           companies)
-     :device         (when (new? seen from to devices-from) seen)
-     :records-began? (records-began-in? from to lookups-from)}))
+  marked. `intervals` are the merges in force."
+  ([ds zone device from to records] (for-device ds zone device from to records []))
+  ([ds zone device from to {:keys [lookups-from devices-from]} intervals]
+   (let [{:keys [domains companies]} (firsts ds zone from to lookups-from device intervals)
+         names (domain-companies/names ds (map :company companies))
+         seen  (get (first-seen-between ds from to intervals) device)]
+     {:domains        (mapv #(select-keys % [:domain :company :at :exact? :verdict]) domains)
+      :companies      (mapv #(assoc (select-keys % [:company :domain :at :exact? :verdict])
+                                    :name (get names (:company %) (:company %)))
+                            companies)
+      :device         (when (new? seen from to devices-from) seen)
+      :records-began? (records-began-in? from to lookups-from)})))
 
 (s/def ::at number?)
 (s/def ::exact? boolean?)

@@ -55,3 +55,18 @@
       (is (= [echo] (map :key found)) "online in the base window, though not in the zoomed one")
       (is (= {:name "Echo Dot" :last-seen 5000.0 :last-lookup 120}
              (select-keys (first found) [:name :last-seen :last-lookup]))))))
+
+(deftest a-merged-device-s-addresses-online-are-one-entry
+  (let [rotated "b2:27:2e:8d:ce:7a"
+        ivs     [{:mac rotated :device laptop :from 500 :to nil}]
+        on      [{:mac laptop :ips ["192.168.68.102"] :last-seen 400.0}
+                 {:mac rotated :ips ["192.168.68.120"] :last-seen 990.0}
+                 {:mac echo :ips ["192.168.68.112"] :last-seen 900.0}]]
+    (is (= (vec on) (silent-devices/by-device [] on 1000)) "no merge: as they are")
+    (is (= #{{:mac laptop :ips ["192.168.68.102" "192.168.68.120"] :last-seen 990.0}
+             {:mac echo :ips ["192.168.68.112"] :last-seen 900.0}}
+           (set (silent-devices/by-device ivs on 1000))))
+    (is (= #{laptop rotated echo} (set (map :mac (silent-devices/by-device ivs on 450))))
+        "seen before the merge, the address was its own device")
+    (is (= [echo] (map :key (silent-devices/silent (silent-devices/by-device ivs on 1000) [laptop] #{} labels {})))
+        "the merged device has lookups: neither of its addresses is silent")))

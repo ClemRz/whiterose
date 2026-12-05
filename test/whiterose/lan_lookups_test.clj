@@ -62,3 +62,17 @@
   (lookups/insert! *ds* (ZoneId/of "UTC") [(ptr 1 1000 mac-book "192.168.68.102" 129)])
   (is (= {:to "e4:5f:01:ba:67:41" :approximate? true}
          (select-keys (first (lan/edges *ds* 0 2000)) [:to :approximate?]))))
+
+(deftest merged-addresses-are-one-device-on-both-ends
+  (let [old-iphone "56:6c:6d:07:fb:fa"
+        ivs        [{:mac iphone :device old-iphone :from 0 :to nil}]]
+    (leases/observe! *ds* {:ip "192.168.68.123" :mac iphone :source :deco :at 0})
+    (leases/observe! *ds* {:ip "192.168.68.122" :mac old-iphone :source :deco :at 0})
+    (leases/observe! *ds* {:ip "192.168.68.102" :mac mac-book :source :deco :at 0})
+    (lookups/insert! *ds* (ZoneId/of "UTC")
+                     [(ptr 1 100 mac-book "192.168.68.102" 123)
+                      (ptr 2 100 iphone "192.168.68.123" 102)
+                      (ptr 3 110 iphone "192.168.68.123" 122)])  ; the old address of the same phone
+    (is (= #{{:from mac-book :to old-iphone} {:from old-iphone :to mac-book}}
+           (set (map #(select-keys % [:from :to]) (lan/edges *ds* 0 500 ivs))))
+        "the asker and the device looked up are the merged device; its own other address is left out")))

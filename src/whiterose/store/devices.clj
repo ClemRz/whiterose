@@ -45,6 +45,17 @@
                       as-maps)
        (into {} (map (juxt :mac :first_seen)))))
 
+(defn first-seen-of
+  "{mac first-seen} for those of `macs` whiterose has seen."
+  [ds macs]
+  (if (empty? macs)
+    {}
+    (->> (jdbc/execute! ds (into [(str "SELECT mac, first_seen FROM device WHERE mac IN ("
+                                       (str/join "," (repeat (count macs) "?")) ")")]
+                                 macs)
+                        as-maps)
+         (into {} (map (juxt :mac :first_seen))))))
+
 (defn records-from
   "When whiterose first saw any device, or nil."
   [ds]

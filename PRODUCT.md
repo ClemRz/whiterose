@@ -38,6 +38,7 @@ whiterose joins Pi-hole's query log with the Deco's device nicknames over time: 
 
 - One card per device with a per-minute bar chart, each bar split into blocked, allowed and other; day navigation, rolling last 24 h, week (hourly bars) and month (daily bars) views over the kept history, drag-to-zoom on any chart.
 - Per device: blocked and allowed domains for the window on screen, busiest first; hovering a domain explains it from Ghostery's TrackerDB (service, company, category) with search links.
+- Several MACs as one device: the owner merges a rotated private address into the device it was, from a given time (`whiterose merge`, undone with `whiterose unmerge`); the card lists the merged addresses and when.
 - Whether each device is online now (seen in the last run), offline (missed by the Deco) or unknown (the Deco not read, or no recent run).
 - Tags from the Deco: Wi-Fi network (SSID), parental-control group, the Deco unit a device is connected to, Device Isolation; filtering on them.
 - Flags devices that look up other home devices' addresses, and lists who looked up whom.
@@ -47,7 +48,7 @@ whiterose joins Pi-hole's query log with the Deco's device nicknames over time: 
 - Strict Content Security Policy: no inline scripts or styles; scripts carry a nonce; styles live in `resources/public/app.css` (or a constructable stylesheet inside a shadow root).
 - Light and dark themes from the OS setting.
 - Read-only toward Pi-hole and the Deco: it never changes their settings.
-- Limits the UI must not hide: devices with hard-coded DNS bypass Pi-hole and have no trace (those seen online are listed as silent devices); rotating private MAC addresses look like new devices; Deco group names and isolation are settings, because the Deco's local API does not report them; "looked up" shows intent, not traffic.
+- Limits the UI must not hide: devices with hard-coded DNS bypass Pi-hole and have no trace (those seen online are listed as silent devices); rotating private MAC addresses look like new devices until the owner merges them (`whiterose merge`, an interval applied when reading); Deco group names and isolation are settings, because the Deco's local API does not report them; "looked up" shows intent, not traffic.
 - Terminology: "device" (a MAC address, or an unknown IP), "nickname" (the Deco's name for it), "lookup" (one DNS query), "blocked/allowed/other" (Pi-hole's verdict), "tag".
 
 ## Brand Commitments

@@ -237,7 +237,7 @@
    [:summary (caret false) "What whiterose can't see"]
    [:ul
     [:li "Devices with hard-coded DNS servers bypass Pi-hole: their lookups never reach it, so they have no trace. Those seen online are listed under Silent devices."]
-    [:li "Phones and computers that use a private, rotating MAC address reappear as a new device each time the address changes."]
+    [:li "Phones and computers that use a private, rotating MAC address reappear as a new device each time the address changes, until their addresses are merged into one device (whiterose merge)."]
     [:li "Deco group names and Device Isolation come from whiterose's settings, not from the Deco: its local API does not report them."]
     [:li "\"Looked up\" means a device asked for another home device's name: intent, not traffic."]
     [:li "When no IP history covers a moment, the device behind an address is a best guess, marked \"(probably)\"."]
@@ -492,13 +492,17 @@
       [:a.btn.clear {:href (str "/" (vr/untagged-query v)) :data-nav ""} "Clear tags"])]
    (limits)])
 
-(def ^:private private-mac-note
+(defn- private-mac-note
+  "What the private-address marker of `mac` says: why it may reappear as a
+  new device, and how to merge it into the device it was."
+  [mac]
   (str "Private address: may reappear as a new device. This MAC address is locally administered "
-       "(a private Wi-Fi address); phones and computers can rotate it."))
+       "(a private Wi-Fi address); phones and computers can rotate it. If it is another card's device "
+       "under a new address, merge it into that one: whiterose merge " mac " <its MAC> [FROM]."))
 
 (defn- sub-line
   "MAC · vendor · IPs in mono, the vendor left out when it is already the
-  name, then the private-address marker."
+  name, then the private-address marker, which hints at a merge."
   [{:keys [name mac vendor ips]}]
   [:p.sub
    (interpose " · "
@@ -507,8 +511,31 @@
                               [:span.vendor vendor])
                             (when (seq ips) [:span.ips (str/join ", " ips)])]))
    (when (and mac (mac/randomized? mac))
-     [:span.private {:title private-mac-note}
-      " · private" [:span.vh (str ": " private-mac-note)]])])
+     (let [note (private-mac-note mac)]
+       [:span.private {:title note}
+        " · private" [:span.vh (str ": " note)]]))])
+
+(defn- merge-period
+  "When a MAC was merged into a device: \"since Dec 2 14:05\", \"Dec 2
+  14:05–Dec 3 10:00\", \"until Dec 3 10:00\" or \"always\" (from the start
+  of its records)."
+  [zone from to]
+  (let [since? (pos? from)]
+    (cond
+      (and since? to) (str (nbsp (fmt-time zone from)) "–" (nbsp (fmt-time zone to)))
+      since?          (str "since " (nbsp (fmt-time zone from)))
+      to              (str "until " (nbsp (fmt-time zone to)))
+      :else           "always")))
+
+(defn- merged-line
+  "The other MACs a device's lookups came from (`whiterose.device-merges/periods`),
+  each with when: merged by hand, so its history is one card. Nil without."
+  [{:keys [merged]} zone]
+  (when (seq merged)
+    [:p.merged {:title "Merged into this device by hand (whiterose merge): these addresses' lookups are its own then"}
+     "Also "
+     (interpose ", " (for [{:keys [mac from to]} merged]
+                       [:span [:span.mac mac] " " [:span.when (merge-period zone from to)]]))]))
 
 (defn- presence-text
   "What a device's presence dot says (`whiterose.presence/state`), in words:
@@ -638,6 +665,7 @@
                        :title         "Blocked and allowed domains in this time window"}
         "Domains" (caret open?)]]
       (sub-line device)
+      (merged-line device zone)
       (reach-line device zone)
       (when (or (seq deco) (seq looked-up) (new? device) (seq unusual) (= :learning (:state (:hours device))))
         [:div.pills
@@ -725,6 +753,7 @@
      [:h3.name {:title (if named? name (str name " (no nickname in the Deco)"))} name]
      (presence-dot device ctx)]
     (sub-line device)
+    (merged-line device zone)
     (when (or (seq tags) (new? device))
       [:div.pills (new-pills device v zone) (for [t tags] (pill v t {:now now :zone zone}))])]
    [:p.seen

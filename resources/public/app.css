@@ -303,6 +303,9 @@ h2.name, h3.name {
 .sub .mac { color: var(--ink); }
 .reach { display: flex; flex-wrap: wrap; gap: 0 12px; margin: 0; color: var(--ink-2); font-size: 12px; }
 .reach .when { color: var(--ink); font-family: var(--mono); }
+/* The MACs merged into a device by hand, and when. */
+.merged { margin: 0; color: var(--ink-2); font-size: 12px; }
+.merged .mac, .merged .when { color: var(--ink); font-family: var(--mono); }
 .pills { display: flex; flex-wrap: wrap; gap: 3px 4px; padding: 1px 0; }
 .pills .pill { height: 20px; padding: 0 6px; font-size: 12px; }
 .pill.lan, .pill.unusual { font-weight: 600; }

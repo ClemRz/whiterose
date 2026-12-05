@@ -10,6 +10,7 @@
             [whiterose.store.ingest-state :as state]
             [whiterose.store.leases :as leases]
             [whiterose.store.lookups :as lookups]
+            [whiterose.store.merges :as merges]
             [whiterose.store.trackerdb :as trackerdb]
             [whiterose.test-db :refer [*ds* with-db]]
             [whiterose.web.basic-auth :as basic-auth]
@@ -626,3 +627,41 @@
     (is (str/includes? b "<span class=\"learning\" title=\"Learning when this device is usually quiet: 0 days of history so far. Hours it is busy when usually quiet are marked from 7 days on.\">Learning its hours</span>"))
     (is (not (str/includes? b "data-unusual")))
     (is (not (str/includes? b "flag%3Aunusual-hours")) "no facet")))
+
+(deftest merged-addresses-read-as-one-device
+  (seed!)
+  (let [now     (quot (System/currentTimeMillis) 1000)
+        rotated "b2:27:2e:8d:ce:7a"
+        body    #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))
+        cards   #(count (re-seq #"<wr-chart" %))]
+    (devices/seen! *ds* {:mac rotated :vendor nil :at (- now 600)})
+    (devices/named! *ds* {:mac rotated :name "iPhone" :source :deco :at (- now 600)})
+    (attrs/observe! *ds* {:mac mac :attr :deco :value "Office" :at (- now 3600)})
+    (attrs/observe! *ds* {:mac rotated :attr :deco :value "Kitchen" :at (- now 600)})
+    (lookups/insert! *ds* zone [{:id 70 :at (- now 300.0) :client-ip "192.168.68.120" :device rotated
+                                 :domain "rotated.example" :qtype "A" :status "FORWARDED" :verdict :allowed}
+                                {:id 71 :at (- now 290.0) :client-ip "192.168.68.120" :device rotated
+                                 :domain "a.example" :qtype "A" :status "FORWARDED" :verdict :blocked}])
+    (let [before (body {})]
+      (is (= 2 (cards before)))
+      (is (str/includes? before (str "whiterose merge " rotated " &lt;its MAC&gt; [FROM]"))
+          "a private address hints at a merge"))
+    (merges/record! *ds* {:mac rotated :into mac :from (- now 3600.0) :now now})
+    (let [all (body {})]
+      (is (= 1 (cards all)) "one card")
+      (is (str/includes? all "aria-label=\"MacBook &lt;Pro&gt;: 3 lookups") "its lookups add up")
+      (is (re-find (re-pattern (str "<p class=\"merged\"[^>]*>Also <span><span class=\"mac\">" rotated
+                                    "</span> <span class=\"when\">since [A-Z][a-z]{2}.\\d+.\\d\\d:\\d\\d</span></span></p>"))
+                   all)
+          "the card lists the merged address and since when")
+      (is (str/includes? all "href=\"/?tag=deco%3AKitchen\"") "the newest of its addresses' tags")
+      (is (not (str/includes? all "deco%3AOffice")))
+      (is (str/includes? (body {"q" "ce:7a"}) "<wr-chart") "found by its merged address"))
+    (let [open (body {"open" mac})]
+      (is (str/includes? open ">rotated.example</a>") "its domains include the merged address's")
+      (is (re-find #"(?s)Blocked.*>a\.example</a>" open)))
+    (testing "undone, the addresses are two devices again"
+      (merges/close! *ds* rotated nil)
+      (let [all (body {})]
+        (is (= 2 (cards all)))
+        (is (not (str/includes? all "class=\"merged\"")))))))

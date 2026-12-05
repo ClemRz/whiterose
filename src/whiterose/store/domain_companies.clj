@@ -11,6 +11,7 @@
             [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]
             [whiterose.store.ingest-state :as state]
+            [whiterose.store.merges :as merges]
             [whiterose.store.trackerdb :as trackerdb]))
 
 (def ^:private as-maps {:builder-fn rs/as-unqualified-lower-maps})
@@ -66,21 +67,24 @@
 (defn reached-before
   "The [device company] of `pairs` where the device looked up a domain of
   the company on a day before `day` (an ISO date), from the counts kept
-  forever: #{[device company]}."
-  [ds pairs day]
-  (->> (partition-all 400 (set pairs))
-       (mapcat (fn [chunk]
-                 (jdbc/execute! ds (into [(str "WITH c (device, company) AS (VALUES "
-                                               (str/join "," (repeat (count chunk) "(?, ?)")) ")
-                                                SELECT c.device, c.company FROM c
-                                                WHERE EXISTS (
-                                                  SELECT 1 FROM domain_company x
-                                                  JOIN daily_domain_count e INDEXED BY daily_domain_count_device_domain
-                                                    ON e.device = c.device AND e.domain_id = x.domain_id
-                                                  WHERE x.company = c.company AND e.day < ?)")]
-                                         (concat (apply concat chunk) [day]))
-                                as-maps)))
-       (into #{} (map (juxt :device :company)))))
+  forever: #{[device company]}. A merged device's MACs are one device
+  (`intervals`, `whiterose.store.merges`)."
+  ([ds pairs day] (reached-before ds pairs day []))
+  ([ds pairs day intervals]
+   (let [[m mps] (merges/match-sql intervals "e.device" {:day "e.day"} {:col "c.device"})]
+     (->> (partition-all 400 (set pairs))
+          (mapcat (fn [chunk]
+                    (jdbc/execute! ds (into [(str "WITH c (device, company) AS (VALUES "
+                                                  (str/join "," (repeat (count chunk) "(?, ?)")) ")
+                                                   SELECT c.device, c.company FROM c
+                                                   WHERE EXISTS (
+                                                     SELECT 1 FROM domain_company x
+                                                     JOIN daily_domain_count e INDEXED BY daily_domain_count_device_domain
+                                                       ON " m " AND e.domain_id = x.domain_id
+                                                     WHERE x.company = c.company AND e.day < ?)")]
+                                            (concat (apply concat chunk) mps [day]))
+                                   as-maps)))
+          (into #{} (map (juxt :device :company)))))))
 
 (defn names
   "{company-id name} for `companies`, from TrackerDB; unknown ids left out."

@@ -5,6 +5,7 @@
   than leave them out."
   (:require [clojure.spec.alpha :as s]
             [clojure.string :as str]
+            [whiterose.device-merges :as device-merges]
             [whiterose.device-series :as device-series]
             [whiterose.mac :as mac]
             [whiterose.store.devices :as devices]
@@ -35,21 +36,45 @@
          (sort-by (juxt (comp str/lower-case :name) :mac))
          vec)))
 
+(defn by-device
+  "`online` ([{:mac :ips :last-seen}]) with each MAC as the device it was
+  (`intervals`, `whiterose.device-merges`) at its last sighting before
+  `before` (the end of the window): a merged device's MACs online in the
+  window are one entry, with all their addresses and the latest sighting.
+  Pure."
+  [intervals online before]
+  (if (empty? intervals)
+    (vec online)
+    (->> online
+         (group-by (fn [{m :mac seen :last-seen}]
+                     (device-merges/device-at intervals m (min (or seen before) (dec before)))))
+         (mapv (fn [[device entries]]
+                 {:mac       device
+                  :ips       (vec (sort (distinct (mapcat :ips entries))))
+                  :last-seen (some->> (seq (keep :last-seen entries)) (reduce max))})))))
+
 (defn for-view
   "The silent devices of view `v` over its whole base window (the day, or the
   last 24 h), so zooming does not change them: `silent` of the devices
-  online in it, `active` being the device keys with lookups in it."
-  [ds {:keys [from to base]} active pihole-ips]
-  (let [[bf bt] (or base [from to])
-        online  (leases/online ds bf bt)
-        macs    (mapv :mac online)]
-    (silent online active pihole-ips (devices/labels ds macs nil) (lookups/last-lookup-at ds macs))))
+  online in it, `active` being the device keys with lookups in it. A merged
+  device's MACs are one device (`intervals`)."
+  ([ds v active pihole-ips] (for-view ds v active pihole-ips []))
+  ([ds {:keys [from to base]} active pihole-ips intervals]
+   (let [[bf bt] (or base [from to])
+         online  (by-device intervals (leases/online ds bf bt) bt)
+         macs    (mapv :mac online)]
+     (->> (silent online active pihole-ips (devices/labels ds macs nil) (lookups/last-lookup-at ds macs intervals))
+          (mapv #(assoc % :merged (device-merges/periods intervals (:key %))))))))
 
 (s/def ::mac string?)
 (s/def ::ips (s/coll-of string?))
 (s/def ::last-seen (s/nilable number?))
 (s/def ::last-lookup (s/nilable int?))
 (s/def ::online (s/keys :req-un [::mac ::ips ::last-seen]))
+
+(s/fdef by-device
+  :args (s/cat :intervals :whiterose.device-merges/intervals :online (s/coll-of ::online) :before number?)
+  :ret  (s/coll-of ::online :kind vector?))
 
 (s/fdef silent
   :args (s/cat :online (s/coll-of ::online) :active (s/coll-of string?)
