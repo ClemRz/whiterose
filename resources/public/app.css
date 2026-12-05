@@ -222,6 +222,9 @@ input[type="search"] { width: 240px; max-width: 100%; }
 .pill.flag.on .n { color: var(--ground); }
 .pill.lan:hover, .pill.flag:hover, .pill.unusual:hover { box-shadow: inset 0 0 0 1px var(--pen); }
 .btn.clear { height: 22px; padding: 0 8px; font-size: 12px; }
+/* All lookups / Names only, then what Names only hides, in secondary ink. */
+.qtypes { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; flex: none; min-width: 0; }
+.qtypes .hidden { color: var(--ink-2); font-size: 12px; max-width: 75ch; }
 
 /* A pivot: the devices that reach one domain or company. */
 .pivot {

@@ -40,6 +40,7 @@ whiterose joins Pi-hole's query log with the Deco's device nicknames over time: 
 - Per device: blocked and allowed domains for the window on screen, busiest first; hovering a domain explains it from Ghostery's TrackerDB (service, company, category) with search links.
 - Several MACs as one device: the owner merges a rotated private address into the device it was, from a given time (`whiterose merge`, undone with `whiterose unmerge`); the card lists the merged addresses and when.
 - Whether each device is online now (seen in the last run), offline (missed by the Deco) or unknown (the Deco not read, or no recent run).
+- Names only (`?qtype=-PTR`): PTR lookups (reverse lookups, service discovery) hidden from the bars, totals, picks, unusual hours, domain lists, first sightings and pivots, from PTR counts kept beside the others; the page says how many are hidden. Home-network lookups are PTR lookups and stay listed.
 - Tags from the Deco: Wi-Fi network (SSID), parental-control group, the Deco unit a device is connected to, Device Isolation; filtering on them.
 - Flags devices that look up other home devices' addresses, and lists who looked up whom.
 - Marks hours a device was busy when it is usually quiet, learned per local hour of the day from its previous four weeks; a device with less than a week of history is "learning" and is not marked.

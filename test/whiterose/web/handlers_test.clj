@@ -3,6 +3,7 @@
             [clojure.test :refer [deftest is testing use-fixtures]]
             [next.jdbc :as jdbc]
             [whiterose.ingest-schedule :as schedule]
+            [whiterose.query-types :as query-types]
             [whiterose.secret :as secret]
             [whiterose.store.device-attrs :as attrs]
             [whiterose.store.devices :as devices]
@@ -665,3 +666,65 @@
       (let [all (body {})]
         (is (= 2 (cards all)))
         (is (not (str/includes? all "class=\"merged\"")))))))
+
+(def ptr-name "lb._dns-sd._udp.0.68.168.192.in-addr.arpa")
+
+(defn- seed-ptr!
+  "Beside `seed!`'s lookup of a.example: three PTR lookups by the same
+  device, and an Echo online that made PTR lookups only."
+  []
+  (seed!)
+  (let [now (quot (System/currentTimeMillis) 1000)
+        ptr (fn [id at device]
+              {:id id :at at :client-ip "192.168.68.102" :device device
+               :domain ptr-name :qtype "PTR" :status "FORWARDED" :verdict :allowed})]
+    (devices/seen! *ds* {:mac echo :vendor "Amazon Technologies Inc." :at (- now 60)})
+    (leases/observe! *ds* {:ip "192.168.68.112" :mac echo :source :deco :at (- now 60)})
+    (lookups/insert! *ds* zone [(ptr 2 (- now 110.0) mac) (ptr 3 (- now 100.0) mac) (ptr 4 (- now 90.0) mac)
+                                (ptr 5 (- now 80.0) echo)])))
+
+(deftest names-only-hides-ptr-lookups-and-says-how-many
+  (seed-ptr!)
+  (let [body #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))
+        all  (body {})
+        only (body {"qtype" "-PTR"})]
+    (testing "every lookup by default, with a way to names only"
+      (is (str/includes? all "<a aria-current=\"true\" class=\"btn\" data-nav=\"\" href=\"/\""))
+      (is (str/includes? all "href=\"/?qtype=-PTR\""))
+      (is (str/includes? all "id=\"device-74-58-f3-a6-ef-59\"") "the PTR-only device has a card")
+      (is (not (str/includes? all "PTR lookups hidden"))))
+    (testing "names only"
+      (is (re-find #"<a aria-current=\"true\" class=\"btn\" data-nav=\"\" href=\"/\?qtype=-PTR\" title=\"Hide PTR lookups" only))
+      (is (not (str/includes? only "<span class=\"hidden\">")) "no summary beside the switch")
+      (is (str/includes? only "MacBook &lt;Pro&gt;: 1 lookup") "the trace counts the name only")
+      (is (str/includes? only "; 3 PTR lookups hidden") "and says what it hides")
+      (is (not (str/includes? only "id=\"device-74-58-f3-a6-ef-59\"")) "no card for PTR lookups only")
+      (is (not (str/includes? only "id=\"silent\"")) "nor is it silent: its lookups reached Pi-hole")
+      (is (str/includes? only (str "href=\"/?open=" mac "&amp;qtype=-PTR\"")) "links keep the filter"))
+    (testing "the open device's domains"
+      (is (str/includes? (body {"open" mac}) ptr-name))
+      (let [open (body {"open" mac "qtype" "-PTR"})]
+        (is (str/includes? open "a.example"))
+        (is (not (str/includes? open (str ">" ptr-name "<"))) "the PTR name is not listed")))))
+
+(deftest names-only-with-nothing-but-ptr-lookups
+  (seed-ptr!)
+  (jdbc/execute! *ds* ["DELETE FROM minute_count WHERE device = ? AND minute * 60 < ?" mac
+                       (- (quot (System/currentTimeMillis) 1000) 115)])
+  (jdbc/execute! *ds* ["DELETE FROM hour_count"])
+  (jdbc/execute! *ds* ["DELETE FROM lookup WHERE domain_id = (SELECT id FROM domain WHERE name = 'a.example')"])
+  (let [body (:body ((handlers/page (deps)) {:query-params {"qtype" "-PTR" "domain" ptr-name} :csp-nonce "n"}))]
+    (is (str/includes? body "Only PTR lookups in this period, hidden by Names only.")
+        "a pivot to a reverse name under names only")
+    (is (str/includes? body "<a data-nav=\"\" href=\"/?domain=") "a way back to every lookup")))
+
+(deftest names-only-before-ptr-lookups-were-told-apart
+  (seed-ptr!)
+  (let [now   (quot (System/currentTimeMillis) 1000)
+        since (query-types/counted-from zone (- now 3600))]
+    (state/put! *ds* :ptr-counted-from (- now 3600))
+    (let [body (:body ((handlers/page (deps)) {:query-params {"qtype" "-PTR"} :csp-nonce "n"}))]
+      (is (str/includes? body (str "data-covered-from=\"" since "\"")) "earlier minutes are hatched")
+      (is (str/includes? body "told apart from ") "and the filter says so"))
+    (let [body (:body ((handlers/page (deps)) {:query-params {} :csp-nonce "n"}))]
+      (is (not (str/includes? body (str "data-covered-from=\"" since "\""))) "every lookup: nothing to hatch"))))

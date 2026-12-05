@@ -443,3 +443,25 @@
   (is (not (vr/before-history? :month (LocalDate/parse "2026-11-18") zone (at "2026-11-23"))))
   (is (= (LocalDate/parse "2026-10-01") (vr/previous-period :month (LocalDate/parse "2026-11-18"))))
   (is (= (LocalDate/parse "2026-11-23") (vr/next-period :week (LocalDate/parse "2026-11-18")))))
+
+(deftest the-query-types-are-in-the-url-and-follow-every-link
+  (let [mac "86:91:de:5a:d0:f5"
+        f   (+ dec-1 36000)
+        t   (+ dec-1 39600)
+        v   (vr/view {"day" "2026-12-01" "from" (str f) "to" (str t) "open" mac "qtype" "-PTR"} zone now)
+        l   (vr/links v)]
+    (is (= :names (:qtype v)))
+    (is (= (str "?day=2026-11-30&open=" mac "&qtype=-PTR") (:prev-day l)) "day links keep it")
+    (is (= (str "?open=" mac "&qtype=-PTR") (:last-24h l)))
+    (is (= (str "?range=week&open=" mac "&qtype=-PTR") (get-in l [:ranges :week])) "the current week")
+    (is (= (str "?day=2026-12-01&open=" mac "&qtype=-PTR") (:reset l)) "zoom links keep it")
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&qtype=-PTR&") (vr/pick-prefix v)) "a bar click keeps it")
+    (is (= (str "?open=" mac "&qtype=-PTR&") (vr/pan-prefix v)) "a drag keeps it")
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&qtype=-PTR&") (vr/pivot-prefix v)) "a pivot keeps it")
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac) (vr/qtype-query v nil)) "all lookups again")
+    (is (= [["open" mac] ["qtype" "-PTR"]] (vr/query-pairs (vr/day-form-params v))) "the day picker keeps it")
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac "&qtype=-PTR")
+           (vr/qtype-query (dissoc v :qtype) :names))))
+  (testing "anything but -PTR counts every lookup"
+    (is (nil? (:qtype (vr/view {"qtype" "A"} zone now))))
+    (is (= "" (:self (vr/links (vr/view {"qtype" "bogus"} zone now)))))))

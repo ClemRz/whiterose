@@ -7,7 +7,9 @@
 
  :whiterose/db
  {:path #or [#env WHITEROSE_DB_PATH
-             #profile {:dev "data/whiterose.db" :prod "/var/lib/whiterose/whiterose.db"}]}
+             #profile {:dev "data/whiterose.db" :prod "/var/lib/whiterose/whiterose.db"}]
+  ;; Migrations that count by local day need the zone.
+  :clock #ig/ref :whiterose/clock}
 
  :whiterose/pihole
  {:base-url #or [#env WHITEROSE_PIHOLE_URL "http://pi.hole"]

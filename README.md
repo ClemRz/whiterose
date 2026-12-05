@@ -19,6 +19,9 @@ history so you can go back to any day and zoom in on any minute.
   the window on screen.
 - Whether each device is online now: seen in the last run, missed by the
   Deco, or unknown when the Deco was not read.
+- Names only: hide PTR lookups (reverse lookups and service discovery,
+  which one laptop can make by the thousand) from the bars, totals, domain
+  lists and first sightings, with a count of what is hidden.
 - Tags from the Deco on each device (Wi-Fi network, parental-control group,
   the Deco unit it is connected to, Device Isolation); click one to filter.
 - Move day by day, or watch the rolling last 24 hours; or step back to see a
@@ -55,6 +58,7 @@ domains) for a configurable number of days.
 | `device_merge` | MAC ↔ the device it is, entered by hand (`whiterose merge`), as intervals |
 | `minute_count` | requests per device per minute (allowed / blocked / other), kept forever |
 | `hour_count` | the same per hour, kept forever: what week and month views read |
+| `minute_ptr_count`, `hour_ptr_count`, `daily_domain_ptr_count` | the same counts of PTR lookups only, kept forever: what *Names only* subtracts |
 | `daily_domain_count` | requests per device per domain per day, kept forever |
 | `tracker_*` | Ghostery's TrackerDB (domain → service, company, category), replaced monthly |
 | `domain_company` | each stored domain's TrackerDB company, rebuilt with each TrackerDB release |
@@ -202,6 +206,9 @@ a merge starts or ends.
 - Device-to-device lookups show intent, not traffic: two devices can talk
   without any DNS (by address, or via mDNS), and scanners can skip reverse
   lookups.
+- *Names only* tells PTR lookups apart from when their counts began: on an
+  install upgraded after raw lookups were pruned, earlier periods are left
+  out (hatched) under it, never shown with their PTR lookups in.
 - Lookups older than whiterose's first run are attributed from Pi-hole's
   network table, which is approximate when IPs changed hands.
 - "New" means new since whiterose's records began: nothing first seen in

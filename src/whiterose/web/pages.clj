@@ -20,6 +20,7 @@
             [whiterose.domain-info :as domain-info]
             [whiterose.lan-lookups :as lan-lookups]
             [whiterose.mac :as mac]
+            [whiterose.query-types :as query-types]
             [whiterose.source-status :as source-status]
             [whiterose.unusual-hours :as unusual-hours]
             [whiterose.view-range :as vr])
@@ -417,7 +418,7 @@
                (str " (" (quot span 60) " min)")))))))
 
 (defn- breakdown-panel
-  [{:keys [domains firsts log-from from to looked-up looked-up-by daily? lost?]} v zone]
+  [{:keys [domains firsts log-from from to looked-up looked-up-by daily? lost? untyped? since]} v zone]
   [:div.breakdown
    (when (:sel v)
      [:p.selection
@@ -429,6 +430,9 @@
                      " listed for this window's whole days, not for the hours around them.")
                 (str "Domains are kept for the configured retention; lookups before "
                      (fmt-time zone log-from) " are no longer listed."))])
+   (when untyped?
+     [:p.note (str "PTR lookups are told apart from " (fmt-time zone since)
+                   " on: domains of the days before it are not listed under Names only.")])
    (firsts-section firsts v zone)
    (let [by-domain (into {} (map (juxt :domain identity)) (:domains firsts))]
      [:div.lists
@@ -480,12 +484,38 @@
    (when q
      [:a.btn.clear {:href (str "/" (vr/unfiltered-query v)) :data-nav ""} "Clear filter"])])
 
+(defn- hidden-text
+  "Since when the query-type filter tells PTR lookups apart, when the range
+  starts before; nil otherwise."
+  [v {:keys [since]} zone]
+  (when (and since (< (first (:base v)) since))
+    (str "PTR lookups told apart from " (fmt-time zone since) " on: earlier lookups are left out")))
+
+(defn- qtype-switch
+  "All lookups or Names only (PTR lookups hidden): links in a segmented
+  group, the current one pressed; with the filter on, since when it can
+  tell PTR lookups apart if the range starts before."
+  [v hidden zone]
+  [:div.qtypes
+   [:div.seg {:role "group" :aria-label "Lookups counted"}
+    (for [{:keys [id label title]} query-types/presets]
+      [:a {:class        "btn"
+           :href         (str "/" (vr/qtype-query v id))
+           :data-nav     ""
+           :title        title
+           :aria-current (when (= id (:qtype v)) "true")}
+       label])]
+   (when-let [text (and hidden (hidden-text v hidden zone))]
+     [:span.hidden text])])
+
 (defn- tag-bar
-  "The text filter, then every tag of the view's devices to filter on (the
-  window's flags first), a way to clear the tag filter, and the limits."
-  [v facets]
+  "The text filter, the query types, then every tag of the view's devices
+  to filter on (the window's flags first), a way to clear the tag filter,
+  and the limits."
+  [v {:keys [facets hidden zone]}]
   [:div.tagbar
    (text-filter v)
+   (qtype-switch v hidden zone)
    [:nav.tags {:aria-label "Filter by tag"}
     (for [f facets] (pill v f {:n (:count f)}))
     (when (seq (:tags v))
@@ -647,7 +677,9 @@
                      (when (seq picks) (str "; " (str/join "; " (map :label picks))))
                      (unusual-text unusual zone dated?)
                      (when-let [d (:daily device)]
-                       (when (pos? d) (str "; " (plural d "more lookup") " on days kept as daily counts only"))))
+                       (when (pos? d) (str "; " (plural d "more lookup") " on days kept as daily counts only")))
+                     (when-let [h (:hidden device)]
+                       (when (pos? h) (str "; " (plural h "PTR lookup") " hidden"))))
         open?   (= key (:key breakdown))
         panel   (dom-id "domains-" key)
         n-home  (device-picks/home-devices looked-up)
@@ -723,7 +755,7 @@
   "Why the view has no device, and where to go when it is outside the
   history. With silent devices listed below, it speaks of devices with
   lookups only."
-  [{:keys [from to q tags] :as v} {:keys [zone coverage silent pivot]}]
+  [{:keys [from to q tags] :as v} {:keys [zone coverage silent pivot hidden]}]
   (let [{:keys [fetched-from fetched-until]} coverage
         start-day (when fetched-from (vr/today zone fetched-from))
         none      (if (seq silent) "No device with lookups" "No device")]
@@ -733,6 +765,9 @@
                                    " matches “" q "” in this period.")]
        q                  [:p (str none " matches “" q "” in this period.")]
        (seq tags)         [:p (str none " has these tags in this period.")]
+       (and hidden (pos? (:lookups hidden)))
+       [:p "Only PTR lookups in this period, hidden by Names only. "
+        [:a {:href (str "/" (vr/qtype-query v nil)) :data-nav ""} "Show all lookups"]]
        pivot              [:p (str "No device " (pivot-verb pivot) " in this period.")]
        (nil? fetched-from) [:p "No history fetched for this period: whiterose fetches from Pi-hole every 5 minutes, or now with Fetch now."]
        (<= to fetched-from)
@@ -782,9 +817,12 @@
   (let [{:keys [fetched-from fetched-until]} (:coverage ctx)
         pivot (:pivot ctx)
         ;; A pivot's traces come from the raw log only: older minutes are not fetched.
-        covered-from (if pivot
-                       (when (and fetched-from (:log-from pivot)) (max fetched-from (:log-from pivot)))
-                       fetched-from)
+        ;; Under Names only, minutes before PTR lookups are told apart are not counted.
+        since        (:since (:hidden ctx))
+        covered-from (cond
+                       pivot (when (and fetched-from (:log-from pivot)) (max fetched-from (:log-from pivot)))
+                       since (some-> fetched-from (max since))
+                       :else fetched-from)
         ticks (json/write-value-as-string (vr/ticks zone from to))
         axis  {:data-from from :data-to to :data-bucket bucket :data-zone (str zone) :data-ticks ticks}]
     [:div#view (merge axis
@@ -803,7 +841,7 @@
                        :data-covered-from  (some-> covered-from long)
                        :data-covered-until (some-> fetched-until long)})
      (toolbar v devices ctx)
-     (tag-bar v (:facets ctx))
+     (tag-bar v ctx)
      (when pivot (pivot-bar v pivot devices ctx))
      (if (seq devices)
        [:div#devices.record

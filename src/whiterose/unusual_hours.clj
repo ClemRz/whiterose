@@ -219,12 +219,19 @@
   (`history`), and its unusual hours (`spans`) in the visible window, whose
   hours may reach past its edges. `fetched-from` is when whiterose's records
   begin. A device still learning costs no read of its hours. A merged
-  device's MACs are one device (`intervals`, `whiterose.store.merges`)."
-  ([ds zone v devices fetched-from] (for-view ds zone v devices fetched-from []))
-  ([ds ^ZoneId zone {:keys [from to base]} devices fetched-from intervals]
+  device's MACs are one device (`intervals`, `whiterose.store.merges`).
+
+  Under a query-type filter `qt` (`whiterose.query-types`), the baseline and
+  the window count the same lookups (PTR ones left out), so like is weighed
+  with like; its history starts no earlier than the filter's `:since`, when
+  PTR lookups begin to be told apart."
+  ([ds zone v devices fetched-from] (for-view ds zone v devices fetched-from [] nil))
+  ([ds zone v devices fetched-from intervals] (for-view ds zone v devices fetched-from intervals nil))
+  ([ds ^ZoneId zone {:keys [from to base]} devices fetched-from intervals qt]
    (let [start   (first (or base [from to]))
+         records (if-let [s (:since qt)] (some-> fetched-from (max s)) fetched-from)
          firsts  (lookups/first-hours ds devices intervals)
-         hist    (into {} (map (fn [d] [d (history zone start (some-> (get firsts d) (* 3600)) fetched-from)]))
+         hist    (into {} (map (fn [d] [d (history zone start (some-> (get firsts d) (* 3600)) records)]))
                        devices)
          ripe    (filterv #(>= (apply days-between (get hist %)) min-days) devices)
          day     (.toLocalDate (local zone start))
@@ -232,13 +239,14 @@
                                       (quot (day-start (.minusDays day history-days) zone) 3600)
                                       (ceil-hour (day-start day zone))
                                       1
-                                      intervals)
+                                      intervals
+                                      qt)
          bases   (into {} (map (fn [d]
                                  (let [[f t] (get hist d)]
                                    [d (baseline (days-between f t) (by-hour-of-day zone (get past d []) f t))])))
                        devices)
          ready   (filterv #(= :ready (:state (get bases %))) devices)
-         now     (lookups/hour-totals ds ready (quot from 3600) (ceil-hour to) min-lookups intervals)]
+         now     (lookups/hour-totals ds ready (quot from 3600) (ceil-hour to) min-lookups intervals qt)]
      (into {}
            (map (fn [d] [d {:baseline (get bases d) :spans (spans (get bases d) zone (get now d []))}]))
            devices))))

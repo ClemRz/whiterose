@@ -65,17 +65,19 @@
 (defn- daily-only
   "{device n}: the lookups of `target` on `days` (consecutive ISO dates)
   that the raw log no longer holds: the daily counts less what is left of
-  them in the raw log (a day may be pruned in part)."
-  [ds zone target days intervals]
+  them in the raw log (a day may be pruned in part). Under query-type filter
+  `qt`, the lookups it counts."
+  [ds zone target days intervals qt]
   (if (empty? days)
     {}
     (let [kept (lookups/target-device-totals ds target
                                              (first (day-span zone (first days)))
                                              (second (day-span zone (peek days)))
-                                             intervals)]
+                                             intervals
+                                             qt)]
       (into {}
             (keep (fn [[device n]] (let [m (- n (get kept device 0))] (when (pos? m) [device m]))))
-            (lookups/target-day-totals ds target days intervals)))))
+            (lookups/target-day-totals ds target days intervals qt)))))
 
 (defn for-view
   "The pivot of view `v`, or nil without one: {:target :name :known? :counts
@@ -85,26 +87,30 @@
   `:name` is the domain, or the company's TrackerDB name (its id when
   TrackerDB does not list it: `:known?` false). `records` are
   {:lookups-from}; `intervals` the merges in force
-  (`whiterose.store.merges`): a merged device's MACs are one device."
-  ([ds zone v records] (for-view ds zone v records []))
-  ([ds zone {:keys [from to base] :as v} {:keys [lookups-from]} intervals]
+  (`whiterose.store.merges`): a merged device's MACs are one device. Under
+  query-type filter `qt` (`whiterose.query-types`) every count, and the
+  first and last sightings, leave out the lookups it hides."
+  ([ds zone v records] (for-view ds zone v records [] nil))
+  ([ds zone v records intervals] (for-view ds zone v records intervals nil))
+  ([ds zone {:keys [from to base] :as v} {:keys [lookups-from]} intervals qt]
    (when-let [t (target v)]
      (let [[bf bt]  (or base [from to])
            log-from (lookups/oldest-at ds)
-           raw      (lookups/target-device-totals ds t bf bt intervals)
-           daily    (daily-only ds zone t (pruned-days zone bf bt log-from) intervals)
+           raw      (lookups/target-device-totals ds t bf bt intervals qt)
+           daily    (daily-only ds zone t (pruned-days zone bf bt log-from) intervals qt)
            devices  (into (set (keys raw)) (keys daily))
-           spans    (lookups/target-day-span ds t devices intervals)
+           spans    (lookups/target-day-span ds t devices intervals qt)
            edge     (fn [k which]
                       (lookups/target-at ds t which
                                          (mapv (fn [[d span]] (into [d] (day-span zone (get span k)))) spans)
-                                         intervals))
+                                         intervals
+                                         qt))
            company  (when-let [c (:company t)] (get (domain-companies/names ds [c]) c))]
        {:target   t
         :name     (or (:domain t) company (:company t))
         :known?   (boolean (or (:domain t) company))
-        :counts   {:rows        (lookups/target-bar-counts ds t v intervals)
-                   :histogram   (lookups/target-minute-histogram ds t from to intervals)
+        :counts   {:rows        (lookups/target-bar-counts ds t v intervals qt)
+                   :histogram   (lookups/target-minute-histogram ds t from to intervals qt)
                    :base-totals (merge-with max raw daily)}
         :daily    daily
         :reach    (reach zone spans (edge :first-day :first) (edge :last-day :last) lookups-from)

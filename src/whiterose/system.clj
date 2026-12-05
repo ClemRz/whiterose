@@ -13,9 +13,9 @@
 (defmethod ig/init-key :whiterose/clock [_ {:keys [zone]}]
   {:zone (ZoneId/of zone)})
 
-(defmethod ig/init-key :whiterose/db [_ {:keys [path]}]
+(defmethod ig/init-key :whiterose/db [_ {:keys [path clock]}]
   (let [ds (connection/datasource path)]
-    (migrations/migrate! ds)
+    (migrations/migrate! ds (:zone clock))
     (log/info "Database at" path)
     ds))
 

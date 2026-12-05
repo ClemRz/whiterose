@@ -94,8 +94,8 @@
 
 (defn- firsts
   "{:domains :companies} first seen in [from, to), for `device` or every
-  device (nil)."
-  [ds zone from to lookups-from device intervals]
+  device (nil), under query-type filter `qt`."
+  [ds zone from to lookups-from device intervals qt]
   (if (or (nil? lookups-from) (<= to (+ lookups-from grace-seconds)))
     {:domains [] :companies []}
     (let [day-from (lookups/local-day zone from)
@@ -103,7 +103,8 @@
                                                    :day-to   (lookups/local-day zone (dec to))
                                                    :since    (day-start zone day-from)
                                                    :device   device}
-                                               intervals)
+                                               intervals
+                                               qt)
                         (mapv (partial sighting zone)))
           before   (domain-companies/reached-before ds (into #{} (comp (filter :company) (map (juxt :device :company))) rows)
                                                     day-from intervals)]
@@ -124,10 +125,13 @@
 (defn for-view
   "First sightings in view `v`'s window, for the cards: {:counts {device
   {:domains n :companies n}} :devices {mac first-seen}}. `records` are
-  {:lookups-from :devices-from}; `intervals` the merges in force."
-  ([ds zone v records] (for-view ds zone v records []))
-  ([ds zone {:keys [from to]} {:keys [lookups-from devices-from]} intervals]
-   (let [{:keys [domains companies]} (firsts ds zone from to lookups-from nil intervals)
+  {:lookups-from :devices-from}; `intervals` the merges in force; `qt` the
+  query-type filter (`whiterose.query-types`): a domain looked up by PTR
+  lookups only is not a first sighting under it."
+  ([ds zone v records] (for-view ds zone v records [] nil))
+  ([ds zone v records intervals] (for-view ds zone v records intervals nil))
+  ([ds zone {:keys [from to]} {:keys [lookups-from devices-from]} intervals qt]
+   (let [{:keys [domains companies]} (firsts ds zone from to lookups-from nil intervals qt)
          tally (fn [k rows] (reduce (fn [acc {:keys [device]}] (update-in acc [device k] (fnil inc 0))) {} rows))]
      {:counts  (merge-with merge (tally :domains domains) (tally :companies companies))
       :devices (into {}
@@ -140,10 +144,11 @@
   :exact? :verdict}] (a company's verdict is its first domain's)
   :device first-seen-or-nil :records-began? bool}; `:records-began?` when
   the window overlaps the first records, whose first sightings are not
-  marked. `intervals` are the merges in force."
-  ([ds zone device from to records] (for-device ds zone device from to records []))
-  ([ds zone device from to {:keys [lookups-from devices-from]} intervals]
-   (let [{:keys [domains companies]} (firsts ds zone from to lookups-from device intervals)
+  marked. `intervals` are the merges in force, `qt` the query-type filter."
+  ([ds zone device from to records] (for-device ds zone device from to records [] nil))
+  ([ds zone device from to records intervals] (for-device ds zone device from to records intervals nil))
+  ([ds zone device from to {:keys [lookups-from devices-from]} intervals qt]
+   (let [{:keys [domains companies]} (firsts ds zone from to lookups-from device intervals qt)
          names (domain-companies/names ds (map :company companies))
          seen  (get (first-seen-between ds from to intervals) device)]
      {:domains        (mapv #(select-keys % [:domain :company :at :exact? :verdict]) domains)

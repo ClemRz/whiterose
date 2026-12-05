@@ -145,15 +145,18 @@
   its minutes. `counts` ({:rows :histogram :base-totals}: the window's bar
   counts and minute histogram, and the base window's {device total})
   replace every lookup's counts, as the pivot's do
-  (`whiterose.domain-devices`)."
-  ([ds v] (series ds v [] nil))
-  ([ds v intervals] (series ds v intervals nil))
-  ([ds {:keys [from to base bars] :as v} intervals counts]
+  (`whiterose.domain-devices`). Without them, the counts are read under
+  the query-type filter `qt` (`whiterose.query-types`; nil, every lookup):
+  a device left with no lookup has no card."
+  ([ds v] (series ds v [] nil nil))
+  ([ds v intervals] (series ds v intervals nil nil))
+  ([ds v intervals counts] (series ds v intervals counts nil))
+  ([ds {:keys [from to base bars] :as v} intervals counts qt]
    (let [[bf bt] (or base [from to])
          {:keys [rows histogram base-totals]}
-         (or counts {:rows        (lookups/bar-counts ds v intervals)
-                     :histogram   (lookups/minute-histogram ds from to intervals)
-                     :base-totals (lookups/device-totals ds bf bt intervals)})
+         (or counts {:rows        (lookups/bar-counts ds v intervals qt)
+                     :histogram   (lookups/minute-histogram ds from to intervals qt)
+                     :base-totals (lookups/device-totals ds bf bt intervals qt)})
          bars-of (bucket-rows rows v)
          minutes (histogram-stats histogram)
          order   (device-order base-totals (keys bars-of))

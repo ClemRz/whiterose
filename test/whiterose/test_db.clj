@@ -2,7 +2,8 @@
   "A fresh, migrated SQLite database per test."
   (:require [whiterose.db.connection :as connection]
             [whiterose.db.migrations :as migrations])
-  (:import (java.io File)))
+  (:import (java.io File)
+           (java.time ZoneId)))
 
 (def ^:dynamic *ds* nil)
 
@@ -11,7 +12,7 @@
   (let [f (File/createTempFile "whiterose-test" ".db")]
     (.deleteOnExit f)
     (doto (connection/datasource (.getPath f))
-      (migrations/migrate!))))
+      (migrations/migrate! (ZoneId/of "UTC")))))
 
 (defn with-db
   "Fixture binding `*ds*` to a fresh database."

@@ -26,12 +26,16 @@
                        traces counting its lookups only (`whiterose.domain-devices`)
   - `company=ORG`      the same across every domain of TrackerDB organization
                        ORG (its id); `domain` wins when both are given
+  - `qtype=-PTR`       count names only: PTR lookups (address to name, service
+                       discovery) hidden everywhere (`whiterose.query-types`);
+                       absent = every lookup
 
   The URL is the whole state, so every view can be bookmarked, reloaded and
   reached with the browser's Back and Forward."
   (:require [clojure.spec.alpha :as s]
             [clojure.string :as str]
-            [whiterose.domain-info :as domain-info])
+            [whiterose.domain-info :as domain-info]
+            [whiterose.query-types :as query-types])
   (:import (java.net URLEncoder)
            (java.nio.charset StandardCharsets)
            (java.time DayOfWeek Instant LocalDate ZoneId ZonedDateTime)
@@ -232,7 +236,7 @@
   at epoch second `now`:
   {:range :day|:week|:month :mode :day|:last24|:current :day LocalDate :today
    :anchor :base [from to] :moved? :latest :from :to :zoomed? :bucket :edges
-   :bars :open :sel :tags :q :domain :company}.
+   :bars :open :sel :tags :q :domain :company :qtype}.
 
   `:base` is the whole range the page is about: the day, the last 24 h
   (`:last24`), the week or month holding `:day` (`:day` is its first day),
@@ -249,7 +253,8 @@
   future day falls back to the last 24 h (or the current week or month); a
   moved base that lands on a calendar period or on the last 24 h is that
   period or the last 24 h. `:domain` or `:company` (one at most) is the
-  pivot, nil without one."
+  pivot, nil without one. `:qtype` is :names when PTR lookups are hidden,
+  nil for every lookup."
   [params ^ZoneId zone now]
   (let [p        #(or (get params %) (get params (keyword %)))
         range    (parse-range (p "range"))
@@ -304,7 +309,8 @@
      :tags    (parse-tags (p "tag"))
      :q       (parse-query (p "q"))
      :domain  domain
-     :company (when-not domain (parse-company (p "company")))}))
+     :company (when-not domain (parse-company (p "company")))
+     :qtype   (query-types/parse (p "qtype"))}))
 
 (defn pan-step
   "The step, in seconds, a drag moves view `v`'s base by: a minute in a
@@ -319,9 +325,10 @@
 
 (defn query-pairs
   "The [name value] pairs, in URL order, for {:range :day :base :from :to
-  :open :sel :domain :company :tags :q}: what a link's query string or a GET
-  form's hidden inputs carry. A :day range is the default, left out."
-  [{:keys [range day base from to open sel domain company tags q]}]
+  :open :sel :domain :company :tags :q :qtype}: what a link's query string
+  or a GET form's hidden inputs carry. A :day range is the default, left
+  out."
+  [{:keys [range day base from to open sel domain company tags q qtype]}]
   (cond-> []
     (#{:week :month} range) (conj ["range" (name range)])
     day  (conj ["day" (str day)])
@@ -333,21 +340,23 @@
     domain  (conj ["domain" domain])
     company (conj ["company" company])
     true (into (map (fn [t] ["tag" t])) tags)
-    q    (conj ["q" q])))
+    q    (conj ["q" q])
+    qtype (conj ["qtype" (query-types/param qtype)])))
 
 (defn- encode [^String s] (URLEncoder/encode s StandardCharsets/UTF_8))
 
 (defn query-string
   "The query string (with `?`, or \"\" when empty) for {:range :day :base
-  :from :to :open :sel :domain :company :tags :q}."
+  :from :to :open :sel :domain :company :tags :q :qtype}."
   [params]
   (let [parts (map (fn [[k v]] (str k "=" (if (#{"tag" "q" "domain" "company"} k) (encode v) v))) (query-pairs params))]
     (if (seq parts) (str "?" (str/join "&" parts)) "")))
 
 (defn- base-params
   "The parameters every link of view `v` keeps: the range, the day (or the
-  moved base), the open device, the pivot, the tag filter, the text filter."
-  [{:keys [range mode day moved? base open domain company tags q]}]
+  moved base), the open device, the pivot, the tag filter, the text filter,
+  the query types."
+  [{:keys [range mode day moved? base open domain company tags q qtype]}]
   (cond-> {}
     range         (assoc :range range)
     moved?        (assoc :base base)
@@ -356,11 +365,12 @@
     domain        (assoc :domain domain)
     company       (assoc :company company)
     (seq tags)    (assoc :tags tags)
-    q             (assoc :q q)))
+    q             (assoc :q q)
+    qtype         (assoc :qtype qtype)))
 
 (def ^:private kept
   "What a move to another day or period keeps."
-  [:range :open :domain :company :tags :q])
+  [:range :open :domain :company :tags :q :qtype])
 
 (def ranges
   "The ranges a view can show, in the order of their controls."
@@ -455,6 +465,12 @@
   "The query string of view `v` without its text filter."
   [v]
   (query-string (dissoc (here v) :q)))
+
+(defn qtype-query
+  "The query string of view `v` counting the lookups of `qtype`
+  (`whiterose.query-types/presets`: nil for all of them)."
+  [v qtype]
+  (query-string (assoc (here v) :qtype qtype)))
 
 (defn untagged-query
   "The query string of view `v` without its tag filter."
@@ -628,6 +644,10 @@
   :ret  string?)
 (s/def ::domain string?)
 (s/def ::company string?)
+
+(s/fdef qtype-query
+  :args (s/cat :v map? :qtype :whiterose.query-types/qtype)
+  :ret  string?)
 
 (s/fdef query-string
   :args (s/cat :params map?)
