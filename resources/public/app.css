@@ -217,6 +217,8 @@ input[type="search"] { width: 240px; max-width: 100%; }
 .pill.flag .n { color: var(--pen); }
 .pill.flag.on { background: var(--pen); color: var(--ground); }
 .pill.flag.on .n { color: var(--ground); }
+.pill.lan .kind { color: inherit; }
+.pill.lan.on { background: var(--pen); color: var(--ground); }
 .pill.lan:hover, .pill.flag:hover, .pill.unusual:hover { box-shadow: inset 0 0 0 1px var(--pen); }
 .btn.clear { height: 22px; padding: 0 8px; font-size: 12px; }
 /* All lookups / Names only, then what Names only hides, in secondary ink. */
@@ -288,6 +290,13 @@ h2.name, h3.name {
   font-size: 12px; color: var(--ink-2);
 }
 .btn.toggle[aria-expanded="true"] { color: var(--ground); background: var(--ink); border-color: var(--ink); }
+/* Domains or companies first seen from the device in the window: the domain
+   list's "new" mark, in the button's own colour so it inverts when open. */
+.toggle-new {
+  padding: 0 3px; border: 1px solid currentColor; border-radius: 2px;
+  font: 600 10px/1.2 var(--mono); color: var(--ink);
+}
+.btn.toggle[aria-expanded="true"] .toggle-new { color: var(--ground); }
 /* The addresses take an ellipsis when too long; the private marker after
    them never does (nor clips its hint). */
 .sub { display: flex; min-width: 0; color: var(--ink-2); font: 12px/1.4 var(--mono); white-space: nowrap; }

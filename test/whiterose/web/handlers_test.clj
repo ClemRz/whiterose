@@ -218,7 +218,10 @@
                                  :domain "123.68.168.192.in-addr.arpa" :qtype "PTR" :status "CACHE"
                                  :verdict :allowed}]))
   (let [body #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))]
-    (is (str/includes? (body {}) ">Looked up 1 home device</a>"))
+    (is (re-find #"class=\"pill lan\" data-nav=\"\" href=\"/\?tag=flag%3Alooked-up\"><span class=\"kind\"><svg[^>]*>.*?</svg><span class=\"vh\">Looked up</span></span>1 home device</a>" (body {}))
+        "the pill filters on the flag, like a tag")
+    (is (str/includes? (body {"tag" "flag:looked-up"}) "class=\"pill lan on\" data-nav=\"\" href=\"/\"")
+        "selected, it removes the flag from the filter")
     (is (re-find #"data-picks=\"\d+\|probe\|looked up 1 home device · \d\d:\d\d\"" (body {})))
     (testing "the facet filters on the window's flag"
       (is (str/includes? (body {}) "href=\"/?tag=flag%3Alooked-up\""))
@@ -228,7 +231,7 @@
       (is (str/includes? open "Home devices it looked up"))
       (is (str/includes? open "Unknown device<span class=\"ip\"> 192.168.68.123</span>"))
       (hints-resolve open))
-    (is (re-find #"<a aria-describedby=\"hint-device-86-91-de-5a-d0-f5-lan\" class=\"pill lan\"[^>]*>Looked up 1 home device</a><span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-lan\" role=\"tooltip\">It asked for the names" (body {}))
+    (is (re-find #"<a aria-describedby=\"hint-device-86-91-de-5a-d0-f5-lan\" class=\"pill lan\"[^>]*>.*?1 home device</a><span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-lan\" role=\"tooltip\">Looked up the names of 1 home device in this window: show only devices that did" (body {}))
         "the flag says what it means")))
 
 (deftest the-toolbar-and-the-header-hint-what-their-labels-do-not-say
@@ -411,8 +414,10 @@
     (state/put! *ds* :fetched-from (- now (* 3 86400)))
     (state/put! *ds* :fetched-until now)
     (let [all (body {})]
-      (is (str/includes? all (str "<a aria-describedby=\"hint-device-86-91-de-5a-d0-f5-new\" class=\"pill new\" data-nav=\"\" href=\"/?open=" mac "\"")))
-      (is (str/includes? all ">New: 1 domain</a><span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-new\" role=\"tooltip\">First looked up by this device in this window: open its domains</span>"))
+      (is (str/includes? all "Domains<span class=\"toggle-new\">new</span><svg")
+          "the Domains button of the MacBook marks its new domain")
+      (is (str/includes? all "<span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-domains\" role=\"tooltip\">Blocked and allowed domains in this time window. New to this device: 1 domain looked up</span>"))
+      (is (not (str/includes? all ">New: ")) "no separate pill for new domains")
       (is (re-find #"<span aria-describedby=\"hint-device-aa-bb-cc-00-11-22-new-device\" class=\"pill new\" tabindex=\"0\">New device</span><span class=\"hint-tip\" id=\"hint-device-aa-bb-cc-00-11-22-new-device\" role=\"tooltip\">First seen on the network [A-Z][a-z]{2} \d+ \d\d:\d\d</span>" all))
       (hints-resolve all)
       (is (= 1 (count (re-seq #">New device<" all))) "the MacBook was seen before"))
@@ -429,7 +434,7 @@
     (testing "the records' first day marks nothing"
       (state/put! *ds* :fetched-from (- now 3600))
       (let [open (body {"open" mac})]
-        (is (not (str/includes? open ">New: ")))
+        (is (not (str/includes? open "toggle-new")))
         (is (not (str/includes? open "class=\"new\"")))
         (is (str/includes? open "whiterose&apos;s records begin in this window"))))))
 
@@ -510,10 +515,10 @@
     (lookups/insert! *ds* zone [{:id 70 :at (- now 60.0) :client-ip "192.168.68.102" :device mac
                                  :domain "123.68.168.192.in-addr.arpa" :qtype "PTR" :status "CACHE" :verdict :allowed}])
     (is (str/includes? (body {}) "id=\"silent\""))
-    (is (str/includes? (body {}) ">Looked up 1 home device</a>"))
+    (is (str/includes? (body {}) ">1 home device</a>"))
     (let [b (body {"domain" "a.example"})]
       (is (not (str/includes? b "id=\"silent\"")) "no silent devices")
-      (is (not (str/includes? b "Looked up 1 home device")) "no home-network lookups"))))
+      (is (not (str/includes? b "pill lan")) "no home-network lookups"))))
 
 (deftest a-company-pivots-across-its-domains
   (seed!)

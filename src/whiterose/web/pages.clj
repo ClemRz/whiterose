@@ -658,26 +658,23 @@
           (presence-text zone presence (:stale-since sources))
           {:class "presence-hint"})))
 
-(defn- new-pills
-  "The card's first sightings in the window: a link to the domains when it
-  looked up domains or reached companies for the first time, and a mark when
-  the device itself first joined the network."
-  [{:keys [key] {:keys [domains companies device]} :new} v zone id]
-  (list
-   (when device
-     (hint (hint-id id "new-device") [:span.pill.new "New device"]
-           (str "First seen on the network " (fmt-time zone device))))
-   (when (or (pos? (or domains 0)) (pos? (or companies 0)))
-     (hint (hint-id id "new")
-           [:a.pill.new {:href (str "/" (vr/open-query v key)) :data-nav ""}
-            (str "New: " (str/join ", " (cond-> []
-                                          (pos? domains)   (conj (plural domains "domain"))
-                                          (pos? companies) (conj (plural companies "company" "companies")))))]
-           (str "First " (if (pos? (or domains 0)) "looked up" "reached")
-                " by this device in this window: open its domains")))))
+(defn- new-device-pill
+  "The card's mark when the device itself first joined the network in the
+  window. Nil otherwise."
+  [{{:keys [device]} :new} zone id]
+  (when device
+    (hint (hint-id id "new-device") [:span.pill.new "New device"]
+          (str "First seen on the network " (fmt-time zone device)))))
 
-(defn- new? [{{:keys [domains companies device]} :new}]
-  (or device (pos? (or domains 0)) (pos? (or companies 0))))
+(defn- new-domains
+  "What the device looked up or reached for the first time in the window,
+  in words (\"1 domain looked up, 2 companies reached\"). Nil without."
+  [{{:keys [domains companies]} :new}]
+  (let [domains (or domains 0) companies (or companies 0)]
+    (when (or (pos? domains) (pos? companies))
+      (str/join ", " (cond-> []
+                       (pos? domains)   (conj (str (plural domains "domain") " looked up"))
+                       (pos? companies) (conj (str (plural companies "company" "companies") " reached")))))))
 
 (defn- reach-line
   "In a pivot, when the device first and last looked its target up, over all
@@ -706,6 +703,25 @@
                (str/join ", " (map #(unusual-hours/span-time zone % dated?) (take 3 unusual)))
                (when (> (count unusual) 3) ", …")
                "): open its domains for " (unusual-hours/span-time zone span dated?)))))
+
+(defn- looked-up-pill
+  "The card's mark when the device looked up `n` other home devices in the
+  window: a magnifier and the count. Like any tag, it adds the looked-up flag
+  to the filter, or removes it when selected."
+  [v n id]
+  (let [flag (:id device-tags/looked-up-flag)
+        on?  (contains? (:tags v) flag)]
+    (hint (hint-id id "lan")
+          [:a {:class    (cond-> "pill lan" on? (str " on"))
+               :href     (str "/" (vr/tag-query v flag))
+               :data-nav ""}
+           [:span.kind
+            [:svg.icon {:viewBox "0 0 16 16" :aria-hidden "true" :focusable "false"}
+             [:path {:d "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10ZM10.5 10.5 14 14"}]]
+            [:span.vh "Looked up"]]
+           (plural n "home device")]
+          (str "Looked up the names of " (plural n "home device") " in this window: "
+               (if on? "stop filtering on devices that did" "show only devices that did")))))
 
 (defn- learning-mark
   "Says the device's usual hours are still being learned, so none is marked
@@ -761,7 +777,8 @@
         id      (dom-id "device-" key)
         panel   (dom-id "domains-" key)
         n-home  (device-picks/home-devices looked-up)
-        deco    (remove #(= :flag (:kind %)) tags)]
+        deco    (remove #(= :flag (:kind %)) tags)
+        firsts  (new-domains device)]
     [:section.row {:id id :data-filter (device-series/search-text device)
                    :class (when open? "open")}
      [:div.lead
@@ -773,20 +790,18 @@
                              :data-nav      ""
                              :aria-expanded (str open?)
                              :aria-controls panel}
-              "Domains" (caret open?)]
-             "Blocked and allowed domains in this time window")]
+              "Domains" (when firsts [:span.toggle-new "new"]) (caret open?)]
+             (str "Blocked and allowed domains in this time window"
+                  (when firsts (str ". New to this device: " firsts))))]
       (sub-line device id)
       (merged-line device zone id)
       (reach-line device zone id)
-      (when (or (seq deco) (seq looked-up) (new? device) (seq unusual) (= :learning (:state (:hours device))))
+      (when (or (seq deco) (seq looked-up) (:device (:new device)) (seq unusual) (= :learning (:state (:hours device))))
         [:div.pills
-         (new-pills device v zone id)
+         (new-device-pill device zone id)
          (unusual-pill device v zone dated? id)
          (when (seq looked-up)
-           (hint (hint-id id "lan")
-                 [:a.pill.lan {:href (str "/" (vr/open-query v key)) :data-nav ""}
-                  (str "Looked up " (plural n-home "home device"))]
-                 "It asked for the names of other home devices' addresses in this window: open its lookups"))
+           (looked-up-pill v n-home id))
          (map-indexed (fn [i t] (pill v t {:now now :zone zone :hint-id (hint-id id "tag" i)})) deco)
          (learning-mark device id)])]
      [:wr-chart (cond-> {:data-device  key
@@ -869,9 +884,9 @@
        (presence-dot device ctx id)]
       (sub-line device id)
       (merged-line device zone id)
-      (when (or (seq tags) (new? device))
+      (when (or (seq tags) (:device (:new device)))
         [:div.pills
-         (new-pills device v zone id)
+         (new-device-pill device zone id)
          (map-indexed (fn [i t] (pill v t {:now now :zone zone :hint-id (hint-id id "tag" i)})) tags)])]
      [:p.seen
       [:span "Last seen online " [:span.when (nbsp (fmt-time zone last-seen))]]
