@@ -41,6 +41,16 @@
   queries to its database with a delay. Duplicates are skipped by id."
   120)
 
+(def pending-hold-seconds
+  "How long a lookup Pi-hole has not resolved yet (`IN_PROGRESS`) is waited
+  for. Younger, it is not stored and the run's fetched time stops at it, so
+  the next run re-reads it with its final status (the lookup log is
+  append-only: a stored status is never corrected). Older, Pi-hole is taken
+  to have given up on it (no upstream answer): it is stored as it is, with
+  verdict :other, and the window moves on. So the fetched time is never held
+  more than this far behind the run. Three runs at the default interval."
+  900)
+
 (def pihole-fresh-seconds
   "A Pi-hole (MAC, IP) sighting newer than this counts as an observation."
   300)
@@ -191,25 +201,33 @@
 ;; ---------------------------------------------------------------------------
 
 (defn fetch-range!
-  "Fetch and store every lookup in [from, until). Returns {:read :inserted}.
-  A failure to read Pi-hole is recorded (`reaching-pihole!`) and rethrown."
+  "Fetch and store every lookup in [from, until) but the ones still waiting
+  for their final status at `now` (`lookup/pending?`). Returns {:read
+  :inserted :held :held-from}: `:held` lookups were left for a later run,
+  the oldest at `:held-from` (nil when none). A failure to read Pi-hole is
+  recorded (`reaching-pihole!`) and rethrown."
   [{:keys [ds pihole zone]} resolve-device now from until]
-  (let [store-page (fn [{:keys [read inserted]} page]
+  (let [store-page (fn [{:keys [read inserted held held-from]} page]
                      (try
-                       (let [ls (into [] (comp (keep lookup/->lookup)
-                                               (map #(assoc % :device (resolve-device (:client-ip %) (:at %)))))
-                                      page)]
-                         {:read     (+ read (count page))
-                          :inserted (+ inserted (jdbc/with-transaction [tx ds]
-                                                  (lookups/insert! tx zone ls)))})
+                       (let [{waiting true ls false}
+                             (group-by #(lookup/pending? % now pending-hold-seconds)
+                                       (into [] (comp (keep lookup/->lookup)
+                                                      (map #(assoc % :device (resolve-device (:client-ip %) (:at %)))))
+                                             page))]
+                         {:read      (+ read (count page))
+                          :inserted  (+ inserted (jdbc/with-transaction [tx ds]
+                                                   (lookups/insert! tx zone (or ls []))))
+                          :held      (+ held (count waiting))
+                          :held-from (reduce (fnil min ##Inf) held-from (map :at waiting))})
                        (catch Exception e
                          (throw (ex-info "Storing lookups failed" {::storing true} e)))))
         result     (reaching-pihole! ds now
                                      #(pihole/reduce-queries pihole
                                                              {:from from :until until :disk? (< from (- now pihole-memory-seconds))}
                                                              store-page
-                                                             {:read 0 :inserted 0}))]
-    (log/infof "Fetched %d..%d: %d read, %d new" (long from) (long until) (:read result) (:inserted result))
+                                                             {:read 0 :inserted 0 :held 0 :held-from nil}))]
+    (log/infof "Fetched %d..%d: %d read, %d new, %d unresolved left for later"
+               (long from) (long until) (:read result) (:inserted result) (:held result))
     result))
 
 (def day-seconds 86400)
@@ -267,7 +285,9 @@
   lookups a long silence cuts off from the next lease go to `ip:<address>`
   (`cut-off-runs!`). Prunes raw lookups older than `raw-retention-days`
   once a day, refreshes the TrackerDB once a month and maps the new domains
-  to their TrackerDB company. Records whether it reached Pi-hole and the
+  to their TrackerDB company. Lookups Pi-hole has not resolved yet are left
+  for a later run (`pending-hold-seconds`; past days hold none). Records
+  whether it reached Pi-hole and the
   Deco (`whiterose.source-status`). Returns a summary map."
   [{:keys [ds raw-retention-days first-run-backfill-days trackerdb-url] :as ctx} now & {:keys [backfill-days]}]
   (let [repairs   (repair-leases! ds now)
@@ -278,7 +298,9 @@
         first-run? (nil? until)
         start     (if first-run? (- now day-seconds) (- until overlap-seconds))
         recent    (fetch-range! ctx resolve now (max start (- now (* 91 day-seconds))) now)
-        _         (state/put! ds :fetched-until now)
+        ;; Complete up to the oldest lookup left unresolved (if any): the
+        ;; next run re-reads from there (`pending-hold-seconds`).
+        _         (state/put! ds :fetched-until (min now (or (:held-from recent) now)))
         _         (when first-run? (state/put! ds :fetched-from (- now day-seconds)))
         target    (some->> (or backfill-days (when first-run? first-run-backfill-days))
                            (* day-seconds) (- now))
@@ -300,6 +322,6 @@
                       (lookups/prune! ds (- now (* raw-retention-days day-seconds)))))
         trackers  (trackerdb/refresh-if-due! ds trackerdb-url now)
         _         (domain-companies/refresh! ds)]
-    (cond-> {:at now :inserted (:inserted recent) :backfilled backfill :pruned pruned
+    (cond-> {:at now :inserted (:inserted recent) :unresolved (:held recent) :backfilled backfill :pruned pruned
              :reattributed (+ moved (or cut-off 0))}
       trackers (assoc :trackerdb trackers))))

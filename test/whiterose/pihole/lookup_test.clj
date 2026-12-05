@@ -25,3 +25,10 @@
   (is (nil? (lookup/->lookup {:id 1 :domain "a" :client {:ip "1.2.3.4"}})))
   (is (nil? (lookup/->lookup {:id 1 :time 1.0 :client {:ip "1.2.3.4"}})))
   (is (nil? (lookup/->lookup {:id 1 :time 1.0 :domain "a" :client {}}))))
+
+(deftest an-unresolved-lookup-has-no-verdict-yet
+  (is (= :other (lookup/verdict "IN_PROGRESS")))
+  (let [l (lookup/->lookup {:id 1 :time 1000.0 :domain "a" :status "IN_PROGRESS" :client {:ip "1.2.3.4"}})]
+    (is (lookup/pending? l 1010 900) "young: its final status is still to come")
+    (is (not (lookup/pending? l 1900 900)) "old: Pi-hole will not resolve it any more")
+    (is (not (lookup/pending? (assoc l :status "FORWARDED") 1010 900)) "resolved")))

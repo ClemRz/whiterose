@@ -180,3 +180,55 @@
       (is (= macbook (get (devices-by-lookup) 2))))
     (testing "the minute counts follow"
       (is (empty? (jdbc/execute! *ds* ["SELECT * FROM minute_count WHERE device LIKE 'ip:%'"]))))))
+
+(defn- lookup-row [id]
+  (jdbc/execute-one! *ds* ["SELECT status, verdict FROM lookup WHERE id = ?" id]))
+
+(defn- minute-counts-of [device at]
+  (jdbc/execute-one! *ds* ["SELECT allowed, blocked, other FROM minute_count WHERE device = ? AND minute = ?"
+                           device (quot (long at) 60)]))
+
+(deftest an-unresolved-lookup-is-stored-with-its-final-status
+  ;; Pi-hole answers 6 IN_PROGRESS at the first run, while it is resolving
+  ;; it; by the next run gravity has blocked its CNAME.
+  (let [qs  (atom [(query 1 (- now 300) "192.168.68.121" "apple.com" "FORWARDED")
+                   (query 6 (- now 5) "192.168.68.121" "cdn.ads.example" "IN_PROGRESS")
+                   (query 7 (- now 2) "192.168.68.121" "icloud.com" "CACHE")])
+        run (fn [at]
+              (with-redefs [pihole/network-devices (constantly pihole-devices)
+                            pihole/reduce-queries  (fn [_ {:keys [from until]} f init]
+                                                     (let [page (filterv #(and (<= from (:time %)) (< (:time %) until)) @qs)]
+                                                       (if (seq page) (f init page) init)))
+                            deco/snapshot          (constantly [])]
+                (ingest/ingest! (ctx) at)))]
+    (is (= 2 (:inserted (run now))) "the unresolved lookup waits")
+    (is (nil? (lookup-row 6)))
+    (is (= (- now 5) (long (state/get-number *ds* :fetched-until)))
+        "the window stops at the unresolved lookup")
+    (swap! qs assoc 1 (query 6 (- now 5) "192.168.68.121" "cdn.ads.example" "GRAVITY_CNAME"))
+    (is (= 1 (:inserted (run (+ now 300)))) "the next run re-reads it, resolved")
+    (is (= {:lookup/status "GRAVITY_CNAME" :lookup/verdict "blocked"} (lookup-row 6)))
+    (is (= {:minute_count/allowed 1 :minute_count/blocked 1 :minute_count/other 0}
+           (minute-counts-of phone (- now 5)))
+        "counted once, as blocked")
+    (is (= (+ now 300) (long (state/get-number *ds* :fetched-until))))))
+
+(deftest a-lookup-left-unresolved-too-long-is-stored-as-other
+  (let [stuck (query 6 (- now 5) "192.168.68.121" "slow.example" "IN_PROGRESS")
+        run   (fn [at]
+                (with-redefs [pihole/network-devices (constantly pihole-devices)
+                              pihole/reduce-queries  (fn [_ {:keys [from until]} f init]
+                                                       (if (and (<= from (:time stuck)) (< (:time stuck) until))
+                                                         (f init [stuck])
+                                                         init))
+                              deco/snapshot          (constantly [])]
+                  (ingest/ingest! (ctx) at)))]
+    (run now)
+    (run (+ now 300))
+    (is (nil? (lookup-row 6)) "still waited for")
+    (is (= (- now 5) (long (state/get-number *ds* :fetched-until))))
+    (run (+ now ingest/pending-hold-seconds))
+    (is (= {:lookup/status "IN_PROGRESS" :lookup/verdict "other"} (lookup-row 6))
+        "no longer: kept as Pi-hole left it, neither allowed nor blocked")
+    (is (= (+ now ingest/pending-hold-seconds) (long (state/get-number *ds* :fetched-until)))
+        "the window moves on")))

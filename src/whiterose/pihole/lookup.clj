@@ -10,13 +10,19 @@
 
 (def allowed-statuses
   "Statuses that mean the lookup was answered normally."
-  #{"FORWARDED" "CACHE" "CACHE_STALE" "RETRIED" "RETRIED_DNSSEC" "IN_PROGRESS"})
+  #{"FORWARDED" "CACHE" "CACHE_STALE" "RETRIED" "RETRIED_DNSSEC"})
+
+(def unresolved-statuses
+  "Statuses of a query Pi-hole has not resolved yet: its final status, allowed
+  or blocked, comes later. Its verdict is :other."
+  #{"IN_PROGRESS"})
 
 (s/def ::verdict #{:allowed :blocked :other})
 
 (defn verdict
   "The verdict for Pi-hole status `status`: :allowed, :blocked or :other
-  (unknown, database busy, statuses added by later Pi-hole versions)."
+  (unknown, unresolved, database busy, statuses added by later Pi-hole
+  versions)."
   [status]
   (cond
     (blocked-statuses status) :blocked
@@ -50,6 +56,18 @@
   :args (s/cat :status (s/nilable string?))
   :ret  ::verdict)
 
+(defn pending?
+  "Whether lookup `l`, read at `now`, still waits for its final status: Pi-hole
+  had not resolved it yet (`unresolved-statuses`) and it is younger than
+  `hold-seconds`. Older, Pi-hole is taken to have given up on it."
+  [l now hold-seconds]
+  (boolean (and (unresolved-statuses (:status l))
+                (< (- now (:at l)) hold-seconds))))
+
 (s/fdef ->lookup
   :args (s/cat :q map?)
   :ret  (s/nilable ::lookup))
+
+(s/fdef pending?
+  :args (s/cat :l ::lookup :now number? :hold-seconds number?)
+  :ret  boolean?)
