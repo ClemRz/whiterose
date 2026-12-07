@@ -10,7 +10,8 @@
             [whiterose.store.ingest-state :as state]
             [whiterose.store.lookups :as lookups]
             [whiterose.test-db :refer [*ds* with-db]])
-  (:import (java.time ZoneId)))
+  (:import (java.io File)
+           (java.time ZoneId)))
 
 (use-fixtures :each with-db)
 
@@ -64,16 +65,25 @@
       (testing "a second run re-reads the overlap and inserts nothing new"
         (is (zero? (:inserted (ingest/ingest! (ctx) (+ now 60)))))))))
 
-(deftest configured-names-win-over-deco-nicknames
+(deftest names-from-the-file-win-over-deco-nicknames
   (with-redefs [pihole/network-devices (constantly pihole-devices)
                 pihole/reduce-queries  fake-pihole-queries
                 deco/snapshot          (constantly [{:mac phone :ip "192.168.68.121" :name "iPhone" :online? true}])]
-    (let [current #(:name (devices/current-name *ds* %))]
-      (ingest/ingest! (assoc (ctx) :device-names {phone "Elias' iPhone" printer "Office printer"}) now)
+    (let [f       (doto (File/createTempFile "device-names" ".txt") (.deleteOnExit))
+          ctx     (assoc (ctx) :device-names-file (.getPath f))
+          current #(:name (devices/current-name *ds* %))]
+      (spit f (str "# Phones\n" phone "   Elias' iPhone\n\n" printer "\tOffice printer\n"))
+      (ingest/ingest! ctx now)
       (is (= "Elias' iPhone" (current phone)))
       (is (= "Office printer" (current printer)) "a device the Deco does not know is named too")
-      (testing "a name removed from the configuration gives way to the Deco nickname"
-        (ingest/ingest! (assoc (ctx) :device-names {printer "Office printer"}) (+ now 60))
+      (testing "a malformed file leaves the names as they are"
+        (spit f (str printer "\n"))
+        (ingest/ingest! ctx (+ now 60))
+        (is (= "Elias' iPhone" (current phone)))
+        (is (= "Office printer" (current printer))))
+      (testing "an edit applies at the next run; a name removed gives way to the Deco nickname"
+        (spit f (str printer " Office printer\n"))
+        (ingest/ingest! ctx (+ now 120))
         (is (= "iPhone" (current phone)))
         (is (= "Office printer" (current printer)))))))
 

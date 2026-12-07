@@ -22,6 +22,7 @@ Guidance for coding agents working in this repository.
 | `src/whiterose/source_status.clj` | whether the last run reached Pi-hole and the Deco, and why not (pure) |
 | `src/whiterose/device_merges.clj` | MACs merged into one device, as intervals; chains flattened (pure) |
 | `src/whiterose/query_types.clj` | the `?qtype=-PTR` filter: names only, PTR lookups hidden (pure) |
+| `src/whiterose/device_names.clj` | the names-by-MAC file, re-read on every ingest run (pure parse) |
 | `src/whiterose/presence.clj` | whether each device is online now, offline or unknown, from the last run (pure) |
 | `src/whiterose/web/` | Pedestal routes, handlers, Hiccup pages, CSP, Basic auth |
 | `resources/public/js/` | `<wr-chart>` element and navigation (no build step) |

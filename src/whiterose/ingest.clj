@@ -19,9 +19,11 @@
      device whose last sighting of that IP is the earliest one at or after
      the lookup (approximate: the table only knows the current holders);
   4. else the lookup is kept under `ip:<address>`."
-  (:require [clojure.tools.logging :as log]
+  (:require [clojure.string :as str]
+            [clojure.tools.logging :as log]
             [next.jdbc :as jdbc]
             [whiterose.deco.client :as deco]
+            [whiterose.device-names :as device-names]
             [whiterose.mac :as mac]
             [whiterose.pihole.client :as pihole]
             [whiterose.pihole.lookup :as lookup]
@@ -113,22 +115,28 @@
       (vswap! recheck conj {:ip ip :from (max (:last_seen prev) (- at recheck-seconds))}))))
 
 (defn snapshot!
-  "Record the devices, names and leases seen now, and the names configured
-  in `device-names` ({mac name}, `WHITEROSE_DEVICE_NAMES`). Returns {:sightings
+  "Record the devices, names and leases seen now, and the names in the file
+  `device-names-file` (`whiterose.device-names`), read now so an edit applies
+  without a restart; while it has a problem, the names it set are left as
+  they are. Returns {:sightings
   :recheck}: Pi-hole's sightings as {ip [[last-seen mac] ...]} for
   attributing lookups older than our leases, and the spans [{:ip :from}]
   whose lookups to re-attribute because the IP changed hands."
-  [{:keys [ds pihole deco device-names]} now]
-  (let [deco-seen (deco-clients ds deco now)
+  [{:keys [ds pihole deco device-names-file]} now]
+  (let [{names :names name-problems :problems} (device-names/read-file device-names-file)
+        _         (when (seq name-problems)
+                    (log/warn "Device names file left unapplied:" (str/join "; " name-problems)))
+        deco-seen (deco-clients ds deco now)
         ph-devs   (reaching-pihole! ds now #(pihole/network-devices pihole))
         deco-ips  (into #{} (keep :ip) deco-seen)
         recheck   (volatile! [])]
     (jdbc/with-transaction [tx ds]
       ;; Configured names first: they win over the Deco's, and a name no
       ;; longer configured is closed so the Deco's applies again below.
-      (devices/unname-users-except! tx (keys device-names) now)
-      (doseq [[mac name] device-names]
-        (devices/named! tx {:mac mac :name name :source :user :at now}))
+      (when (empty? name-problems)
+        (devices/unname-users-except! tx (keys names) now)
+        (doseq [[mac name] names]
+          (devices/named! tx {:mac mac :name name :source :user :at now})))
       (doseq [{:keys [mac ip name network ssid group deco]} deco-seen]
         (devices/seen! tx {:mac mac :vendor nil :at now})
         (when name (devices/named! tx {:mac mac :name name :source :deco :at now}))

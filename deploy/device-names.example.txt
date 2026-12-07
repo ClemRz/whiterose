@@ -1,0 +1,7 @@
+# whiterose device names: one device per line, its MAC then its name.
+# They win over Deco nicknames: name the devices the Deco cannot (its own
+# units, for one) or rename the ones it does. Removing a line lets the Deco's
+# nickname apply again. Re-read on every ingest run: no restart needed.
+#
+# c0:06:c3:51:a8:54   Main Deco
+# 60:ab:14:a1:8c:01   Office printer

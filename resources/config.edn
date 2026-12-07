@@ -40,10 +40,10 @@
   ;; On an empty database, also read this many past days from Pi-hole (max 91).
   :first-run-backfill-days #or [#env WHITEROSE_FIRST_RUN_BACKFILL_DAYS 7]
   :start?                  #or [#env WHITEROSE_INGEST_ENABLED true]
-  ;; Optional names by MAC, which win over Deco nicknames: devices the Deco
-  ;; cannot name (its own units) or names of your own:
-  ;; "c0:06:c3:51:a8:54=Main Deco, ...".
-  :device-names            #or [#env WHITEROSE_DEVICE_NAMES ""]}
+  ;; Optional file of names by MAC, which win over Deco nicknames: devices
+  ;; the Deco cannot name (its own units) or names of your own. One device
+  ;; per line, "c0:06:c3:51:a8:54  Main Deco"; re-read on every run.
+  :device-names-file       #env WHITEROSE_DEVICE_NAMES_FILE}
 
  :whiterose/http
  {:host   #or [#env WHITEROSE_HTTP_HOST #profile {:dev "127.0.0.1" :prod "0.0.0.0"}]

@@ -13,8 +13,9 @@
             [clojure.java.io :as io]
             [clojure.spec.alpha :as s]
             [clojure.string :as str]
-            [whiterose.mac :as mac]
             [integrant.core :as ig]
+            [whiterose.device-names :as device-names]
+            [whiterose.mac :as mac]
             [whiterose.secret :as secret])
   (:import (java.time ZoneId DateTimeException)))
 
@@ -97,18 +98,6 @@
                       (when (every? some? ms) (set ms)))
     :else           nil))
 
-(defn parse-device-names
-  "{mac name} from \"c0:06:c3:51:a8:54=Main Deco, 60-AB-...=Printer\" (blank:
-  {}), MACs normalized, or nil when malformed or a MAC is not one."
-  [v]
-  (cond
-    (map? v)        v
-    (str/blank? v)  {}
-    (string? v)     (let [pairs (map #(str/split (str/trim %) #"\s*=\s*" 2) (str/split v #","))]
-                      (when (every? #(and (= 2 (count %)) (not-any? str/blank? %) (mac/normalize (first %))) pairs)
-                        (into {} (map (fn [[m n]] [(mac/normalize m) n])) pairs)))
-    :else           nil))
-
 (def checks
   "Config path -> [environment variable, parse fn, valid? fn]. The parse fn
   turns the raw value into the typed one (ports and counts to longs)."
@@ -121,13 +110,14 @@
    [:whiterose/ingest :first-run-backfill-days] ["WHITEROSE_FIRST_RUN_BACKFILL_DAYS" parse-int #(and (int? %) (<= 0 % 91))]
    [:whiterose/clock :zone]                    ["WHITEROSE_TIMEZONE" identity zone?]
    [:whiterose/http :group-names]              ["WHITEROSE_DECO_GROUPS" parse-group-names map?]
-   [:whiterose/http :isolated]                 ["WHITEROSE_ISOLATED_DEVICES" parse-macs set?]
-   [:whiterose/ingest :device-names]           ["WHITEROSE_DEVICE_NAMES" parse-device-names map?]})
+   [:whiterose/http :isolated]                 ["WHITEROSE_ISOLATED_DEVICES" parse-macs set?]})
 
 (defn check-config
   "`config` with its checked values parsed, or throw one ex-info listing every
   invalid value by environment variable. A Deco URL without a Deco password
-  (or the reverse) is an error too. Messages never contain values."
+  (or the reverse) is an error too, and so is a device names file that cannot
+  be read or has a malformed line (the message says which lines). Messages
+  never contain values."
   [config]
   (let [{:keys [config problems]}
         (reduce (fn [acc [path [env-var parse valid?]]]
@@ -138,13 +128,17 @@
                 {:config config :problems []}
                 checks)
         {:keys [base-url password]} (:whiterose/deco config)
+        name-problems (:problems (device-names/read-file (get-in config [:whiterose/ingest :device-names-file])))
         problems (cond-> problems
+                   (seq name-problems)                     (conj "WHITEROSE_DEVICE_NAMES_FILE")
                    (and base-url (not (http-url? base-url))) (conj "WHITEROSE_DECO_URL")
                    (and base-url (nil? password))           (conj "WHITEROSE_DECO_PASSWORD")
                    (and password (nil? base-url))           (conj "WHITEROSE_DECO_URL"))]
     (when (seq problems)
-      (throw (ex-info (str "Invalid configuration: " (str/join ", " (sort (distinct problems))))
-                      {:problems (vec (sort (distinct problems)))})))
+      (throw (ex-info (cond-> (str "Invalid configuration: " (str/join ", " (sort (distinct problems))))
+                        (seq name-problems) (str " (WHITEROSE_DEVICE_NAMES_FILE: " (str/join "; " name-problems) ")"))
+                      (cond-> {:problems (vec (sort (distinct problems)))}
+                        (seq name-problems) (assoc :device-names name-problems)))))
     config))
 
 (s/fdef read-secret

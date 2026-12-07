@@ -30,7 +30,7 @@
 
 (defmethod ig/init-key :whiterose/ingest
   [_ {:keys [db pihole deco clock interval-seconds raw-retention-days first-run-backfill-days start?
-             trackerdb-url device-names]}]
+             trackerdb-url device-names-file]}]
   (schedule/start {:ds                      db
                    :pihole                  pihole
                    :deco                    deco
@@ -38,7 +38,7 @@
                    :raw-retention-days      raw-retention-days
                    :first-run-backfill-days first-run-backfill-days
                    :trackerdb-url           trackerdb-url
-                   :device-names            device-names}
+                   :device-names-file       device-names-file}
                   {:interval-seconds interval-seconds
                    :start?           (not (#{"false" "0" "no"} (str start?)))}))
 

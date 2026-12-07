@@ -30,7 +30,7 @@ uberjar:        ## target/whiterose.jar, runnable with `java -jar` on the Pi
 deploy: uberjar
 	@test -n "$(PI)" || { echo "Usage: make deploy PI=user@host"; exit 1; }
 	ssh $(PI) 'mkdir -p /tmp/whiterose-install'
-	scp $(JAR) deploy/install.sh deploy/whiterose.service deploy/whiterose.env.example $(PI):/tmp/whiterose-install/
+	scp $(JAR) deploy/install.sh deploy/whiterose.service deploy/whiterose.env.example deploy/device-names.example.txt $(PI):/tmp/whiterose-install/
 	ssh -t $(PI) 'cd /tmp/whiterose-install && sudo sh install.sh whiterose.jar'
 
 clean:

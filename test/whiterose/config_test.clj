@@ -56,12 +56,24 @@
   (is (= {} (config/parse-group-names "")))
   (is (nil? (config/parse-group-names "616891162")) "an id without a name is malformed"))
 
-(deftest device-names
-  (is (= {"c0:06:c3:51:a8:54" "Main Deco" "60:ab:14:a1:8c:01" "Kids' printer"}
-         (config/parse-device-names " C0-06-C3-51-A8-54 = Main Deco, 60:ab:14:a1:8c:01=Kids' printer ")))
-  (is (= {} (config/parse-device-names "")))
-  (is (nil? (config/parse-device-names "c0:06:c3:51:a8:54")) "a MAC without a name is malformed")
-  (is (nil? (config/parse-device-names "not-a-mac=Main Deco"))))
+(deftest a-malformed-device-names-file-is-named-with-its-lines
+  (let [f (doto (File/createTempFile "device-names" ".txt") (.deleteOnExit))]
+    (spit f "c0:06:c3:51:a8:54  Main Deco\nnot-a-mac  Printer\n")
+    (with-env {"WHITEROSE_DEVICE_NAMES_FILE" (.getPath f)}
+      #(let [e (try (config/check-config (config/read-config :dev)) nil
+                    (catch clojure.lang.ExceptionInfo e e))]
+         (is (= ["WHITEROSE_DEVICE_NAMES_FILE"] (:problems (ex-data e))))
+         (is (= ["line 2: not a MAC address"] (:device-names (ex-data e))))
+         (is (not (str/includes? (ex-message e) "not-a-mac")) "the line itself is not echoed")))
+    (testing "a well-formed file passes"
+      (spit f "# units\nc0:06:c3:51:a8:54  Main Deco\n")
+      (with-env {"WHITEROSE_DEVICE_NAMES_FILE" (.getPath f)}
+        #(is (= (.getPath f) (get-in (config/check-config (config/read-config :dev))
+                                     [:whiterose/ingest :device-names-file]))))))
+  (testing "a file that does not exist is an error"
+    (with-env {"WHITEROSE_DEVICE_NAMES_FILE" "/nonexistent/device-names.txt"}
+      #(is (thrown-with-msg? clojure.lang.ExceptionInfo #"WHITEROSE_DEVICE_NAMES_FILE"
+                             (config/check-config (config/read-config :dev)))))))
 
 (deftest isolated-macs
   (is (= #{"60:ab:14:a1:8c:01"} (config/parse-macs " 60-AB-14-A1-8C-01 ")))
