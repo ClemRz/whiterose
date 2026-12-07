@@ -101,6 +101,10 @@
   (is (= {:mac elias :valid_from 1000.0} (leases/next-lease *ds* ip 500)))
   (is (= master (:mac (leases/next-lease *ds* ip 1500))))
   (is (nil? (leases/next-lease *ds* ip 6000)))
+  (is (nil? (leases/previous-lease *ds* ip 500)) "nothing ended before the first lease")
+  (is (nil? (leases/previous-lease *ds* ip 1000.0005)) "the first lease has not ended yet")
+  (is (= {:mac elias :valid_to 1000.001} (leases/previous-lease *ds* ip 2000)))
+  (is (= elias (:mac (leases/previous-lease *ds* ip 6000))) "the open lease has not ended")
   (is (= [{:ip ip :from 0 :to 1000.0 :mac elias}
           {:ip ip :from 1000.001 :to (- 5000.0 leases/backdate-limit-seconds) :mac master}]
          (leases/uncovered-before-leases *ds*))))

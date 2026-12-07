@@ -159,6 +159,56 @@
       (is (= 1 (:reattributed summary)) "the lookup stored during the failed run moves")
       (is (= {1 iphone 2 iphone} (devices-by-lookup))))))
 
+(deftest lookups-between-two-holders-of-an-ip-are-credited-to-neither
+  ;; The iPhone holds .108. Whiterose stops for nine hours (the laptop
+  ;; sleeps); the iPhone keeps using .108 for a while, then leaves. When
+  ;; whiterose runs again, the solar hub holds .108. Pi-hole's log still has
+  ;; the iPhone's lookups from the gap; nothing says which device sent them.
+  (let [iphone "06:f5:eb:0b:bb:04"
+        hub    "ac:48:2d:14:32:bc"
+        ip     "192.168.68.108"
+        t0     now
+        t1     (+ t0 (* 9 3600))
+        qs     [(query 1 (+ t0 100) ip "apple.com" "FORWARDED")
+                (query 2 (+ t0 3600) ip "duolingo.com" "FORWARDED")
+                (query 3 (+ t0 7200) ip "icloud.com" "FORWARDED")
+                (query 4 (+ t1 60) ip "solar.example" "FORWARDED")]
+        run    (fn [at holder]
+                 (with-redefs [pihole/network-devices (constantly [])
+                               pihole/reduce-queries  (fn [_ {:keys [from until]} f init]
+                                                        (let [page (filterv #(and (<= from (:time %)) (< (:time %) until)) qs)]
+                                                          (if (seq page) (f init page) init)))
+                               deco/snapshot          (constantly [{:mac holder :ip ip}])]
+                   (ingest/ingest! (ctx) at)))]
+    (run t0 iphone)
+    (run t1 hub)
+    (run (+ t1 300) hub)
+    (is (= {1 "ip:192.168.68.108" 2 "ip:192.168.68.108" 3 "ip:192.168.68.108" 4 hub}
+           (devices-by-lookup))
+        "not the hub: the iPhone held the IP before the gap")
+    (testing "a lease entered by hand credits them"
+      (ingest/record-lease! (ctx) {:ip ip :mac iphone :from (+ t0 0.001) :to (+ t0 7201)})
+      (is (= {1 iphone 2 iphone 3 iphone 4 hub} (devices-by-lookup))))))
+
+(deftest lookups-between-two-leases-of-one-device-stay-with-it
+  (let [iphone "06:f5:eb:0b:bb:04"
+        ip     "192.168.68.108"
+        t0     now
+        t1     (+ t0 (* 9 3600))
+        qs     [(query 1 (+ t0 3600) ip "duolingo.com" "FORWARDED")]
+        run    (fn [at on-ip]
+                 (with-redefs [pihole/network-devices (constantly [])
+                               pihole/reduce-queries  (fn [_ {:keys [from until]} f init]
+                                                        (let [page (filterv #(and (<= from (:time %)) (< (:time %) until)) qs)]
+                                                          (if (seq page) (f init page) init)))
+                               deco/snapshot          (constantly [{:mac iphone :ip on-ip}])]
+                   (ingest/ingest! (ctx) at)))]
+    ;; On .108, briefly on .124 (its .108 lease ends), back on .108 hours later.
+    (run t0 ip)
+    (run (+ t0 300) "192.168.68.124")
+    (run t1 ip)
+    (is (= {1 iphone} (devices-by-lookup)))))
+
 (deftest a-long-silence-cuts-past-lookups-off-from-the-next-lease
   ;; Read from the past on the first run: the MacBook used .112 until the
   ;; network renumbered five days ago, then .102. Today the Deco shows the

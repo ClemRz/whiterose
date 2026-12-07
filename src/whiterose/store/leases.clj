@@ -161,6 +161,13 @@
                           WHERE ip = ? AND valid_from > ? ORDER BY valid_from LIMIT 1" ip at]
                      as-maps))
 
+(defn previous-lease
+  "The last lease of `ip` ended at or before `at`, as {:mac :valid_to}, or nil."
+  [ds ip at]
+  (jdbc/execute-one! ds ["SELECT mac, valid_to FROM ip_lease
+                          WHERE ip = ? AND valid_to <= ? ORDER BY valid_to DESC LIMIT 1" ip at]
+                     as-maps))
+
 (defn uncovered-before-leases
   "For each lease, the stretch of its IP before it that no lease covers:
   [{:ip :from :to :mac}] where `from` is the previous lease's end (0 for the

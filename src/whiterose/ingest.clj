@@ -11,7 +11,10 @@
   2. for a moment no lease covers but a later one does, the holder of the
      IP's next lease, as long as the IP's lookups run on to that lease with
      no silence longer than `run-gap-seconds` (before such a silence, as
-     before a network renumbering, the IP may have had another holder);
+     before a network renumbering, the IP may have had another holder), and
+     as long as the IP's previous lease, if any, has the same holder (between
+     two holders, as while whiterose was not running, either may have
+     sent them);
   3. for a moment no lease covers or follows, Pi-hole's network table: the
      device whose last sighting of that IP is the earliest one at or after
      the lookup (approximate: the table only knows the current holders);
@@ -195,8 +198,11 @@
                       (loopback-ips ip) mac/null-mac
                       :else (or (leases/owner-at ds ip at)
                                 (if-let [{:keys [mac valid_from]} (leases/next-lease ds ip at)]
-                                  (let [cut (cut-at ip valid_from)]
-                                    (when-not (and cut (<= at cut)) mac))
+                                  (let [prev (leases/previous-lease ds ip at)
+                                        cut  (cut-at ip valid_from)]
+                                    (when-not (or (and prev (not= mac (:mac prev)))
+                                                  (and cut (<= at cut)))
+                                      mac))
                                   (sighting-owner (get sightings ip) at))
                                 (str "ip:" ip)))]
               (.put cache k d)
