@@ -275,6 +275,8 @@ h2.name, h3.name {
   font-size: 16.5px; font-weight: 700; line-height: 22px; letter-spacing: -.01em;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.name-link { color: inherit; text-decoration: none; }
+.name-link:hover, .name-link:focus-visible { text-decoration: underline; }
 /* Online now: the source lights' marks (filled, ring, dashed), before the
    name on screen but after it for screen readers, which reach the name first. */
 .title > .presence-hint { order: -1; flex: none; margin-right: -2px; }

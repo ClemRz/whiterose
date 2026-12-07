@@ -298,7 +298,8 @@
         live (body {})]
     (is (= 1 (count (re-seq #"<wr-axis " live))))
     (is (str/includes? live "<h1>whiterose</h1>"))
-    (is (re-find #"<h2 class=\"name\"[^>]*>MacBook &lt;Pro&gt;</h2>" live))
+    (is (re-find #"<h2 class=\"name\"[^>]*><a class=\"name-link\" href=\"http://192.168.68.102/\" rel=\"noopener noreferrer\" target=\"_blank\">MacBook &lt;Pro&gt;</a></h2>" live)
+        "the name opens the device's address in a new tab")
     (is (str/includes? live "class=\"btn on\"") "Last 24 h pressed")
     (let [now  (quot (System/currentTimeMillis) 1000)
           zoom (body {"from" (str (- now 3600)) "to" (str now)})]
@@ -376,7 +377,7 @@
         all  (body {})]
     (is (str/includes? all "<h2 id=\"silent-title\">Silent devices<span class=\"count\"> · 1</span></h2>"))
     (is (str/includes? all "may use\n               hard-coded DNS servers") "the likely cause, not as fact")
-    (is (re-find #"<h3 class=\"name\" title=\"Echo Dot\">Echo Dot</h3>" all))
+    (is (re-find #"<h3 class=\"name\" title=\"Echo Dot\"><a class=\"name-link\" href=\"http://192.168.68.112/\" [^>]*>Echo Dot</a></h3>" all))
     (is (str/includes? all "192.168.68.112") "its address, from the lease")
     (is (re-find #"Last seen online <span class=\"when\">[A-Z][a-z]{2} \d" all))
     (is (str/includes? all (str "Last lookup <span class=\"hint\"><span aria-describedby=\"hint-silent-74-58-f3-a6-ef-59-never\" class=\"when\" tabindex=\"0\">never</span>"

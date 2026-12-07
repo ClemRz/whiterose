@@ -755,15 +755,28 @@
 
 (defn- dom-id [prefix key] (str prefix (str/replace key #"[^0-9A-Za-z]" "-")))
 
+(defn- device-url
+  "The device's own web page, `http://` its first IPv4 address (an IPv6 one
+  in brackets when it has none); nil without an address."
+  [ips]
+  (when-let [ip (or (first (remove #(str/includes? % ":") ips)) (first ips))]
+    (str "http://" (if (str/includes? ip ":") (str "[" ip "]") ip) "/")))
+
 (defn- device-name
   "A card's name as a `tag` heading, its `title` the whole name when the
-  ellipsis cuts it; a name that is not a Deco nickname says so in a hint."
-  [{:keys [name named?]} id tag]
-  (if named?
-    [tag {:title name} name]
-    (hint (hint-id id "name") [tag {:title name} name]
-          "No nickname in the Deco: named after its vendor or its address"
-          {:class "name-hint"})))
+  ellipsis cuts it, linking to the device's address in a new tab; a name
+  that is not a Deco nickname says so in a hint."
+  [{:keys [name named? ips]} id tag]
+  (let [url     (device-url ips)
+        heading [tag {:title name}
+                 (if url
+                   [:a.name-link {:href url :target "_blank" :rel "noopener noreferrer"} name]
+                   name)]]
+    (if named?
+      heading
+      (hint (hint-id id "name") heading
+            "No nickname in the Deco: named after its vendor or its address"
+            {:class "name-hint"}))))
 
 (defn- device-row
   [{:keys [key name named? total blocked bars tags looked-up minutes] :as device} v
