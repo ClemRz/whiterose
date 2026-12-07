@@ -147,6 +147,7 @@ Every setting is an environment variable; see [`.env.example`](.env.example).
 | `WHITEROSE_DECO_URL` / `WHITEROSE_DECO_PASSWORD` | none | Deco nicknames (both or neither) |
 | `WHITEROSE_DECO_GROUPS` | none | names for parental-control groups: `616891162=IoT, 42=Kids` |
 | `WHITEROSE_ISOLATED_DEVICES` | none | MACs with the Deco's Device Isolation on |
+| `WHITEROSE_DEVICE_NAMES` | none | names by MAC, over Deco nicknames: `c0:06:c3:51:a8:54=Main Deco, ...` |
 | `WHITEROSE_TRACKERDB_URL` | the latest GitHub release | domain info, refreshed monthly; `off` to disable |
 | `WHITEROSE_UI_PASSWORD` | none | HTTP Basic password for the UI |
 | `WHITEROSE_HTTP_HOST` / `_PORT` | `127.0.0.1` dev, `0.0.0.0` prod / `8053` | |

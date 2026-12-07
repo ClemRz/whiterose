@@ -23,3 +23,12 @@
   (devices/seen! *ds* {:mac mac :vendor "Apple, Inc." :at 100})
   (devices/seen! *ds* {:mac mac :vendor nil :at 200})
   (is (= "Apple, Inc." (get-in (devices/labels *ds* [mac] nil) [mac :vendor]))))
+
+(deftest closing-a-user-name-lets-the-deco-name-it-again
+  (let [other "60:ab:14:a1:8c:01"]
+    (devices/named! *ds* {:mac mac :name "Elias' iPhone" :source :user :at 100})
+    (devices/named! *ds* {:mac other :name "Printer" :source :user :at 100})
+    (is (= [mac] (devices/unname-users-except! *ds* #{other} 200)))
+    (is (nil? (devices/current-name *ds* mac)))
+    (is (= "Printer" (:name (devices/current-name *ds* other))) "a name still configured stays open")
+    (is (= :named (devices/named! *ds* {:mac mac :name "iPhone" :source :deco :at 300})))))

@@ -6,6 +6,7 @@
             [whiterose.ingest :as ingest]
             [whiterose.pihole.client :as pihole]
             [whiterose.store.device-attrs :as attrs]
+            [whiterose.store.devices :as devices]
             [whiterose.store.ingest-state :as state]
             [whiterose.store.lookups :as lookups]
             [whiterose.test-db :refer [*ds* with-db]])
@@ -62,6 +63,19 @@
                (update-vals (get (attrs/current *ds* [phone]) phone) :value))))
       (testing "a second run re-reads the overlap and inserts nothing new"
         (is (zero? (:inserted (ingest/ingest! (ctx) (+ now 60)))))))))
+
+(deftest configured-names-win-over-deco-nicknames
+  (with-redefs [pihole/network-devices (constantly pihole-devices)
+                pihole/reduce-queries  fake-pihole-queries
+                deco/snapshot          (constantly [{:mac phone :ip "192.168.68.121" :name "iPhone" :online? true}])]
+    (let [current #(:name (devices/current-name *ds* %))]
+      (ingest/ingest! (assoc (ctx) :device-names {phone "Elias' iPhone" printer "Office printer"}) now)
+      (is (= "Elias' iPhone" (current phone)))
+      (is (= "Office printer" (current printer)) "a device the Deco does not know is named too")
+      (testing "a name removed from the configuration gives way to the Deco nickname"
+        (ingest/ingest! (assoc (ctx) :device-names {printer "Office printer"}) (+ now 60))
+        (is (= "iPhone" (current phone)))
+        (is (= "Office printer" (current printer)))))))
 
 (deftest a-failing-deco-does-not-stop-the-ingest
   (with-redefs [pihole/network-devices (constantly pihole-devices)

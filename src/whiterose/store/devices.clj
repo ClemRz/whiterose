@@ -38,6 +38,19 @@
                              mac name (clojure.core/name source) at])
           (if current :renamed :named)))))
 
+(defn unname-users-except!
+  "Close, at `at`, the names set by the user for devices not in `keep` (a set
+  of MACs): their name is no longer configured, so the Deco's applies again.
+  Returns the MACs whose name was closed."
+  [tx keep at]
+  (let [macs (->> (jdbc/execute! tx ["SELECT mac FROM device_name WHERE source = 'user' AND valid_to IS NULL"]
+                                 as-maps)
+                  (map :mac)
+                  (remove (set keep)))]
+    (doseq [m macs]
+      (jdbc/execute! tx ["UPDATE device_name SET valid_to = ? WHERE mac = ? AND valid_to IS NULL" at m]))
+    (vec macs)))
+
 (defn first-seen-between
   "{mac first-seen} for the devices first seen in [from, to)."
   [ds from to]

@@ -97,6 +97,18 @@
                       (when (every? some? ms) (set ms)))
     :else           nil))
 
+(defn parse-device-names
+  "{mac name} from \"c0:06:c3:51:a8:54=Main Deco, 60-AB-...=Printer\" (blank:
+  {}), MACs normalized, or nil when malformed or a MAC is not one."
+  [v]
+  (cond
+    (map? v)        v
+    (str/blank? v)  {}
+    (string? v)     (let [pairs (map #(str/split (str/trim %) #"\s*=\s*" 2) (str/split v #","))]
+                      (when (every? #(and (= 2 (count %)) (not-any? str/blank? %) (mac/normalize (first %))) pairs)
+                        (into {} (map (fn [[m n]] [(mac/normalize m) n])) pairs)))
+    :else           nil))
+
 (def checks
   "Config path -> [environment variable, parse fn, valid? fn]. The parse fn
   turns the raw value into the typed one (ports and counts to longs)."
@@ -109,7 +121,8 @@
    [:whiterose/ingest :first-run-backfill-days] ["WHITEROSE_FIRST_RUN_BACKFILL_DAYS" parse-int #(and (int? %) (<= 0 % 91))]
    [:whiterose/clock :zone]                    ["WHITEROSE_TIMEZONE" identity zone?]
    [:whiterose/http :group-names]              ["WHITEROSE_DECO_GROUPS" parse-group-names map?]
-   [:whiterose/http :isolated]                 ["WHITEROSE_ISOLATED_DEVICES" parse-macs set?]})
+   [:whiterose/http :isolated]                 ["WHITEROSE_ISOLATED_DEVICES" parse-macs set?]
+   [:whiterose/ingest :device-names]           ["WHITEROSE_DEVICE_NAMES" parse-device-names map?]})
 
 (defn check-config
   "`config` with its checked values parsed, or throw one ex-info listing every

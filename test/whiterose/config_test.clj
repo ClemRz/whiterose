@@ -56,6 +56,13 @@
   (is (= {} (config/parse-group-names "")))
   (is (nil? (config/parse-group-names "616891162")) "an id without a name is malformed"))
 
+(deftest device-names
+  (is (= {"c0:06:c3:51:a8:54" "Main Deco" "60:ab:14:a1:8c:01" "Kids' printer"}
+         (config/parse-device-names " C0-06-C3-51-A8-54 = Main Deco, 60:ab:14:a1:8c:01=Kids' printer ")))
+  (is (= {} (config/parse-device-names "")))
+  (is (nil? (config/parse-device-names "c0:06:c3:51:a8:54")) "a MAC without a name is malformed")
+  (is (nil? (config/parse-device-names "not-a-mac=Main Deco"))))
+
 (deftest isolated-macs
   (is (= #{"60:ab:14:a1:8c:01"} (config/parse-macs " 60-AB-14-A1-8C-01 ")))
   (is (= #{} (config/parse-macs "")))
