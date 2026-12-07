@@ -325,7 +325,15 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
   grid-column: 1 / -1; background: var(--surface);
   border-top: 1px solid var(--rule); border-bottom: 1px solid var(--ink);
   padding: 14px var(--page-pad) 18px; margin: 0 calc(-1 * var(--page-pad));
+  position: relative;
 }
+/* The close button sits in the top-right corner; the panel's content keeps clear of it. */
+.panel .btn.close {
+  position: absolute; top: 10px; right: var(--page-pad);
+  width: 24px; height: 24px; padding: 0; color: var(--ink-2);
+}
+.panel .btn.close:hover { color: var(--ink); }
+.panel .breakdown { padding-right: 36px; }
 .breakdown { display: grid; gap: 14px; }
 .breakdown .note { color: var(--ink-2); font-size: 12px; max-width: 75ch; }
 .breakdown .selection { display: flex; align-items: center; gap: 10px; font-weight: 600; }
@@ -506,6 +514,8 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
   .btn, button, input { min-height: 40px; }
   .toolbar .btn[aria-label] { width: 40px; }
   .pill, .btn.toggle, .btn.clear { min-height: 30px; }
+  .panel .btn.close { width: 40px; height: 40px; min-height: 40px; top: 4px; }
+  .panel .breakdown { padding-right: 48px; }
   .pills .pill { min-height: 0; }
   /* Grow the hit area of the small controls in a row without moving the row. */
   .pill::after, .btn.toggle::after, .btn.clear::after { content: ""; position: absolute; inset: -6px -2px; }

@@ -826,7 +826,13 @@
                   (seq unusual) (assoc :data-unusual (unusual-hours/encode zone unusual dated?)))
       [:span.trace-text figures]]
      (when open?
-       [:div.panel {:id panel} (breakdown-panel breakdown v zone)])]))
+       [:div.panel {:id panel}
+        ;; A second way to close, at the panel itself: a long list leaves its toggle far above.
+        [:a.btn.close {:href (str "/" (:close (vr/links v))) :data-nav ""
+                       :aria-label (str "Close the domains of " name)}
+         [:svg.icon {:viewBox "0 0 16 16" :aria-hidden "true" :focusable "false"}
+          [:path {:d "m4 4 8 8M12 4l-8 8"}]]]
+        (breakdown-panel breakdown v zone)])]))
 
 (defn- pivot-verb
   "\"looked up example.com\" or \"reached Google\"."
