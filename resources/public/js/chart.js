@@ -32,9 +32,10 @@
 // crosshair, and dragging with it selects a range and zooms all charts to it
 // (a navigation, so Back undoes it); a plain drag moves in time instead, like
 // grabbing the trace: every trace and the axis follow the pointer, and the
-// whole range (the day, or the day-long `base` dragged off the calendar) moves
-// by the dragged time with any zoom inside it, across midnight if need be,
-// never past now, so Zoom out and Reset zoom keep the move; a click on a bar opens that device's domains for that bar.
+// window on screen moves by the dragged time, never past now nor before the
+// history; the range around it (the day, or the day-long `base` dragged off
+// the calendar) moves with it, across midnight if need be, only as far as it
+// must to hold a zoom, so Zoom out and Reset zoom keep the move; a click on a bar opens that device's domains for that bar.
 // From the keyboard, a focused chart takes
 // Left/Right/Home/End to move a cursor, Shift to extend a range, Enter to zoom
 // to the range (or open the bar's domains), Up/Down to move to the trace
@@ -131,6 +132,33 @@ function readPalette() {
 const fmtNum = n => n.toLocaleString();
 const plural = (n, word) => `${fmtNum(n)} ${word}${n === 1 ? '' : 's'}`;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
+
+/**
+ * Where a pan by `raw` seconds (negative: earlier) takes `view`, as
+ * {d, slide, lo, hi, zoomed, base}: `d` is the move in whole `panStep`s and
+ * `slide` the unrounded move, both within [lo, hi]; `base` is the range after
+ * the move. Unzoomed, the range itself moves and must stay within the
+ * history (`coveredFrom`) and before now (`latest`). Zoomed, those bounds
+ * hold for the window on screen, and the range moves only as far as it must
+ * to keep holding the window, in whole steps.
+ */
+export function panShift(view, raw) {
+  const b0 = view.baseFrom ?? view.from, b1 = view.baseTo ?? view.to;
+  const zoomed = view.from > b0 || view.to < b1;
+  const [f, t] = zoomed ? [view.from, view.to] : [b0, b1];
+  const step = view.panStep || 60;
+  // Whole steps, so a move to the start of the history keeps the range whole too.
+  const lo = view.coveredFrom === null ? -Infinity : Math.ceil((Math.min(f, view.coveredFrom) - f) / step) * step;
+  const hi = view.latest === null ? Infinity : Math.floor((Math.max(t, view.latest) - t) / step) * step;
+  const clamp = x => Math.min(hi, Math.max(lo, x));
+  const d = clamp(Math.round(raw / step) * step);
+  let shift = d;
+  if (zoomed) {
+    const out = Math.min(0, f + d - b0) || Math.max(0, t + d - b1);
+    shift = out < 0 ? Math.floor(out / step) * step : Math.ceil(out / step) * step;
+  }
+  return {d, slide: clamp(raw), lo, hi, zoomed, base: [b0 + shift, b1 + shift]};
+}
 
 /** data-picks: "unixSeconds|kind|label;..." → [{t, kind, label}], sorted by time. */
 export function parsePicks(raw) {
@@ -759,31 +787,24 @@ class WrChart extends HTMLElement {
   /**
    * Where a pan drag of `dx` pixels leads, as {label, go, px}; `go` is null
    * when it leads nowhere, `px` is how far the traces slide meanwhile.
-   * Dragging right shows earlier times. The range (`baseFrom`..`baseTo`) and
-   * the window inside it move together by the dragged time, in whole
-   * minutes (hours in a week, days in a month: `panStep`): never past now
-   * (`latest`), nor further back than the history (when the range starts
-   * after it).
+   * Dragging right shows earlier times. The window moves by the dragged time
+   * in whole minutes (hours in a week, days in a month: `panStep`), never
+   * past now nor further back than the history; the range
+   * (`baseFrom`..`baseTo`) follows only as far as it must to hold it (see
+   * `panShift`).
    */
   panTo(dx) {
     const {pw, view} = this.geom;
     const span = view.to - view.from;
-    const b0 = view.baseFrom ?? view.from, b1 = view.baseTo ?? view.to;
-    const lo = view.coveredFrom === null ? -Infinity : Math.min(b0, view.coveredFrom) - b0;
-    const hi = view.latest === null ? Infinity : Math.max(b1, view.latest) - b1;
-    const clamp = d => Math.min(hi, Math.max(lo, d));
-    const raw = -dx / pw * span;
-    const step = view.panStep || 60;
-    const d = clamp(Math.round(raw / step) * step);
+    const s = panShift(view, -dx / pw * span);
     // The traces follow the pointer exactly; only the new range is whole steps.
-    const px = -clamp(raw) / span * pw;
-    const label = fmtWhen(view.zone, view.from + d, span);
-    if (d === 0) {
-      const edge = dx > 0 && lo === 0 ? 'Start of the history' : dx < 0 && hi === 0 ? 'Already up to now' : label;
+    const px = -s.slide / span * pw;
+    const label = fmtWhen(view.zone, view.from + s.d, span);
+    if (s.d === 0) {
+      const edge = dx > 0 && s.lo === 0 ? 'Start of the history' : dx < 0 && s.hi === 0 ? 'Already up to now' : label;
       return {label: edge, go: null, px};
     }
-    const zoomed = view.from > b0 || view.to < b1;
-    const q = `${view.panBase}base=${b0 + d}-${b1 + d}` + (zoomed ? `&from=${view.from + d}&to=${view.to + d}` : '');
+    const q = `${view.panBase}base=${s.base[0]}-${s.base[1]}` + (s.zoomed ? `&from=${view.from + s.d}&to=${view.to + s.d}` : '');
     return {label, go: () => navigate(q), px};
   }
 
