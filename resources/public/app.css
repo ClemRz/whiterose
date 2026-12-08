@@ -402,11 +402,12 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
 .silent > h2 { margin: 10px 0 2px; font-size: 13px; font-weight: 600; }
 .silent > h2 .count { font-weight: 400; color: var(--ink-2); }
 .silent > .note { margin: 0 0 6px; max-width: 75ch; color: var(--ink-2); font-size: 12px; }
-.silent ul { list-style: none; margin: 0; padding: 0; }
-.silent li {
-  display: grid; grid-template-columns: var(--lead) minmax(0, 1fr); column-gap: var(--gap);
-  align-items: center; border-bottom: 1px solid var(--rule);
+/* No chart beside them: the cards tile as a mosaic, as many to a line as fit. */
+.silent ul {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--lead), 100%), 1fr));
+  column-gap: calc(2 * var(--gap)); list-style: none; margin: 0; padding: 0;
 }
+.silent li { min-width: 0; padding-bottom: 6px; border-bottom: 1px solid var(--rule); }
 .silent li[hidden] { display: none; }
 .silent .seen { display: flex; flex-wrap: wrap; gap: 2px 20px; margin: 0; color: var(--ink-2); font-size: 12px; }
 .silent .seen .when { color: var(--ink); font-family: var(--mono); }
@@ -521,7 +522,7 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
   .limits ul { left: auto; right: 0; }
   .axis-row { grid-template-columns: minmax(0, 1fr); }
   .axis-lead { display: none; }
-  .row, .silent li { grid-template-columns: minmax(0, 1fr); padding-bottom: 6px; }
+  .row { grid-template-columns: minmax(0, 1fr); padding-bottom: 6px; }
   .lead { padding-bottom: 4px; }
   .sub { flex-wrap: wrap; }
   .sub .addresses { white-space: normal; overflow-wrap: anywhere; }
