@@ -19,7 +19,8 @@
      device whose last sighting of that IP is the earliest one at or after
      the lookup (approximate: the table only knows the current holders);
   4. else the lookup is kept under `ip:<address>`."
-  (:require [clojure.string :as str]
+  (:require [clojure.spec.alpha :as s]
+            [clojure.string :as str]
             [clojure.tools.logging :as log]
             [next.jdbc :as jdbc]
             [whiterose.deco.client :as deco]
@@ -298,50 +299,171 @@
     (leases/record! tx lease)
     (lookups/reattribute! tx zone ip from (Math/nextDown (double to)) (device-resolver tx {}))))
 
-(defn ingest!
-  "One ingest run at time `now` (epoch seconds). On an empty database it also
-  reads `first-run-backfill-days` past days; `backfill-days` extends history
-  further back on demand; after reading the past (and once per database) the
-  lookups a long silence cuts off from the next lease go to `ip:<address>`
-  (`cut-off-runs!`). Prunes raw lookups older than `raw-retention-days`
-  once a day, refreshes the TrackerDB once a month and maps the new domains
-  to their TrackerDB company. Lookups Pi-hole has not resolved yet are left
-  for a later run (`pending-hold-seconds`; past days hold none). Records
-  whether it reached Pi-hole and the
-  Deco (`whiterose.source-status`). Returns a summary map."
-  [{:keys [ds raw-retention-days first-run-backfill-days trackerdb-url] :as ctx} now & {:keys [backfill-days]}]
-  (let [repairs   (repair-leases! ds now)
-        {:keys [sightings recheck]} (snapshot! ctx now)
-        resolve   (device-resolver ds sightings)
-        moved     (reattribute! ctx resolve now (concat repairs recheck))
-        until     (state/get-number ds :fetched-until)
+;; ---------------------------------------------------------------------------
+;; The run, step by step
+;; ---------------------------------------------------------------------------
+;;
+;; A run is the ingest context plus `:now` and `:backfill-days`. Each step
+;; takes the run so far and returns a map of what it adds, merged into the
+;; run before the next step: a step reads what earlier steps added and
+;; decides on its own whether it is due.
+
+(defn prune-due?
+  "Whether to prune now: never pruned, or last pruned more than a day before
+  `now`. Pure."
+  [pruned-at now]
+  (or (nil? pruned-at) (> (- now pruned-at) day-seconds)))
+
+(defn cut-off-due?
+  "Whether to cut off runs now (`cut-off-runs!`): after the first run or a
+  backfill read the past, or when it was never done (`runs-cut-at` nil).
+  Pure."
+  [first-run? backfilled runs-cut-at]
+  (boolean (or first-run? (pos? backfilled) (nil? runs-cut-at))))
+
+(s/fdef prune-due?
+  :args (s/cat :pruned-at (s/nilable number?) :now number?)
+  :ret  boolean?)
+(s/fdef cut-off-due?
+  :args (s/cat :first-run? boolean? :backfilled nat-int? :runs-cut-at (s/nilable number?))
+  :ret  boolean?)
+
+(defn repair-leases-step
+  "Once per database, repair the lease history (`repair-leases!`). Adds
+  `:repairs`, the spans to re-attribute."
+  [{:keys [ds now]}]
+  {:repairs (repair-leases! ds now)})
+
+(defn snapshot-step
+  "Record the devices, names and leases seen now (`snapshot!`). Adds
+  `:sightings`, `:recheck` and `:resolve-device`, the device resolver the
+  later steps attribute lookups with."
+  [{:keys [ds now] :as run}]
+  (let [{:keys [sightings recheck]} (snapshot! run now)]
+    {:sightings sightings :recheck recheck :resolve-device (device-resolver ds sightings)}))
+
+(defn reattribute-step
+  "Re-attribute the lookups of the repaired spans and of the IPs that changed
+  hands. Adds `:reattributed`, the number moved."
+  [{:keys [now resolve-device repairs recheck] :as run}]
+  {:reattributed (reattribute! run resolve-device now (concat repairs recheck))})
+
+(defn fetch-recent-step
+  "Fetch the lookups since the last run (a day back on the first run, at
+  most 91 days back). Adds `:first-run?`, `:inserted`, `:unresolved` and
+  `:held-from`, the oldest lookup left unresolved."
+  [{:keys [ds now resolve-device] :as run}]
+  (let [until      (state/get-number ds :fetched-until)
         first-run? (nil? until)
-        start     (if first-run? (- now day-seconds) (- until overlap-seconds))
-        recent    (fetch-range! ctx resolve now (max start (- now (* 91 day-seconds))) now)
-        ;; Complete up to the oldest lookup left unresolved (if any): the
-        ;; next run re-reads from there (`pending-hold-seconds`).
-        _         (state/put! ds :fetched-until (min now (or (:held-from recent) now)))
-        _         (when first-run? (state/put! ds :fetched-from (- now day-seconds)))
-        target    (some->> (or backfill-days (when first-run? first-run-backfill-days))
-                           (* day-seconds) (- now))
-        backfill  (loop [earliest (state/get-number ds :fetched-from) acc 0]
-                    (if (and target earliest (> earliest target))
-                      (let [from (max target (- earliest day-seconds))
-                            {:keys [inserted]} (fetch-range! ctx resolve now from earliest)]
-                        (state/put! ds :fetched-from from)
-                        (recur from (+ acc inserted)))
-                      acc))
-        _         (state/record-source! ds :pihole {:at now :outcome "ok"})
-        cut-off   (when (or first-run? (pos? backfill) (nil? (state/get-number ds :runs-cut-at)))
-                    (let [n (cut-off-runs! ctx sightings now)]
-                      (state/put! ds :runs-cut-at now)
-                      n))
-        pruned    (let [last-prune (state/get-number ds :pruned-at)]
-                    (when (or (nil? last-prune) (> (- now last-prune) day-seconds))
-                      (state/put! ds :pruned-at now)
-                      (lookups/prune! ds (- now (* raw-retention-days day-seconds)))))
-        trackers  (trackerdb/refresh-if-due! ds trackerdb-url now)
-        _         (domain-companies/refresh! ds)]
-    (cond-> {:at now :inserted (:inserted recent) :unresolved (:held recent) :backfilled backfill :pruned pruned
-             :reattributed (+ moved (or cut-off 0))}
-      trackers (assoc :trackerdb trackers))))
+        start      (if first-run? (- now day-seconds) (- until overlap-seconds))
+        {:keys [inserted held held-from]}
+        (fetch-range! run resolve-device now (max start (- now (* 91 day-seconds))) now)]
+    {:first-run? first-run? :inserted inserted :unresolved held :held-from held-from}))
+
+(defn record-fetched-step
+  "Record how far the lookups are complete: up to the oldest lookup left
+  unresolved, if any, so the next run re-reads from there
+  (`pending-hold-seconds`); on the first run, from a day back. Adds nothing."
+  [{:keys [ds now first-run? held-from]}]
+  (state/put! ds :fetched-until (min now (or held-from now)))
+  (when first-run? (state/put! ds :fetched-from (- now day-seconds)))
+  {})
+
+(defn backfill-step
+  "Read past days, a day at a time and newest first, back to `backfill-days`
+  ago, or `first-run-backfill-days` on the first run. Adds `:backfilled`,
+  the number of lookups stored."
+  [{:keys [ds now resolve-device first-run? backfill-days first-run-backfill-days] :as run}]
+  (let [target (some->> (or backfill-days (when first-run? first-run-backfill-days))
+                        (* day-seconds) (- now))]
+    {:backfilled (loop [earliest (state/get-number ds :fetched-from) acc 0]
+                   (if (and target earliest (> earliest target))
+                     (let [from (max target (- earliest day-seconds))
+                           {:keys [inserted]} (fetch-range! run resolve-device now from earliest)]
+                       (state/put! ds :fetched-from from)
+                       (recur from (+ acc inserted)))
+                     acc))}))
+
+(defn record-pihole-reached-step
+  "Record that the run reached Pi-hole. Adds nothing."
+  [{:keys [ds now]}]
+  (state/record-source! ds :pihole {:at now :outcome "ok"})
+  {})
+
+(defn cut-off-runs-step
+  "When due (`cut-off-due?`), move the lookups a long silence cuts off from
+  the next lease to `ip:<address>` (`cut-off-runs!`). Adds their number to
+  `:reattributed`."
+  [{:keys [ds now sightings first-run? backfilled reattributed] :as run}]
+  (if (cut-off-due? first-run? backfilled (state/get-number ds :runs-cut-at))
+    (let [n (cut-off-runs! run sightings now)]
+      (state/put! ds :runs-cut-at now)
+      {:reattributed (+ reattributed n)})
+    {}))
+
+(defn prune-step
+  "When due (`prune-due?`), delete the raw lookups older than
+  `raw-retention-days`. Adds `:pruned`, their number, nil when not due."
+  [{:keys [ds now raw-retention-days]}]
+  {:pruned (when (prune-due? (state/get-number ds :pruned-at) now)
+             (state/put! ds :pruned-at now)
+             (lookups/prune! ds (- now (* raw-retention-days day-seconds))))})
+
+(defn trackerdb-step
+  "Refresh the TrackerDB when due (`whiterose.trackerdb/refresh-if-due!`).
+  Adds `:trackerdb`, the number of domains imported, only when it did."
+  [{:keys [ds now trackerdb-url]}]
+  (if-let [n (trackerdb/refresh-if-due! ds trackerdb-url now)]
+    {:trackerdb n}
+    {}))
+
+(defn domain-companies-step
+  "Map the new domains to their TrackerDB company. Adds nothing."
+  [{:keys [ds]}]
+  (domain-companies/refresh! ds)
+  {})
+
+(def steps
+  "The steps of a run, in order, by name."
+  [[:repair-leases repair-leases-step]
+   [:snapshot snapshot-step]
+   [:reattribute reattribute-step]
+   [:fetch-recent fetch-recent-step]
+   [:record-fetched record-fetched-step]
+   [:backfill backfill-step]
+   [:record-pihole-reached record-pihole-reached-step]
+   [:cut-off-runs cut-off-runs-step]
+   [:prune prune-step]
+   [:trackerdb trackerdb-step]
+   [:domain-companies domain-companies-step]])
+
+(def summary-keys
+  "What a run's summary keeps of the run, besides `:at`."
+  [:inserted :unresolved :backfilled :pruned :reattributed :trackerdb])
+
+(defn run-steps
+  "Run `steps` ([[name f] ...]) in order over `run`, each merging what it
+  adds. Returns the run."
+  [run steps]
+  (reduce (fn [run [step-name f]]
+            (log/debug "Ingest step" step-name)
+            (merge run (f run)))
+          run
+          steps))
+
+(defn ingest!
+  "One ingest run at time `now` (epoch seconds), the `steps` in order. On an
+  empty database it also reads `first-run-backfill-days` past days;
+  `backfill-days` extends history further back on demand; after reading the
+  past (and once per database) the lookups a long silence cuts off from the
+  next lease go to `ip:<address>` (`cut-off-runs!`). Prunes raw lookups
+  older than `raw-retention-days` once a day, refreshes the TrackerDB once a
+  month and maps the new domains to their TrackerDB company. Lookups Pi-hole
+  has not resolved yet are left for a later run (`pending-hold-seconds`;
+  past days hold none). Records whether it reached Pi-hole and the Deco
+  (`whiterose.source-status`). Returns a summary map: `:at` and the
+  `summary-keys` the steps added."
+  [ctx now & {:keys [backfill-days]}]
+  (-> (run-steps (assoc ctx :now now :backfill-days backfill-days) steps)
+      (select-keys summary-keys)
+      (assoc :at now)))

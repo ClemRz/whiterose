@@ -9,7 +9,9 @@
             [whiterose.store.devices :as devices]
             [whiterose.store.ingest-state :as state]
             [whiterose.store.lookups :as lookups]
-            [whiterose.test-db :refer [*ds* with-db]])
+            [whiterose.store.trackerdb :as trackerdb-store]
+            [whiterose.test-db :refer [*ds* with-db]]
+            [whiterose.trackerdb :as trackerdb])
   (:import (java.io File)
            (java.time ZoneId)))
 
@@ -306,3 +308,93 @@
         "no longer: kept as Pi-hole left it, neither allowed nor blocked")
     (is (= (+ now ingest/pending-hold-seconds) (long (state/get-number *ds* :fetched-until)))
         "the window moves on")))
+
+;; ---------------------------------------------------------------------------
+;; Steps on their own
+;; ---------------------------------------------------------------------------
+
+(defn- run-at
+  "A run at `at` over the test context, as `ingest!` starts it."
+  [at]
+  (assoc (ctx) :now at :backfill-days nil))
+
+(defn- lookup-count []
+  (:n (jdbc/execute-one! *ds* ["SELECT count(*) AS n FROM lookup"])))
+
+(deftest steps-run-in-order-each-seeing-what-earlier-ones-added
+  (is (= {:now 1 :a 1 :b 2 :c 3}
+         (ingest/run-steps {:now 1}
+                           [[:a (fn [_] {:a 1})]
+                            [:b (fn [{:keys [a]}] {:b (inc a)})]
+                            [:c (fn [{:keys [b]}] {:c (inc b)})]])))
+  (is (= [:repair-leases :snapshot :reattribute :fetch-recent :record-fetched :backfill
+          :record-pihole-reached :cut-off-runs :prune :trackerdb :domain-companies]
+         (map first ingest/steps))))
+
+(deftest the-summary-has-the-same-keys-as-before
+  (with-redefs [pihole/network-devices (constantly pihole-devices)
+                pihole/reduce-queries  fake-pihole-queries
+                deco/snapshot          (constantly [])]
+    (is (= {:at now :inserted 5 :unresolved 0 :backfilled 0 :pruned 0 :reattributed 0}
+           (ingest/ingest! (ctx) now)))
+    (is (= {:at (+ now 60) :inserted 0 :unresolved 0 :backfilled 0 :pruned nil :reattributed 0}
+           (ingest/ingest! (ctx) (+ now 60)))
+        "not pruned again the same day; no TrackerDB configured")))
+
+(deftest prunes-once-a-day
+  (is (ingest/prune-due? nil now) "never pruned")
+  (is (not (ingest/prune-due? now (+ now 3600))))
+  (is (not (ingest/prune-due? now (+ now ingest/day-seconds))))
+  (is (ingest/prune-due? now (+ now ingest/day-seconds 1)))
+  (with-redefs [pihole/network-devices (constantly pihole-devices)
+                pihole/reduce-queries  fake-pihole-queries
+                deco/snapshot          (constantly [])]
+    (ingest/ingest! (ctx) now))
+  (is (= 5 (lookup-count)))
+  (let [keep-none #(assoc (run-at %) :raw-retention-days 0)]
+    (is (= {:pruned nil} (ingest/prune-step (keep-none (+ now 3600)))) "pruned at the run a moment ago")
+    (is (= 5 (lookup-count)))
+    (is (= (double now) (state/get-number *ds* :pruned-at)))
+    (is (= {:pruned 5} (ingest/prune-step (keep-none (+ now ingest/day-seconds 1)))))
+    (is (zero? (lookup-count)))
+    (is (= (double (+ now ingest/day-seconds 1)) (state/get-number *ds* :pruned-at)))))
+
+(deftest cuts-off-runs-after-reading-the-past-or-when-never-done
+  (is (ingest/cut-off-due? true 0 now) "the first run")
+  (is (ingest/cut-off-due? false 3 now) "a backfill")
+  (is (ingest/cut-off-due? false 0 nil) "never done")
+  (is (not (ingest/cut-off-due? false 0 now)))
+  (let [run (assoc (run-at now) :sightings {} :first-run? false :backfilled 0 :reattributed 2)]
+    (is (= {:reattributed 2} (ingest/cut-off-runs-step run)) "never done: done, nothing to move")
+    (is (= (double now) (state/get-number *ds* :runs-cut-at)))
+    (is (= {} (ingest/cut-off-runs-step (assoc run :now (+ now 300)))) "done already")
+    (is (= (double now) (state/get-number *ds* :runs-cut-at)))
+    (is (= {:reattributed 2} (ingest/cut-off-runs-step (assoc run :now (+ now 600) :backfilled 4))))
+    (is (= (double (+ now 600)) (state/get-number *ds* :runs-cut-at)))))
+
+(def tracker-sample
+  {"categories"    {"advertising" {"name" "Advertising"}}
+   "organizations" {"google" {"name" "Google"}}
+   "patterns"      {"google_ads" {"name" "Google Ads" "category" "advertising" "organization" "google"}}
+   "domains"       {"doubleclick.net" "google_ads"}})
+
+(deftest refreshes-the-trackerdb-only-when-due
+  (let [downloads (atom 0)
+        run       #(assoc (run-at %) :trackerdb-url "https://trackerdb.test/trackerdb.json")]
+    (with-redefs [trackerdb/download        (fn [_] (swap! downloads inc) tracker-sample)
+                  trackerdb-store/min-domains 1]
+      (is (= {} (ingest/trackerdb-step (assoc (run-at now) :trackerdb-url "off"))) "turned off")
+      (is (zero? @downloads))
+      (is (= {:trackerdb 1} (ingest/trackerdb-step (run now))) "never imported")
+      (is (= {} (ingest/trackerdb-step (run (+ now ingest/day-seconds)))) "imported a day ago")
+      (is (= 1 @downloads))
+      (is (= {:trackerdb 1} (ingest/trackerdb-step (run (+ now trackerdb/refresh-seconds)))) "a month later")
+      (is (= 2 @downloads)))))
+
+(deftest records-how-far-the-lookups-are-complete
+  (ingest/record-fetched-step (assoc (run-at now) :first-run? true :held-from nil))
+  (is (= (double now) (state/get-number *ds* :fetched-until)))
+  (is (= (double (- now ingest/day-seconds)) (state/get-number *ds* :fetched-from)))
+  (ingest/record-fetched-step (assoc (run-at (+ now 300)) :first-run? false :held-from (+ now 100)))
+  (is (= (double (+ now 100)) (state/get-number *ds* :fetched-until)) "up to the unresolved lookup")
+  (is (= (double (- now ingest/day-seconds)) (state/get-number *ds* :fetched-from)) "kept after the first run"))
