@@ -18,9 +18,9 @@
   its retry minutes. The chart reads bursts from the `data-retries`
   attribute (`encode`)."
   (:require [clojure.spec.alpha :as s]
-            [clojure.string :as str]
             [whiterose.store.lookups :as lookups]
-            [whiterose.unusual-hours :as unusual-hours]))
+            [whiterose.time :as time]
+            [whiterose.trace-marks :as marks]))
 
 (def min-retried
   "A minute is a retry minute with at least this many retries..."
@@ -62,16 +62,16 @@
 
 (defn label
   "What a burst says: \"no answer? 08:20–08:26 · 227 retried lookups\", its
-  time dated as `whiterose.unusual-hours/span-time`. Pure."
+  time dated as `whiterose.time/span-time`. Pure."
   [zone {:keys [retried] :as burst} dated?]
-  (str "no answer? " (unusual-hours/span-time zone burst dated?)
+  (str "no answer? " (time/span-time zone burst dated?)
        " · " (format "%,d" (long retried)) (if (= 1 retried) " retried lookup" " retried lookups")))
 
 (defn encode
   "The `data-retries` attribute for `bursts`: \"from|to|label\" entries
-  joined by \";\". Pure."
+  (`whiterose.trace-marks`). Pure."
   [zone bursts dated?]
-  (str/join ";" (map (fn [{:keys [from to] :as b}] (str from "|" to "|" (label zone b dated?))) bursts)))
+  (marks/encode-spans #(label zone % dated?) bursts))
 
 (defn for-view
   "{device [burst ...]} for the cards `devices` of view `v`: the bursts in

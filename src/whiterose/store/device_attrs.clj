@@ -5,11 +5,8 @@
   An observation either extends the open interval (same value), or closes it
   and opens a new one. A device that goes offline is simply no longer
   observed, so its open interval is its last known value."
-  (:require [clojure.string :as str]
-            [next.jdbc :as jdbc]
-            [next.jdbc.result-set :as rs]))
-
-(def ^:private as-maps {:builder-fn rs/as-unqualified-lower-maps})
+  (:require [next.jdbc :as jdbc]
+            [whiterose.store.sql :as sql]))
 
 (def attrs
   "The attributes stored, as keywords."
@@ -18,7 +15,7 @@
 (defn- open-row [tx mac attr]
   (jdbc/execute-one! tx ["SELECT value, valid_from FROM device_attr
                           WHERE mac = ? AND attr = ? AND valid_to IS NULL" mac (name attr)]
-                     as-maps))
+                     sql/as-maps))
 
 (defn- close! [tx mac attr at]
   (jdbc/execute! tx ["UPDATE device_attr SET valid_to = ? WHERE mac = ? AND attr = ? AND valid_to IS NULL"
@@ -54,9 +51,9 @@
     {}
     (->> (jdbc/execute! ds (into [(str "SELECT mac, attr, value, last_seen FROM device_attr
                                         WHERE valid_to IS NULL AND mac IN ("
-                                       (str/join "," (repeat (count macs) "?")) ")")]
+                                       (sql/placeholders (count macs)) ")")]
                                  macs)
-                        as-maps)
+                        sql/as-maps)
          (reduce (fn [acc {:keys [mac attr value last_seen]}]
                    (assoc-in acc [mac (keyword attr)] {:value value :last-seen last_seen}))
                  {}))))

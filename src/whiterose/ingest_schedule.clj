@@ -3,10 +3,9 @@
   `interval-seconds`, and on demand (`request-run!`). One thread means runs
   never overlap; an on-demand run while one is going is skipped."
   (:require [clojure.tools.logging :as log]
-            [whiterose.ingest :as ingest])
+            [whiterose.ingest :as ingest]
+            [whiterose.time :as time])
   (:import (java.util.concurrent Executors ScheduledExecutorService ThreadFactory TimeUnit)))
-
-(defn- now-seconds [] (/ (System/currentTimeMillis) 1000.0))
 
 (defn- daemon-factory []
   (reify ThreadFactory
@@ -17,12 +16,12 @@
   [{:keys [ctx status]} opts]
   (swap! status assoc :running? true)
   (try
-    (let [summary (ingest/ingest! ctx (now-seconds) :backfill-days (:backfill-days opts))]
+    (let [summary (ingest/ingest! ctx (time/now-seconds) :backfill-days (:backfill-days opts))]
       (swap! status assoc :last-run (:at summary) :last-summary summary :last-error nil)
       (log/info "Ingest done:" (pr-str summary))
       summary)
     (catch Exception e
-      (swap! status assoc :last-error (ex-message e) :last-error-at (now-seconds))
+      (swap! status assoc :last-error (ex-message e) :last-error-at (time/now-seconds))
       (log/error e "Ingest failed")
       nil)
     (finally

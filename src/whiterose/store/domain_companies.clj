@@ -9,12 +9,10 @@
   (:require [clojure.spec.alpha :as s]
             [clojure.string :as str]
             [next.jdbc :as jdbc]
-            [next.jdbc.result-set :as rs]
             [whiterose.store.ingest-state :as state]
             [whiterose.store.merges :as merges]
+            [whiterose.store.sql :as sql]
             [whiterose.store.trackerdb :as trackerdb]))
-
-(def ^:private as-maps {:builder-fn rs/as-unqualified-lower-maps})
 
 (def ^:private chunk-size 2000)
 
@@ -31,7 +29,7 @@
   [tx]
   (->> (jdbc/execute! tx ["SELECT td.domain, p.organization FROM tracker_domain td
                            LEFT JOIN tracker_pattern p ON p.id = td.pattern"]
-                      as-maps)
+                      sql/as-maps)
        (into {} (map (juxt :domain :organization)))))
 
 (defn refresh!
@@ -49,7 +47,7 @@
         (loop [after through read 0]
           (let [rows (jdbc/execute! tx ["SELECT id, name FROM domain WHERE id > ? ORDER BY id LIMIT ?"
                                         after chunk-size]
-                                    as-maps)]
+                                    sql/as-maps)]
             (if (empty? rows)
               (do (state/put! tx :domain-companies-of (double imported))
                   (state/put! tx :domain-companies-through after)
@@ -62,8 +60,6 @@
                                        (vec mapped) {}))
                 (recur (:id (peek rows)) (+ read (count rows)))))))))))
 
-(defn- placeholders [n] (str/join "," (repeat n "?")))
-
 (defn reached-before
   "The [device company] of `pairs` where the device looked up a domain of
   the company on a day before `day` (an ISO date), from the counts kept
@@ -72,10 +68,10 @@
   ([ds pairs day] (reached-before ds pairs day []))
   ([ds pairs day intervals]
    (let [[m mps] (merges/match-sql intervals "e.device" {:day "e.day"} {:col "c.device"})]
-     (->> (partition-all 400 (set pairs))
+     (->> (partition-all sql/chunk-size (set pairs))
           (mapcat (fn [chunk]
                     (jdbc/execute! ds (into [(str "WITH c (device, company) AS (VALUES "
-                                                  (str/join "," (repeat (count chunk) "(?, ?)")) ")
+                                                  (sql/value-rows (count chunk) 2) ")
                                                    SELECT c.device, c.company FROM c
                                                    WHERE EXISTS (
                                                      SELECT 1 FROM domain_company x
@@ -83,7 +79,7 @@
                                                        ON " m " AND e.domain_id = x.domain_id
                                                      WHERE x.company = c.company AND e.day < ?)")]
                                             (concat (apply concat chunk) mps [day]))
-                                   as-maps)))
+                                   sql/as-maps)))
           (into #{} (map (juxt :device :company)))))))
 
 (defn names
@@ -91,11 +87,11 @@
   [ds companies]
   (if (empty? companies)
     {}
-    (->> (partition-all 400 (set companies))
+    (->> (partition-all sql/chunk-size (set companies))
          (mapcat #(jdbc/execute! ds (into [(str "SELECT id, name FROM tracker_org WHERE id IN ("
-                                                (placeholders (count %)) ")")]
+                                                (sql/placeholders (count %)) ")")]
                                           %)
-                                 as-maps))
+                                 sql/as-maps))
          (into {} (map (juxt :id :name))))))
 
 (s/fdef company-of

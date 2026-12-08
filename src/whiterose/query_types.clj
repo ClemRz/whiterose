@@ -23,8 +23,9 @@
   `:since` (epoch seconds, a local midnight) and `:since-day` (its ISO date)
   when counts before it cannot be told apart. Pure."
   (:require [clojure.spec.alpha :as s]
-            [clojure.string :as str])
-  (:import (java.time Instant LocalDate ZoneId)))
+            [clojure.string :as str]
+            [whiterose.time :as time])
+  (:import (java.time ZoneId)))
 
 (def presets
   "The query-type presets, in the order of their controls: `:id` is the
@@ -53,8 +54,8 @@
   start (`ptr-from` nil or not positive)."
   [^ZoneId zone ptr-from]
   (when (and ptr-from (pos? ptr-from))
-    (let [d     (LocalDate/ofInstant (Instant/ofEpochSecond (long ptr-from)) zone)
-          start #(.toEpochSecond (.atStartOfDay ^LocalDate % zone))]
+    (let [d     (time/local-date zone ptr-from)
+          start #(time/day-start zone %)]
       (if (< (start d) ptr-from) (start (.plusDays d 1)) (start d)))))
 
 (defn lookup-filter
@@ -64,7 +65,7 @@
   (when qtype
     {:kind      qtype
      :since     since
-     :since-day (some-> since (#(str (LocalDate/ofInstant (Instant/ofEpochSecond (long %)) zone))))}))
+     :since-day (some->> since (time/local-day zone))}))
 
 (defn hidden-filter
   "The filter that reads what `filter` hides: the PTR lookups, from the same

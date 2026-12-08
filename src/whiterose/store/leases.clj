@@ -13,17 +13,14 @@
 
   Leases are never deleted, so `owner-at` answers for any past moment. Leases
   from before whiterose observed an IP can be entered by hand (`record!`)."
-  (:require [clojure.string :as str]
-            [next.jdbc :as jdbc]
-            [next.jdbc.result-set :as rs]))
-
-(def ^:private as-maps {:builder-fn rs/as-unqualified-lower-maps})
+  (:require [next.jdbc :as jdbc]
+            [whiterose.store.sql :as sql]))
 
 (defn open-lease
   [ds ip]
   (jdbc/execute-one! ds ["SELECT ip, mac, source, valid_from, last_seen FROM ip_lease
                           WHERE ip = ? AND valid_to IS NULL" ip]
-                     as-maps))
+                     sql/as-maps))
 
 (def backdate-limit-seconds
   "How far before its first sighting a new lease may start, when the IP's
@@ -41,7 +38,7 @@
   [ds ip]
   (jdbc/execute-one! ds ["SELECT ip, mac, source, valid_from, last_seen, valid_to FROM ip_lease
                           WHERE ip = ? ORDER BY valid_from DESC LIMIT 1" ip]
-                     as-maps))
+                     sql/as-maps))
 
 (defn- start-after
   "When a new lease seen first at `at` starts, given the end of the IP's
@@ -103,7 +100,7 @@
   (let [stale (jdbc/execute! tx ["SELECT ip, last_seen FROM ip_lease
                                   WHERE mac = ? AND ip <> ? AND valid_to IS NULL
                                     AND source = 'deco' AND last_seen < ?" mac ip at]
-                             as-maps)]
+                             sql/as-maps)]
     (doseq [{l-ip :ip last-seen :last_seen} stale]
       (jdbc/execute! tx ["UPDATE ip_lease SET valid_to = ? WHERE ip = ? AND valid_to IS NULL"
                          (+ last-seen epsilon) l-ip]))
@@ -119,7 +116,7 @@
   [tx]
   (let [leases  (jdbc/execute! tx ["SELECT ip, mac, source, valid_from, last_seen, valid_to FROM ip_lease
                                     ORDER BY ip, valid_from"]
-                               as-maps)
+                               sql/as-maps)
         handed  (for [[a b] (->> leases (partition-by :ip) (mapcat #(partition 2 1 %)))
                       :let [end   (min (:valid_to a) (+ (:last_seen a) epsilon))
                             start (min (:valid_from b) (max end (- (:valid_from b) backdate-limit-seconds)))]
@@ -152,21 +149,21 @@
   (:mac (jdbc/execute-one! ds ["SELECT mac FROM ip_lease
                                 WHERE ip = ? AND valid_from <= ? AND (valid_to IS NULL OR valid_to > ?)
                                 ORDER BY valid_from DESC LIMIT 1" ip at at]
-                           as-maps)))
+                           sql/as-maps)))
 
 (defn next-lease
   "The first lease of `ip` starting after `at`, as {:mac :valid_from}, or nil."
   [ds ip at]
   (jdbc/execute-one! ds ["SELECT mac, valid_from FROM ip_lease
                           WHERE ip = ? AND valid_from > ? ORDER BY valid_from LIMIT 1" ip at]
-                     as-maps))
+                     sql/as-maps))
 
 (defn previous-lease
   "The last lease of `ip` ended at or before `at`, as {:mac :valid_to}, or nil."
   [ds ip at]
   (jdbc/execute-one! ds ["SELECT mac, valid_to FROM ip_lease
                           WHERE ip = ? AND valid_to <= ? ORDER BY valid_to DESC LIMIT 1" ip at]
-                     as-maps))
+                     sql/as-maps))
 
 (defn uncovered-before-leases
   "For each lease, the stretch of its IP before it that no lease covers:
@@ -174,7 +171,7 @@
   first lease), `to` this lease's start and `mac` its holder."
   [ds]
   (->> (jdbc/execute! ds ["SELECT ip, mac, valid_from, valid_to FROM ip_lease ORDER BY ip, valid_from"]
-                      as-maps)
+                      sql/as-maps)
        (partition-by :ip)
        (mapcat (fn [ls]
                  (map (fn [prev l] {:ip (:ip l) :from (or (:valid_to prev) 0) :to (:valid_from l) :mac (:mac l)})
@@ -191,7 +188,7 @@
   (when-let [other (jdbc/execute-one! tx ["SELECT mac, valid_from, valid_to FROM ip_lease
                                            WHERE ip = ? AND valid_from < ? AND (valid_to IS NULL OR valid_to > ?)
                                            LIMIT 1" ip to from]
-                                      as-maps)]
+                                      sql/as-maps)]
     (throw (ex-info "The span overlaps another lease of this IP"
                     {:type :lease/overlap :ip ip :from from :to to :other other})))
   (jdbc/execute! tx ["INSERT INTO ip_lease (ip, mac, source, valid_from, last_seen, valid_to)
@@ -201,7 +198,7 @@
   "The start of the first lease of `ip`, or nil."
   [ds ip]
   (:start (jdbc/execute-one! ds ["SELECT MIN(valid_from) AS start FROM ip_lease WHERE ip = ?" ip]
-                             as-maps)))
+                             sql/as-maps)))
 
 (defn nearest-owner
   "The MAC whose lease of `ip` is closest to time `at` (before or after),
@@ -211,7 +208,7 @@
                                 WHERE ip = ? AND valid_from <= ? AND coalesce(valid_to, last_seen) >= ?
                                 ORDER BY min(abs(valid_from - ?), abs(coalesce(valid_to, last_seen) - ?)) LIMIT 1"
                                ip (+ at window) (- at window) at at]
-                           as-maps)))
+                           sql/as-maps)))
 
 (defn last-seen
   "{mac epoch-seconds}: the latest sighting of each of `macs` by the Deco or
@@ -222,10 +219,10 @@
     {}
     (->> (jdbc/execute! ds (into [(str "SELECT mac, MAX(last_seen) AS seen FROM ip_lease
                                         WHERE source <> 'user' AND mac IN ("
-                                       (str/join "," (repeat (count macs) "?")) ")
+                                       (sql/placeholders (count macs)) ")
                                         GROUP BY mac")]
                                  macs)
-                        as-maps)
+                        sql/as-maps)
          (into {} (map (juxt :mac :seen))))))
 
 (defn online
@@ -242,7 +239,7 @@
                            FROM ip_lease l
                            WHERE l.source <> 'user' AND l.valid_from < ? AND l.last_seen >= ?"
                           to from]
-                      as-maps)
+                      sql/as-maps)
        (group-by :mac)
        (mapv (fn [[mac rows]]
                {:mac       mac

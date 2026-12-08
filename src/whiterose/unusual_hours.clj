@@ -27,9 +27,10 @@
   (`encode`)."
   (:require [clojure.spec.alpha :as s]
             [clojure.string :as str]
-            [whiterose.store.lookups :as lookups])
-  (:import (java.time Instant LocalDate ZoneId ZonedDateTime)
-           (java.time.format DateTimeFormatter)
+            [whiterose.store.lookups :as lookups]
+            [whiterose.time :as time]
+            [whiterose.trace-marks :as marks])
+  (:import (java.time LocalDate ZoneId)
            (java.time.temporal ChronoUnit)))
 
 (def history-days
@@ -61,17 +62,11 @@
   stay unmarked."
   20)
 
-(defn- local ^ZonedDateTime [^ZoneId zone at]
-  (ZonedDateTime/ofInstant (Instant/ofEpochSecond (long at)) zone))
-
-(defn- day-start [^LocalDate day ^ZoneId zone]
-  (.toEpochSecond (.atStartOfDay day zone)))
-
 (defn- first-whole-day
   "The first local date in `zone` that starts at or after epoch second `at`."
   ^LocalDate [^ZoneId zone at]
-  (let [d (.toLocalDate (local zone at))]
-    (if (< (day-start d zone) at) (.plusDays d 1) d)))
+  (let [d (.toLocalDate (time/zoned zone at))]
+    (if (< (time/day-start zone d) at) (.plusDays d 1) d)))
 
 (defn history
   "[from to): the local dates a baseline for a window starting at epoch
@@ -80,7 +75,7 @@
   (`first-at`) and whiterose's records (`fetched-from`) on. Empty (`from` =
   `to`) when either is nil or not before the window's day. Pure."
   [^ZoneId zone start first-at fetched-from]
-  (let [to (.toLocalDate (local zone start))]
+  (let [to (.toLocalDate (time/zoned zone start))]
     (if (or (nil? first-at) (nil? fetched-from))
       [to to]
       (let [from (reduce (fn [^LocalDate a ^LocalDate b] (if (.isAfter b a) b a))
@@ -101,7 +96,7 @@
   [^ZoneId zone hours ^LocalDate from ^LocalDate to]
   (->> hours
        (reduce (fn [acc [h n]]
-                 (let [z (local zone (* 3600 h))
+                 (let [z (time/zoned zone (* 3600 h))
                        d (.toLocalDate z)]
                    (if (and (not (.isBefore d from)) (.isBefore d to))
                      (update acc [d (.getHour z)] (fnil + 0) n)
@@ -166,7 +161,7 @@
     []
     (->> (sort-by first hours)
          (keep (fn [[h n]]
-                 (let [hod (.getHour (local zone (* 3600 h)))]
+                 (let [hod (.getHour (time/zoned zone (* 3600 h)))]
                    (when (unusual? baseline hod n)
                      {:from (* 3600 h) :to (* 3600 (inc h)) :n n :quiet (quiet-span (:quiet baseline) hod)}))))
          (reduce (fn [acc {:keys [from] :as span}]
@@ -201,7 +196,7 @@
     []
     (->> (range (quot (long from) 3600) (long (Math/ceil (/ to 3600.0))))
          (keep (fn [h]
-                 (let [hod (.getHour (local zone (* 3600 h)))]
+                 (let [hod (.getHour (time/zoned zone (* 3600 h)))]
                    (when (nth (:quiet baseline) hod)
                      {:from  (max (long from) (* 3600 h))
                       :to    (min (long to) (* 3600 (inc h)))
@@ -213,24 +208,7 @@
                        (conj acc w))))
                  []))))
 
-(def ^:private hm (DateTimeFormatter/ofPattern "HH:mm"))
-(def ^:private dated-hm (DateTimeFormatter/ofPattern "MMM d HH:mm"))
-
 (defn- hod-text [h] (format "%02d:00" (long h)))
-
-(defn span-time
-  "\"03:00–05:00\" (\"23:00–24:00\" when it ends at midnight), or with
-  `dated?` (a window longer than a day) \"Dec 2 03:00–05:00\", and \"Dec 2
-  23:00–Dec 3 01:00\" across midnight. Pure."
-  [^ZoneId zone {:keys [from to]} dated?]
-  (let [zf    (local zone from)
-        zt    (local zone to)
-        day   (.toLocalDate zf)
-        same? (= day (.toLocalDate (local zone (dec to))))]
-    (str (.format ^DateTimeFormatter (if dated? dated-hm hm) zf) "–"
-         (cond (and same? (not= day (.toLocalDate zt))) "24:00"
-               (or same? (not dated?))                (.format ^DateTimeFormatter hm zt)
-               :else                                  (.format ^DateTimeFormatter dated-hm zt)))))
 
 (defn quiet-label
   "\"usually quiet 01:00–06:00\" for a `quiet-span`. Pure."
@@ -246,25 +224,24 @@
 
 (defn label
   "What an unusual `span` says: \"unusual 03:00–05:00 · 1,234 lookups ·
-  usually quiet 01:00–06:00\", its time dated as `span-time`. Pure."
+  usually quiet 01:00–06:00\", its time dated as `whiterose.time/span-time`. Pure."
   [zone {:keys [n quiet] :as span} dated?]
-  (str "unusual " (span-time zone span dated?)
+  (str "unusual " (time/span-time zone span dated?)
        " · " (format "%,d" (long n)) (if (= 1 n) " lookup" " lookups")
        " · " (quiet-label quiet)))
 
 (defn encode
-  "The `data-unusual` attribute for `spans`: \"from|to|label\" entries joined
-  by \";\". Pure."
+  "The `data-unusual` attribute for `spans`: \"from|to|label\" entries
+  (`whiterose.trace-marks`). Pure."
   [zone spans dated?]
-  (str/join ";" (map (fn [{:keys [from to] :as span}]
-                       (str from "|" to "|" (str/replace (label zone span dated?) #"[;|]" " ")))
-                     spans)))
+  (marks/encode-spans #(label zone % dated?) spans))
 
 (defn encode-quiet
   "The `data-quiet` attribute for `windows` (`quiet-windows`):
-  \"from|to|usually quiet 01:00–06:00\" entries joined by \";\". Pure."
+  \"from|to|usually quiet 01:00–06:00\" entries (`whiterose.trace-marks`).
+  Pure."
   [windows]
-  (str/join ";" (map (fn [{:keys [from to quiet]}] (str from "|" to "|" (quiet-label quiet))) windows)))
+  (marks/encode-spans (comp quiet-label :quiet) windows))
 
 (defn- ceil-hour [t] (long (Math/ceil (/ t 3600.0))))
 
@@ -289,10 +266,10 @@
          hist    (into {} (map (fn [d] [d (history zone start (some-> (get firsts d) (* 3600)) records)]))
                        devices)
          ripe    (filterv #(>= (apply days-between (get hist %)) min-days) devices)
-         day     (.toLocalDate (local zone start))
+         day     (.toLocalDate (time/zoned zone start))
          past    (lookups/hour-totals ds ripe
-                                      (quot (day-start (.minusDays day history-days) zone) 3600)
-                                      (ceil-hour (day-start day zone))
+                                      (quot (time/day-start zone (.minusDays day history-days)) 3600)
+                                      (ceil-hour (time/day-start zone day))
                                       1
                                       intervals
                                       qt)
@@ -352,10 +329,6 @@
 (s/fdef spans
   :args (s/cat :baseline ::baseline :zone ::zone :hours ::hours)
   :ret  (s/coll-of ::span :kind vector?))
-
-(s/fdef span-time
-  :args (s/cat :zone ::zone :span (s/keys :req-un [::from ::to]) :dated? boolean?)
-  :ret  string?)
 
 (s/fdef label
   :args (s/cat :zone ::zone :span ::span :dated? boolean?)

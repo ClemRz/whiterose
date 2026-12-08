@@ -2,9 +2,7 @@
   "Ghostery's TrackerDB in SQLite: import a release, look a domain up."
   (:require [clojure.string :as str]
             [next.jdbc :as jdbc]
-            [next.jdbc.result-set :as rs]))
-
-(def ^:private as-maps {:builder-fn rs/as-unqualified-lower-maps})
+            [whiterose.store.sql :as sql]))
 
 (def min-domains
   "An import with fewer domains is refused: a broken download must not
@@ -53,7 +51,7 @@
 (defn import-info
   "{:source_url :imported_at :domains} of the loaded TrackerDB, or nil."
   [ds]
-  (jdbc/execute-one! ds ["SELECT source_url, imported_at, domains FROM tracker_import WHERE id = 1"] as-maps))
+  (jdbc/execute-one! ds ["SELECT source_url, imported_at, domains FROM tracker_import WHERE id = 1"] sql/as-maps))
 
 (defn suffixes
   "`domain` and each parent of it, longest first, down to two labels:
@@ -70,10 +68,10 @@
   (let [candidates (suffixes (str/lower-case domain))]
     (when-let [{:keys [domain pattern]}
                (jdbc/execute-one! ds (into [(str "SELECT domain, pattern FROM tracker_domain WHERE domain IN ("
-                                                 (str/join "," (repeat (count candidates) "?"))
+                                                 (sql/placeholders (count candidates))
                                                  ") ORDER BY length(domain) DESC LIMIT 1")]
                                            candidates)
-                                  as-maps)]
+                                  sql/as-maps)]
       (when-let [r (jdbc/execute-one! ds ["SELECT p.name AS service, p.website_url AS service_url,
                                                   c.name AS category, c.description AS category_description,
                                                   o.id AS company_id, o.name AS company, o.description AS company_description,
@@ -82,7 +80,7 @@
                                            LEFT JOIN tracker_category c ON c.id = p.category
                                            LEFT JOIN tracker_org o ON o.id = p.organization
                                            WHERE p.id = ?" pattern]
-                                      as-maps)]
+                                      sql/as-maps)]
         (into {:matched domain}
               (comp (remove (comp nil? val))
                     (map (fn [[k v]] [(keyword (str/replace (name k) "_" "-")) v])))

@@ -38,10 +38,11 @@
             [clojure.string :as str]
             [whiterose.card-order :as card-order]
             [whiterose.domain-info :as domain-info]
-            [whiterose.query-types :as query-types])
+            [whiterose.query-types :as query-types]
+            [whiterose.time :as time])
   (:import (java.net URLEncoder)
            (java.nio.charset StandardCharsets)
-           (java.time DayOfWeek Instant LocalDate ZoneId ZonedDateTime)
+           (java.time DayOfWeek LocalDate ZoneId ZonedDateTime)
            (java.time.format DateTimeFormatter DateTimeParseException)
            (java.time.temporal ChronoUnit TemporalAdjusters)))
 
@@ -110,8 +111,8 @@
   `to`, as epoch seconds: the edges of a month's daily bars, 23 or 25 hours
   apart where daylight saving time changes."
   [^ZoneId zone from to]
-  (->> (iterate #(.plusDays ^LocalDate % 1) (LocalDate/ofInstant (Instant/ofEpochSecond from) zone))
-       (map #(epoch (.atStartOfDay ^LocalDate % zone)))
+  (->> (iterate #(.plusDays ^LocalDate % 1) (time/local-date zone from))
+       (map #(time/day-start zone %))
        (take-while #(<= % to))
        vec))
 
@@ -121,7 +122,7 @@
   them (none when empty). A domain list reads its days from the daily
   counts and only its spans from the raw log. Pure."
   [^ZoneId zone from to]
-  (let [start (LocalDate/ofInstant (Instant/ofEpochSecond from) zone)
+  (let [start (time/local-date zone from)
         days  (->> (iterate #(.plusDays ^LocalDate % 1) start)
                    (map (fn [d] [d (day-bounds d zone)]))
                    (take-while (fn [[_ [ds _]]] (< ds to)))
@@ -134,7 +135,7 @@
          :spans (filterv (fn [[f t]] (< f t)) [[from a] [b to]])}))))
 
 (defn today [^ZoneId zone now]
-  (LocalDate/ofInstant (Instant/ofEpochSecond (long now)) zone))
+  (time/local-date zone now))
 
 (defn parse-day [s]
   (when (and (string? s) (re-matches #"\d{4}-\d{2}-\d{2}" s))
@@ -202,9 +203,6 @@
   [span]
   (* minute (max 1 (long (Math/ceil (/ span (* minute max-bars)))))))
 
-(defn- local-date ^LocalDate [^ZoneId zone t]
-  (LocalDate/ofInstant (Instant/ofEpochSecond t) zone))
-
 (defn- parse-base
   "[from to] from a `base` value \"FROM-TO\" of `range`, else nil: a day
   (whole minutes, `min-base-seconds` to `max-base-seconds` long), a week
@@ -217,8 +215,8 @@
     (let [a (parse-long a)
           b (parse-long b)]
       (if (= :month range)
-        (let [fd   (local-date zone (+ a 43200))
-              td   (local-date zone (+ b 43200))
+        (let [fd   (time/local-date zone (+ a 43200))
+              td   (time/local-date zone (+ b 43200))
               late (max 0 (.between ChronoUnit/DAYS (.plusDays today 1) td))
               at   #(epoch (.atStartOfDay (.minusDays ^LocalDate % late) zone))]
           (when (<= 28 (.between ChronoUnit/DAYS fd td) 31)
@@ -232,7 +230,7 @@
             [(- f late) (- t late)]))))))
 
 (defn- day-of-middle [[f t] ^ZoneId zone]
-  (LocalDate/ofInstant (Instant/ofEpochSecond (quot (+ f t) 2)) zone))
+  (time/local-date zone (quot (+ f t) 2)))
 
 (defn view
   "The view for query params `params` (string keys or keywords), in `zone`
@@ -559,7 +557,6 @@
   Monday, every other Monday."
   [1 2 7 14])
 
-(def ^:private hm (DateTimeFormatter/ofPattern "HH:mm"))
 (def ^:private day-label (DateTimeFormatter/ofPattern "EEE, MMM d"))
 (def ^:private month-label (DateTimeFormatter/ofPattern "MMMM yyyy"))
 
@@ -568,7 +565,7 @@
   or, for windows too long for that, every `days` from the midnight (a
   Monday, for weekly ticks) before it."
   [^ZoneId zone from span max-ticks]
-  (let [start   (-> (Instant/ofEpochSecond from) (ZonedDateTime/ofInstant zone) (.truncatedTo ChronoUnit/DAYS))
+  (let [start   (.truncatedTo (time/zoned zone from) ChronoUnit/DAYS)
         minutes (first (filter #(<= (/ span (* 60 %)) max-ticks) tick-steps-minutes))]
     (if minutes
       (iterate #(.plusMinutes ^ZonedDateTime % minutes) start)
@@ -591,21 +588,21 @@
                 {:at    at
                  :label (if (and (zero? (.getHour z)) (zero? (.getMinute z)))
                           (.format day-label z)
-                          (.format hm z))})))))
+                          (.format ^DateTimeFormatter time/hm z))})))))
 
 (defn range-label
   "A heading for [from to) in `zone`: \"Sun, Nov 29 · 00:00–24:00\" within a
   day, \"Mon, Nov 30 – Sun, Dec 6\" for whole days, \"November 2026\" for
   a calendar month."
   [^ZoneId zone from to]
-  (let [zf       (ZonedDateTime/ofInstant (Instant/ofEpochSecond from) zone)
-        zt       (ZonedDateTime/ofInstant (Instant/ofEpochSecond to) zone)
+  (let [zf       (time/zoned zone from)
+        zt       (time/zoned zone to)
         zt-      (.minusSeconds zt 1)
         midnight #(= % (.truncatedTo ^ZonedDateTime % ChronoUnit/DAYS))]
     (cond
       (= (.toLocalDate zf) (.toLocalDate zt-))
-      (str (.format day-label zf) " · " (.format hm zf) "–"
-           (if (and (zero? (.getHour zt)) (zero? (.getMinute zt))) "24:00" (.format hm zt)))
+      (str (.format day-label zf) " · " (.format ^DateTimeFormatter time/hm zf) "–"
+           (if (and (zero? (.getHour zt)) (zero? (.getMinute zt))) "24:00" (.format ^DateTimeFormatter time/hm zt)))
 
       (and (midnight zf) (midnight zt) (= [from to] (period-bounds :month (.toLocalDate zf) zone)))
       (.format month-label zf)
@@ -614,7 +611,7 @@
       (str (.format day-label zf) " – " (.format day-label zt-))
 
       :else
-      (str (.format day-label zf) " " (.format hm zf) " – " (.format day-label zt) " " (.format hm zt)))))
+      (str (.format day-label zf) " " (.format ^DateTimeFormatter time/hm zf) " – " (.format day-label zt) " " (.format ^DateTimeFormatter time/hm zt)))))
 
 (s/def ::range #{:day :week :month})
 (s/def ::mode #{:day :last24 :current})

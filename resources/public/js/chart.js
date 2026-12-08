@@ -168,7 +168,7 @@ export function panShift(view, raw) {
   return {d, slide: clamp(raw), lo, hi, zoomed, base: [b0 + shift, b1 + shift]};
 }
 
-/** data-picks: "unixSeconds|kind|label;..." → [{t, kind, label}], sorted by time. */
+/** data-picks: "unixSeconds|kind|label;..." (whiterose.trace-marks) → [{t, kind, label}], sorted by time. */
 export function parsePicks(raw) {
   if (!raw) return [];
   return raw.split(';').map(entry => {
@@ -177,7 +177,8 @@ export function parsePicks(raw) {
   }).filter(p => Number.isFinite(p.t) && p.label).sort((a, b) => a.t - b.t);
 }
 
-/** data-unusual: "from|to|label;..." → [{t0, t1, label}], sorted by time. */
+/** data-unusual, data-quiet, data-retries: "from|to|label;..." (whiterose.trace-marks)
+ *  → [{t0, t1, label}], sorted by time. */
 export function parseSpans(raw) {
   if (!raw) return [];
   return raw.split(';').map(entry => {

@@ -2,12 +2,12 @@
   "Ingest progress, kept in the database so a restart resumes where it was,
   and whether the last run reached each source (`whiterose.source-status`)."
   (:require [next.jdbc :as jdbc]
-            [next.jdbc.result-set :as rs]))
+            [whiterose.store.sql :as sql]))
 
 (defn- get-text
   [ds k]
   (some-> (jdbc/execute-one! ds ["SELECT value FROM ingest_state WHERE key = ?" (name k)]
-                             {:builder-fn rs/as-unqualified-lower-maps})
+                             sql/as-maps)
           :value))
 
 (defn get-number

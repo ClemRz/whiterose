@@ -20,8 +20,8 @@
             [whiterose.device-merges :as device-merges]
             [whiterose.store.devices :as devices]
             [whiterose.store.domain-companies :as domain-companies]
-            [whiterose.store.lookups :as lookups])
-  (:import (java.time LocalDate ZoneId)))
+            [whiterose.store.lookups :as lookups]
+            [whiterose.time :as time]))
 
 (def grace-seconds
   "The first stretch of records whose first sightings are not new."
@@ -39,9 +39,6 @@
   at `records-from`, where first sightings are not marked new. Pure."
   [from to records-from]
   (boolean (and records-from (< from (+ records-from grace-seconds)) (> to records-from))))
-
-(defn- day-start [^ZoneId zone day]
-  (.toEpochSecond (.atStartOfDay (LocalDate/parse day) zone)))
 
 (defn first-verdict
   "The verdict of a first sighting `row`: that of its first lookup, or once
@@ -62,7 +59,7 @@
   start of its first day, and its `:verdict` (`first-verdict`). Pure."
   [zone {:keys [first_at first_day] :as row}]
   (assoc row
-         :at      (if first_at (double first_at) (double (day-start zone first_day)))
+         :at      (if first_at (double first_at) (double (time/day-start zone first_day)))
          :exact?  (some? first_at)
          :verdict (first-verdict row)))
 
@@ -98,10 +95,10 @@
   [ds zone from to lookups-from device intervals qt]
   (if (or (nil? lookups-from) (<= to (+ lookups-from grace-seconds)))
     {:domains [] :companies []}
-    (let [day-from (lookups/local-day zone from)
+    (let [day-from (time/local-day zone from)
           rows     (->> (lookups/first-domains ds {:day-from day-from
-                                                   :day-to   (lookups/local-day zone (dec to))
-                                                   :since    (day-start zone day-from)
+                                                   :day-to   (time/local-day zone (dec to))
+                                                   :since    (time/day-start zone day-from)
                                                    :device   device}
                                                intervals
                                                qt)

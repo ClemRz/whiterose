@@ -12,8 +12,9 @@
   (:require [clojure.string :as str]
             [starfederation.datastar.clojure.api :as d*]
             [whiterose.secret :as secret]
-            [whiterose.web.handlers :as handlers]
-            [whiterose.web.pages :as pages])
+            [whiterose.time :as time]
+            [whiterose.web.pages :as pages]
+            [whiterose.web.response :as response])
   (:import (java.net URLDecoder URLEncoder)
            (java.nio.charset StandardCharsets)
            (java.security MessageDigest SecureRandom)
@@ -26,8 +27,6 @@
 (def session-seconds
   "How long a sign-in lasts."
   (* 30 24 3600))
-
-(defn- now-seconds [] (quot (System/currentTimeMillis) 1000))
 
 (def ^:private ^SecureRandom rng (SecureRandom.))
 
@@ -70,7 +69,7 @@
 (defn signed-in?
   "True when `request` carries a valid session cookie for `password`."
   [password request]
-  (valid-token? password (cookie-value (get-in request [:headers "cookie"])) (now-seconds)))
+  (valid-token? password (cookie-value (get-in request [:headers "cookie"])) (time/now-whole-seconds)))
 
 (defn- set-cookie
   [request value max-age]
@@ -103,22 +102,14 @@
                       (catch IllegalArgumentException _ nil)))))
           (some-> body (str/split #"&")))))
 
-(defn- html [status body & [headers]]
-  {:status  status
-   :headers (merge {"Content-Type" "text/html; charset=utf-8" "Cache-Control" "no-store"} headers)
-   :body    body})
-
-(defn- redirect [location & [headers]]
-  {:status 303 :headers (merge {"Location" location "Cache-Control" "no-store"} headers) :body ""})
-
 (defn login-page
   "GET /login : the password form (straight to `next` when already signed in)."
   [password]
   (fn [request]
     (let [next (safe-next (get-in request [:query-params :next]))]
       (if (signed-in? password request)
-        (redirect next)
-        (html 200 (pages/login-page {:nonce (:csp-nonce request) :next next}))))))
+        (response/redirect next)
+        (response/html 200 (pages/login-page {:nonce (:csp-nonce request) :next next}))))))
 
 (defn login
   "POST /login : sign in with the password field, then go to `next`."
@@ -127,13 +118,13 @@
     (let [{given "password" next "next"} (form-params request)
           next (safe-next next)]
       (if (and given (MessageDigest/isEqual (utf8 given) (utf8 (secret/reveal password))))
-        (redirect next {"Set-Cookie" (set-cookie request (token password (now-seconds)) session-seconds)})
-        (html 401 (pages/login-page {:nonce (:csp-nonce request) :next next :error? true}))))))
+        (response/redirect next {"Set-Cookie" (set-cookie request (token password (time/now-whole-seconds)) session-seconds)})
+        (response/html 401 (pages/login-page {:nonce (:csp-nonce request) :next next :error? true}))))))
 
 (defn logout
   "POST /logout : clear the session cookie and show the sign-in page."
   [request]
-  (redirect "/login" {"Set-Cookie" (set-cookie request "" 0)}))
+  (response/redirect "/login" {"Set-Cookie" (set-cookie request "" 0)}))
 
 (defn- open-path?
   "Paths served without a session: health, the sign-in page and its assets."
@@ -152,16 +143,14 @@
       ;; `/view` takes the page's own query string, so the page is `/?` + it.
       (let [page (str "/" (when query-string (str "?" query-string)))
             back (str "/login?next=" (URLEncoder/encode ^String page StandardCharsets/UTF_8))]
-        (handlers/sse-response
+        (response/sse
          #(d*/patch-elements! % (pages/fragment (pages/signed-out-view back)))))
 
       (and (= :get request-method) (= "/" uri))
-      (redirect (str "/login?next=" (URLEncoder/encode ^String here StandardCharsets/UTF_8)))
+      (response/redirect (str "/login?next=" (URLEncoder/encode ^String here StandardCharsets/UTF_8)))
 
       :else
-      {:status  401
-       :headers {"Content-Type" "application/json" "Cache-Control" "no-store"}
-       :body    "{\"error\":\"Sign in at /login.\"}"})))
+      (response/json 401 {:error "Sign in at /login."}))))
 
 (defn interceptor
   "Requires a session on every path but the open ones; nil when no password

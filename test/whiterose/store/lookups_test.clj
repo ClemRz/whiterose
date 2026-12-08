@@ -38,11 +38,6 @@
   (is (= [{:id 2}] (q "SELECT id FROM lookup")))
   (is (= 2 (count (lookups/minute-counts *ds* 0 2000)))))
 
-(deftest day-buckets-use-the-zone
-  ;; 1796180000 = Dec 2 02:53 UTC = Dec 1 20:53 in Merida (UTC-6)
-  (is (= "2026-12-01" (lookups/local-day (ZoneId/of "America/Merida") 1796180000)))
-  (is (= "2026-12-02" (lookups/local-day (ZoneId/of "UTC") 1796180000))))
-
 (deftest domains-of-a-device-in-a-window
   (lookups/insert! *ds* zone [(lookup 1 100.0 "a.example" :allowed)
                               (lookup 2 110.0 "b.example" :allowed)

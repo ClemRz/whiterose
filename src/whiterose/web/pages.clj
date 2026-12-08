@@ -24,9 +24,10 @@
             [whiterose.query-types :as query-types]
             [whiterose.source-status :as source-status]
             [whiterose.retry-bursts :as retry-bursts]
+            [whiterose.time :as time]
             [whiterose.unusual-hours :as unusual-hours]
             [whiterose.view-range :as vr])
-  (:import (java.time Instant LocalDate ZoneId ZonedDateTime)
+  (:import (java.time LocalDate ZonedDateTime)
            (java.time.format DateTimeFormatter)))
 
 (def navigate-bridge
@@ -36,13 +37,6 @@
   "@get('/view'+evt.detail.q,{retryMaxCount:0})")
 
 (defn- fmt-num [n] (format "%,d" (long n)))
-
-(def ^:private short-dt (DateTimeFormatter/ofPattern "MMM d HH:mm"))
-(def ^:private short-day (DateTimeFormatter/ofPattern "MMM d"))
-
-(defn- fmt-time [^ZoneId zone epoch]
-  (when epoch
-    (.format short-dt (ZonedDateTime/ofInstant (Instant/ofEpochSecond (long epoch)) zone))))
 
 (defn- plural
   ([n word] (plural n word (str word "s")))
@@ -250,10 +244,10 @@
   "What one source's light says, in words: its hint."
   [zone src {:keys [state at since error]}]
   (case state
-    :ok             (str src ": reached in the last run, " (fmt-time zone at))
+    :ok             (str src ": reached in the last run, " (time/fmt-time zone at))
     :failing        (str src ": unreachable "
-                         (if since (str "since " (fmt-time zone since)) "so far")
-                         " (" (source-status/error-label error) "), last tried " (fmt-time zone at))
+                         (if since (str "since " (time/fmt-time zone since)) "so far")
+                         " (" (source-status/error-label error) "), last tried " (time/fmt-time zone at))
     :not-configured (str src ": not configured, devices are named from Pi-hole only")))
 
 (def ^:private source-states
@@ -290,9 +284,9 @@
                 (cond-> (if-let [ls (seq (keep (fn [[src light]] (source-light zone src light)) lights))]
                           [(into [:span.sources] ls)]
                           [])
-                  stale-since   (conj [:span.stale (str "no ingest since " (nbsp (fmt-time zone stale-since)))])
-                  fetched-until (conj (list [:span.wide "fetched "] "up to " (nbsp (fmt-time zone fetched-until))))
-                  fetched-from  (conj (list [:span.wide "history "] "since " (nbsp (fmt-time zone fetched-from))))
+                  stale-since   (conj [:span.stale (str "no ingest since " (nbsp (time/fmt-time zone stale-since)))])
+                  fetched-until (conj (list [:span.wide "fetched "] "up to " (nbsp (time/fmt-time zone fetched-until))))
+                  fetched-from  (conj (list [:span.wide "history "] "since " (nbsp (time/fmt-time zone fetched-from))))
                   (nil? fetched-until) (conj "nothing fetched yet")
                   running?      (conj "fetching…")
                   last-error    (conj (str "last fetch failed: " last-error))))]))
@@ -318,8 +312,8 @@
   no longer has it."
   [zone {:keys [at exact?]}]
   (if exact?
-    (fmt-time zone at)
-    (.format short-day (ZonedDateTime/ofInstant (Instant/ofEpochSecond (long at)) zone))))
+    (time/fmt-time zone at)
+    (time/fmt-day zone at)))
 
 (defn- new-mark
   "The mark on a domain first looked up in the window, its hint `id`."
@@ -368,18 +362,16 @@
        [:p.more (str "and " (plural (- n-domains listed) "more domain") ", "
                      (plural (- requests (reduce + (map :count domains))) "lookup"))])]))
 
-(def ^:private hm (DateTimeFormatter/ofPattern "HH:mm"))
-
 (defn- when-text
   "\"Dec 2 10:50\", or \"Dec 2 10:50–11:05\" for a span."
   [zone first-at last-at]
-  (let [z #(ZonedDateTime/ofInstant (Instant/ofEpochSecond (long %)) zone)]
+  (let [z #(time/zoned zone %)]
     (if (< (- last-at first-at) 60)
-      (fmt-time zone first-at)
-      (str (fmt-time zone first-at) "–"
+      (time/fmt-time zone first-at)
+      (str (time/fmt-time zone first-at) "–"
            (if (= (.toLocalDate ^ZonedDateTime (z first-at)) (.toLocalDate ^ZonedDateTime (z last-at)))
-             (.format hm (z last-at))
-             (fmt-time zone last-at))))))
+             (.format ^DateTimeFormatter time/hm (z last-at))
+             (time/fmt-time zone last-at))))))
 
 (defn- lan-list
   "One direction of a device's home-network lookups: `side` is :to (devices it
@@ -460,7 +452,7 @@
      [:p.note "whiterose's records begin in this window: what a device did in their first 24 hours
                is not marked new, as it was most likely there before."])
    (when device
-     [:p.first-device [:span.new "NEW"] (str " First seen on the network " (fmt-time zone device))])
+     [:p.first-device [:span.new "NEW"] (str " First seen on the network " (time/fmt-time zone device))])
    (when (or (seq domains) (seq companies))
      [:div.firsts
       [:div.lists
@@ -481,7 +473,7 @@
   (\"Dec 2 10:00–11:00 (1 h)\")."
   [zone from to]
   (let [{:keys [days spans]} (vr/split-days zone from to)
-        day   #(.format short-day (LocalDate/parse %))
+        day   #(.format ^DateTimeFormatter time/short-day (LocalDate/parse %))
         span  (- to from)]
     (if (and (seq days) (empty? spans))
       (if (= 1 (count days)) (day (first days)) (str (day (first days)) "–" (day (peek days))))
@@ -500,12 +492,12 @@
       [:a.btn.clear {:href (str "/" (:unsel (vr/links v))) :data-nav ""} "Whole window"]])
    (when lost?
      [:p.note (if daily?
-                (str "Lookups before " (fmt-time zone log-from) " are kept as daily counts only: domains are"
+                (str "Lookups before " (time/fmt-time zone log-from) " are kept as daily counts only: domains are"
                      " listed for this window's whole days, not for the hours around them.")
                 (str "Domains are kept for the configured retention; lookups before "
-                     (fmt-time zone log-from) " are no longer listed."))])
+                     (time/fmt-time zone log-from) " are no longer listed."))])
    (when untyped?
-     [:p.note (str "PTR lookups are told apart from " (fmt-time zone since)
+     [:p.note (str "PTR lookups are told apart from " (time/fmt-time zone since)
                    " on: domains of the days before it are not listed under Names only.")])
    (firsts-section firsts v zone)
    (let [by-domain (into {} (map (juxt :domain identity)) (:domains firsts))]
@@ -544,7 +536,7 @@
                  (str (if on? "Stop filtering on " "Show only devices with ")
                       (if prefix (str prefix " " label) label)))
                (when (= :flag kind) " in this window")
-               (when stale? (str " (last connected " (fmt-time zone last-seen) ")"))
+               (when stale? (str " (last connected " (time/fmt-time zone last-seen) ")"))
                (when from-settings?
                  (str ". " (if (= :isolated kind) "Isolation" "The group name")
                       " comes from whiterose's settings: the Deco's local API does not report it."))))))
@@ -567,7 +559,7 @@
   starts before; nil otherwise."
   [v {:keys [since]} zone]
   (when (and since (< (first (:base v)) since))
-    (str "PTR lookups told apart from " (fmt-time zone since) " on: earlier lookups are left out")))
+    (str "PTR lookups told apart from " (time/fmt-time zone since) " on: earlier lookups are left out")))
 
 (defn- qtype-switch
   "All lookups or Names only (PTR lookups hidden): links in a segmented
@@ -653,9 +645,9 @@
   [zone from to]
   (let [since? (pos? from)]
     (cond
-      (and since? to) (str (nbsp (fmt-time zone from)) "–" (nbsp (fmt-time zone to)))
-      since?          (str "since " (nbsp (fmt-time zone from)))
-      to              (str "until " (nbsp (fmt-time zone to)))
+      (and since? to) (str (nbsp (time/fmt-time zone from)) "–" (nbsp (time/fmt-time zone to)))
+      since?          (str "since " (nbsp (time/fmt-time zone from)))
+      to              (str "until " (nbsp (time/fmt-time zone to)))
       :else           "always")))
 
 (defn- merged-line
@@ -678,14 +670,14 @@
   its hint."
   [zone {:keys [state last-seen why]} stale-since]
   (let [seen (if last-seen
-               (str "last seen online " (fmt-time zone last-seen))
+               (str "last seen online " (time/fmt-time zone last-seen))
                "never seen online by whiterose")]
     (case state
-      :online  (str "Online: seen in the last run, " (fmt-time zone last-seen))
+      :online  (str "Online: seen in the last run, " (time/fmt-time zone last-seen))
       :offline (str "Offline: not seen by the Deco in the last run, " seen)
       :unknown (str "Online status unknown: "
                     (case why
-                      :stale        (str "no ingest since " (fmt-time zone stale-since))
+                      :stale        (str "no ingest since " (time/fmt-time zone stale-since))
                       :no-snapshot  "the last run could not read Pi-hole's network table"
                       :deco-failing "the Deco was not reached in the last run"
                       :deco-off     "Pi-hole did not see it in the last run and the Deco is not configured")
@@ -708,7 +700,7 @@
   [{{:keys [device]} :new} zone id]
   (when device
     (hint (hint-id id "new-device") [:span.new "NEW"]
-          (str "First seen on the network " (fmt-time zone device))
+          (str "First seen on the network " (time/fmt-time zone device))
           {:class "new-device-hint"})))
 
 (defn- you-mark
@@ -754,9 +746,9 @@
                             :data-nav ""}
            "Unusual hours"]
           (str "Busy at hours it is usually quiet, in this window ("
-               (str/join ", " (map #(unusual-hours/span-time zone % dated?) (take 3 unusual)))
+               (str/join ", " (map #(time/span-time zone % dated?) (take 3 unusual)))
                (when (> (count unusual) 3) ", …")
-               "): open its domains for " (unusual-hours/span-time zone span dated?)))))
+               "): open its domains for " (time/span-time zone span dated?)))))
 
 (defn- retry-pill
   "The card's mark when the device kept asking again in the window (answers
@@ -775,10 +767,10 @@
              [:span.kind retries-icon]
              (str (fmt-num (transduce (map :retried) + 0 retries)) " retries")]
             (str "No answer? Asked for the same names again and again, waiting longer each time, in this window ("
-                 (str/join ", " (map #(unusual-hours/span-time zone % dated?) (take 3 retries)))
+                 (str/join ", " (map #(time/span-time zone % dated?) (take 3 retries)))
                  (when (> (count retries) 3) ", …")
                  "): Pi-hole's answers probably did not reach it. Zoom to "
-                 (unusual-hours/span-time zone span dated?) " and open its domains")))))
+                 (time/span-time zone span dated?) " and open its domains")))))
 
 (defn- looked-up-pill
   "The card's mark when the device looked up other home devices in the
@@ -797,7 +789,7 @@
              [:span.kind looked-up-icon [:span.vh "Looked up"]]
              (str (fmt-num n) " local")]
             (str "Looked up the names of " (plural n "home device") " in this window. Zoom to "
-                 (unusual-hours/span-time zone span dated?) " and open its domains")))))
+                 (time/span-time zone span dated?) " and open its domains")))))
 
 (defn- learning-mark
   "Says the device's usual hours are still being learned, so none is marked
@@ -952,7 +944,7 @@
      [:p.note (str "“" name "” is not a company in the loaded TrackerDB.")])
    (when (or (nil? log-from) (< (first (:base v)) log-from))
      [:p.note (if log-from
-                (str "Lookups before " (fmt-time zone log-from)
+                (str "Lookups before " (time/fmt-time zone log-from)
                      " are kept as daily counts only: their minutes are hatched.")
                 "No lookup is kept to the minute: the traces are hatched.")])])
 
@@ -976,11 +968,11 @@
        pivot              [:p (str "No device " (pivot-verb pivot) " in this period.")]
        (nil? fetched-from) [:p "No history fetched for this period: whiterose fetches from Pi-hole every 5 minutes, or now with Fetch now."]
        (<= to fetched-from)
-       [:p (str "whiterose's history starts on " (fmt-time zone fetched-from) ". ")
+       [:p (str "whiterose's history starts on " (time/fmt-time zone fetched-from) ". ")
         [:a {:href (str "/" (vr/query-string (assoc (vr/day-form-params v) :day start-day))) :data-nav ""}
-         (str "Go to " (.format short-day start-day))]]
+         (str "Go to " (.format ^DateTimeFormatter time/short-day start-day))]]
        (and fetched-until (>= from fetched-until))
-       [:p (str "Nothing fetched after " (fmt-time zone fetched-until) " yet.")]
+       [:p (str "Nothing fetched after " (time/fmt-time zone fetched-until) " yet.")]
        :else [:p "No lookups in this period."])]))
 
 (defn- silent-row
@@ -1001,10 +993,10 @@
         [:div.pills
          (map-indexed (fn [i t] (pill v t {:now now :zone zone :hint-id (hint-id id "tag" i)})) tags)])]
      [:p.seen
-      [:span "Last seen online " [:span.when (nbsp (fmt-time zone last-seen))]]
+      [:span "Last seen online " [:span.when (nbsp (time/fmt-time zone last-seen))]]
       [:span "Last lookup "
        (if last-lookup
-         [:span.when (nbsp (fmt-time zone last-lookup))]
+         [:span.when (nbsp (time/fmt-time zone last-lookup))]
          (hint (hint-id id "never") [:span.when "never"] "No lookup from it in whiterose's history"))]]]))
 
 (defn- silent-section

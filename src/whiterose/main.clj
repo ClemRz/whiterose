@@ -24,7 +24,8 @@
             [whiterose.ingest-schedule :as schedule]
             [whiterose.mac :as mac]
             [whiterose.store.merges :as merges]
-            [whiterose.system :as system])
+            [whiterose.system :as system]
+            [whiterose.time :as time])
   (:import (java.time Instant OffsetDateTime ZoneId)
            (java.time.format DateTimeFormatter)
            (java.time.temporal ChronoUnit)))
@@ -78,8 +79,6 @@
       (f (:whiterose/db sys) (:zone (:whiterose/clock sys)))
       (finally (system/stop sys)))))
 
-(defn- now-seconds [] (/ (System/currentTimeMillis) 1000.0))
-
 (defn format-time
   "Epoch seconds `at` as an ISO-8601 date-time with the offset of `zone`, to
   the second, as `parse-time` reads it."
@@ -107,7 +106,7 @@
           2)
       (with-db (fn [ds zone]
                  (jdbc/with-transaction [tx ds]
-                   (merges/record! tx {:mac m :into target :from from :now (now-seconds)}))
+                   (merges/record! tx {:mac m :into target :from from :now (time/now-seconds)}))
                  (println (str "Merged: " (merge-text zone {:mac m :into target :from from}) "."))
                  0)))))
 

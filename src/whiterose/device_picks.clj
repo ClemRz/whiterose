@@ -14,9 +14,9 @@
   A pick is {:at epoch-seconds :kind :probe|:peak :label}. The chart reads
   them from the `data-picks` attribute (`encode`)."
   (:require [clojure.spec.alpha :as s]
-            [clojure.string :as str])
-  (:import (java.time Instant ZoneId ZonedDateTime)
-           (java.time.format DateTimeFormatter)))
+            [whiterose.time :as time]
+            [whiterose.trace-marks :as marks])
+  (:import (java.time ZoneId)))
 
 (def outlier-ratio
   "A busiest minute is picked when it is at least this many times the
@@ -46,14 +46,6 @@
   out on the page gets ink and one merely above the middle does not."
   2)
 
-(def ^:private hm (DateTimeFormatter/ofPattern "HH:mm"))
-(def ^:private dated-hm (DateTimeFormatter/ofPattern "MMM d HH:mm"))
-
-(defn- clock
-  "\"10:50\", or with `dated?` (a window longer than a day) \"Dec 2 10:50\"."
-  [^ZoneId zone at dated?]
-  (.format ^DateTimeFormatter (if dated? dated-hm hm) (ZonedDateTime/ofInstant (Instant/ofEpochSecond (long at)) zone)))
-
 (defn home-devices
   "How many home devices the lookup `edges` (one device's, from
   `whiterose.lan-lookups/edges`) reached: distinct devices, or addresses when
@@ -71,7 +63,7 @@
            n  (home-devices edges)]
        {:at    at
         :kind  :probe
-        :label (str "looked up " n " home device" (when-not (= 1 n) "s") " · " (clock zone at dated?))}))))
+        :label (str "looked up " n " home device" (when-not (= 1 n) "s") " · " (time/clock zone at dated?))}))))
 
 (defn outlier?
   "Whether a device's busiest minute stands out from its usual ones, for its
@@ -115,7 +107,7 @@
    (when (or (outlier? stats) (standout? stats median))
      {:at    (:peak-at stats)
       :kind  :peak
-      :label (format "peak %,d/min · %s" (long (:peak stats)) (clock zone (:peak-at stats) dated?))})))
+      :label (format "peak %,d/min · %s" (long (:peak stats)) (time/clock zone (:peak-at stats) dated?))})))
 
 (defn picks
   "The picks of `device` ({:looked-up edges :minutes stats}) in `zone`, with
@@ -129,12 +121,10 @@
         vec)))
 
 (defn encode
-  "The `data-picks` attribute for `picks`: \"at|kind|label\" entries joined
-  by \";\". Pure."
+  "The `data-picks` attribute for `picks`: \"at|kind|label\" entries
+  (`whiterose.trace-marks`). Pure."
   [picks]
-  (str/join ";" (map (fn [{:keys [at kind label]}]
-                       (str at "|" (name kind) "|" (str/replace label #"[;|]" " ")))
-                     picks)))
+  (marks/encode (map (juxt :at :kind :label) picks)))
 
 (s/def ::at int?)
 (s/def ::kind #{:probe :peak})

@@ -12,7 +12,8 @@ Guidance for coding agents working in this repository.
 | `src/whiterose/config.clj`, `secret.clj` | Aero config, `#env`, `#secret`, checks |
 | `src/whiterose/ingest.clj` | one ingest run: snapshot, attribution, fetch, backfill, prune |
 | `src/whiterose/pihole/`, `deco/` | read-only clients (Deco: RSA/AES protocol in `deco/crypto.clj`) |
-| `src/whiterose/store/` | SQLite access, one namespace per table group |
+| `src/whiterose/store/` | SQLite access, one namespace per table group; `store/sql.clj` the row maps and `?` lists they share |
+| `src/whiterose/time.clj` | epoch seconds in the zone: the clock, local days, the short time formats (pure but the clock) |
 | `src/whiterose/view_range.clj` | URL → time window, links, axis ticks (pure) |
 | `src/whiterose/device_series.clj`, `device_tags.clj` | per-device bars by verdict; tags and the tag filter (pure) |
 | `src/whiterose/silent_devices.clj` | devices online in the window with no lookup in it |
@@ -25,8 +26,9 @@ Guidance for coding agents working in this repository.
 | `src/whiterose/card_order.clj` | the `?sort=` order of the cards: busiest first, by name or by address (pure) |
 | `src/whiterose/query_types.clj` | the `?qtype=-PTR` filter: names only, PTR lookups hidden (pure) |
 | `src/whiterose/device_names.clj` | the names-by-MAC file, re-read on every ingest run (pure parse) |
+| `src/whiterose/trace_marks.clj` | the `data-*` format of a trace's marks, as `chart.js` reads them (pure) |
 | `src/whiterose/presence.clj` | whether each device is online now, offline or unknown, from the last run (pure) |
-| `src/whiterose/web/` | Pedestal routes, handlers, Hiccup pages, CSP, password sign-in |
+| `src/whiterose/web/` | Pedestal routes, handlers, Hiccup pages, CSP, password sign-in; `web/response.clj` the HTML, JSON, redirect and SSE responses |
 | `resources/public/js/` | `<wr-chart>` element and navigation (no build step) |
 | `resources/migrations/` | SQL migrations, never edited once released |
 | `deploy/` | systemd unit, installer, Pi env template |

@@ -15,14 +15,9 @@
   (:require [clojure.spec.alpha :as s]
             [clojure.string :as str]
             [next.jdbc :as jdbc]
-            [next.jdbc.result-set :as rs]
-            [whiterose.device-merges :as device-merges])
-  (:import (java.time Instant LocalDate ZoneId)))
-
-(def ^:private as-maps {:builder-fn rs/as-unqualified-lower-maps})
-
-(defn- local-day [^ZoneId zone at]
-  (str (LocalDate/ofInstant (Instant/ofEpochMilli (long (* 1000 at))) zone)))
+            [whiterose.device-merges :as device-merges]
+            [whiterose.store.sql :as sql]
+            [whiterose.time :as time]))
 
 (defn all
   "Every merge recorded, undone ones included: [{:id :mac :into :from :to
@@ -30,7 +25,7 @@
   [ds]
   (->> (jdbc/execute! ds ["SELECT id, mac, into_mac, valid_from, valid_to, recorded_at FROM device_merge
                            ORDER BY mac, valid_from, id"]
-                      as-maps)
+                      sql/as-maps)
        (mapv (fn [{:keys [id mac into_mac valid_from valid_to recorded_at]}]
                {:id id :mac mac :into into_mac :from valid_from :to valid_to :recorded-at recorded_at}))))
 
@@ -40,7 +35,7 @@
   while open: what reads take as `intervals`."
   [ds zone]
   (mapv (fn [{:keys [from to] :as i}]
-          (assoc i :from-day (local-day zone from) :to-day (some->> to (+ -0.001) (local-day zone))))
+          (assoc i :from-day (time/local-day zone from) :to-day (some->> to (+ -0.001) (time/local-day zone))))
         (device-merges/resolve-chains (all ds))))
 
 (defn record!
@@ -53,19 +48,19 @@
   (when (= mac target)
     (throw (ex-info "A device cannot be merged into itself" {:type :merge/same :mac mac})))
   (let [known (into #{} (map :mac) (jdbc/execute! tx ["SELECT mac FROM device WHERE mac IN (?, ?)" mac target]
-                                                  as-maps))]
+                                                  sql/as-maps))]
     (when-let [unknown (seq (remove known [mac target]))]
       (throw (ex-info "whiterose has never seen this device" {:type :merge/unknown-device :macs (vec unknown)}))))
   (when-let [other (jdbc/execute-one! tx ["SELECT into_mac, valid_from, valid_to FROM device_merge
                                            WHERE mac = ? AND (valid_to IS NULL OR valid_to > valid_from)
                                              AND (valid_to IS NULL OR valid_to > ?)
                                            LIMIT 1" mac from]
-                                      as-maps)]
+                                      sql/as-maps)]
     (throw (ex-info "The device is already merged then" {:type :merge/overlap :mac mac :from from :other other})))
   (device-merges/resolve-chains (conj (all tx) {:mac mac :into target :from from :to nil}))
   (-> (jdbc/execute-one! tx ["INSERT INTO device_merge (mac, into_mac, valid_from, recorded_at) VALUES (?, ?, ?, ?)
                               RETURNING id" mac target from now]
-                         as-maps)
+                         sql/as-maps)
       :id))
 
 (defn close!
@@ -75,7 +70,7 @@
   closed, as `all` gives it."
   [tx mac at]
   (let [open (jdbc/execute-one! tx ["SELECT id, valid_from FROM device_merge WHERE mac = ? AND valid_to IS NULL" mac]
-                                as-maps)]
+                                sql/as-maps)]
     (when-not open
       (throw (ex-info "The device has no open merge" {:type :merge/none :mac mac})))
     (jdbc/execute! tx ["UPDATE device_merge SET valid_to = ? WHERE id = ?"

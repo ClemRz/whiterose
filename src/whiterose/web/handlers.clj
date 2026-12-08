@@ -1,11 +1,8 @@
 (ns whiterose.web.handlers
   "Ring handlers: the page, the `#view` patch stream, on-demand ingest, health."
   (:require [clojure.tools.logging :as log]
-            [jsonista.core :as json]
             [next.jdbc :as jdbc]
             [starfederation.datastar.clojure.api :as d*]
-            [starfederation.datastar.clojure.api.sse :as sse]
-            [starfederation.datastar.clojure.protocols :as d*-protocols]
             [whiterose.card-order :as card-order]
             [whiterose.device-merges :as device-merges]
             [whiterose.device-picks :as device-picks]
@@ -28,12 +25,11 @@
             [whiterose.store.leases :as leases]
             [whiterose.store.lookups :as lookups]
             [whiterose.store.merges :as merges]
+            [whiterose.time :as time]
             [whiterose.unusual-hours :as unusual-hours]
             [whiterose.view-range :as vr]
-            [whiterose.web.pages :as pages])
-  (:import (java.util.concurrent.locks ReentrantLock)))
-
-(defn- now-seconds [] (quot (System/currentTimeMillis) 1000))
+            [whiterose.web.pages :as pages]
+            [whiterose.web.response :as response]))
 
 (defn- sources
   "The status lights of Pi-hole and the Deco at `now`
@@ -229,7 +225,7 @@
   lookups by nature) and the silent devices (any lookup reached Pi-hole).
   The device that holds `viewer-ip` is marked `:you` (`viewer`)."
   [{:keys [ds zone] :as deps} query-params viewer-ip]
-  (let [now     (now-seconds)
+  (let [now     (time/now-whole-seconds)
         v       (vr/view query-params zone now)
         ctx     (view-context deps now)
         records {:lookups-from (get-in ctx [:coverage :fetched-from])
@@ -287,38 +283,15 @@
   [deps]
   (fn [request]
     (let [{:keys [view status]} (render-view deps (:query-params request) (:remote-addr request))]
-      {:status  200
-       :headers {"Content-Type" "text/html; charset=utf-8" "Cache-Control" "no-store"}
-       :body    (pages/page view {:nonce (:csp-nonce request) :status status
-                                  :sign-out? (some? (:ui-password deps))})})))
-
-(defn- event-buffer
-  "An SSE generator writing events, in wire format, into `sb`."
-  [^StringBuilder sb]
-  (let [lock (ReentrantLock.)]
-    (reify d*-protocols/SSEGenerator
-      (send-event! [_ event-type data-lines opts]
-        (sse/write-event! sb event-type data-lines opts)
-        true)
-      (get-lock [_] lock)
-      (close-sse! [_] true)
-      (sse-gen? [_] true))))
-
-(defn sse-response
-  "A complete SSE response whose events `write!` sends to the generator."
-  [write!]
-  (let [sb (StringBuilder.)]
-    (write! (event-buffer sb))
-    {:status  200
-     :headers {"Content-Type" "text/event-stream" "Cache-Control" "no-store"}
-     :body    (str sb)}))
+      (response/html 200 (pages/page view {:nonce (:csp-nonce request) :status status
+                                           :sign-out? (some? (:ui-password deps))})))))
 
 (defn view
   "GET /view : Datastar patches of `#view` and the header's `#status` for
   the view in the query string."
   [deps]
   (fn [request]
-    (sse-response
+    (response/sse
      (fn [gen]
        (let [{:keys [view status]} (render-view deps (:query-params request) (:remote-addr request))]
          (d*/patch-elements! gen (pages/fragment view))
@@ -329,22 +302,13 @@
   [{:keys [ingest]}]
   (fn [_]
     (let [queued? (schedule/request-run! ingest)]
-      {:status  (if queued? 202 409)
-       :headers {"Content-Type" "application/json"}
-       :body    (json/write-value-as-string {:queued queued?})})))
+      (response/json (if queued? 202 409) {:queued queued?}))))
 
 (defn ingest-status
   "GET /ingest : the ingest status as JSON (the client polls it after a Fetch now)."
   [{:keys [ingest]}]
   (fn [_]
-    {:status  200
-     :headers {"Content-Type" "application/json" "Cache-Control" "no-store"}
-     :body    (json/write-value-as-string (select-keys (schedule/status ingest) [:running? :last-run :last-error]))}))
-
-(defn- json-response [status body]
-  {:status  status
-   :headers {"Content-Type" "application/json" "Cache-Control" "no-store"}
-   :body    (json/write-value-as-string body)})
+    (response/json 200 (select-keys (schedule/status ingest) [:running? :last-run :last-error]))))
 
 (defn domain-info
   "GET /domain-info?d=DOMAIN : what the domain is for, as JSON (see
@@ -353,8 +317,8 @@
   (fn [{:keys [query-params]}]
     (let [d (get query-params :d (get query-params "d"))]
       (if (domain-info/domain? d)
-        (json-response 200 (domain-info/info ds d))
-        (json-response 400 {:error "Not a domain name."})))))
+        (response/json 200 (domain-info/info ds d))
+        (response/json 400 {:error "Not a domain name."})))))
 
 (defn healthz
   "GET /healthz : 200 when the database answers, with the last ingest times."
@@ -362,8 +326,6 @@
   (fn [_]
     (let [db-ok? (try (= 1 (:one (jdbc/execute-one! ds ["SELECT 1 AS one"]))) (catch Exception e (log/warn e "health check") false))
           status (schedule/status ingest)]
-      {:status  (if db-ok? 200 503)
-       :headers {"Content-Type" "application/json" "Cache-Control" "no-store"}
-       :body    (json/write-value-as-string {:db         (if db-ok? "ok" "down")
-                                             :last-run   (:last-run status)
-                                             :last-error (:last-error status)})})))
+      (response/json (if db-ok? 200 503) {:db         (if db-ok? "ok" "down")
+                                          :last-run   (:last-run status)
+                                          :last-error (:last-error status)}))))

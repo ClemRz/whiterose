@@ -83,10 +83,8 @@
            (unusual/encode utc [span] false))))
   (let [late {:from (epoch "2026-12-02T23:00:00Z") :to (epoch "2026-12-03T00:00:00Z") :n 20 :quiet [22 2]}
         over (assoc late :to (epoch "2026-12-03T01:00:00Z"))]
-    (is (= "23:00–24:00" (unusual/span-time utc late false)) "ends at midnight")
     (is (= "unusual Dec 2 23:00–24:00 · 20 lookups · usually quiet 22:00–02:00" (unusual/label utc late true)))
-    (is (= "23:00–01:00" (unusual/span-time utc over false)))
-    (is (= "Dec 2 23:00–Dec 3 01:00" (unusual/span-time utc over true))))
+    (is (= "unusual Dec 2 23:00–Dec 3 01:00 · 20 lookups · usually quiet 22:00–02:00" (unusual/label utc over true))))
   (is (= "" (unusual/encode utc [] true))))
 
 (deftest usually-quiet-hours-are-listed-and-cut-to-the-window

@@ -1,10 +1,7 @@
 (ns whiterose.store.devices
   "Devices (by MAC) and their names over time."
-  (:require [clojure.string :as str]
-            [next.jdbc :as jdbc]
-            [next.jdbc.result-set :as rs]))
-
-(def ^:private as-maps {:builder-fn rs/as-unqualified-lower-maps})
+  (:require [next.jdbc :as jdbc]
+            [whiterose.store.sql :as sql]))
 
 (defn seen!
   "Record that device `mac` was seen at `at`, with `vendor` when known."
@@ -20,7 +17,7 @@
   [ds mac]
   (jdbc/execute-one! ds ["SELECT name, source, valid_from FROM device_name
                           WHERE mac = ? AND valid_to IS NULL" mac]
-                     as-maps))
+                     sql/as-maps))
 
 (defn named!
   "Record that device `mac` was called `name` at `at`, by `source` (:deco or
@@ -44,7 +41,7 @@
   Returns the MACs whose name was closed."
   [tx keep at]
   (let [macs (->> (jdbc/execute! tx ["SELECT mac FROM device_name WHERE source = 'user' AND valid_to IS NULL"]
-                                 as-maps)
+                                 sql/as-maps)
                   (map :mac)
                   (remove (set keep)))]
     (doseq [m macs]
@@ -55,7 +52,7 @@
   "{mac first-seen} for the devices first seen in [from, to)."
   [ds from to]
   (->> (jdbc/execute! ds ["SELECT mac, first_seen FROM device WHERE first_seen >= ? AND first_seen < ?" from to]
-                      as-maps)
+                      sql/as-maps)
        (into {} (map (juxt :mac :first_seen)))))
 
 (defn first-seen-of
@@ -64,15 +61,15 @@
   (if (empty? macs)
     {}
     (->> (jdbc/execute! ds (into [(str "SELECT mac, first_seen FROM device WHERE mac IN ("
-                                       (str/join "," (repeat (count macs) "?")) ")")]
+                                       (sql/placeholders (count macs)) ")")]
                                  macs)
-                        as-maps)
+                        sql/as-maps)
          (into {} (map (juxt :mac :first_seen))))))
 
 (defn records-from
   "When whiterose first saw any device, or nil."
   [ds]
-  (:t (jdbc/execute-one! ds ["SELECT MIN(first_seen) AS t FROM device"] as-maps)))
+  (:t (jdbc/execute-one! ds ["SELECT MIN(first_seen) AS t FROM device"] sql/as-maps)))
 
 (defn labels
   "{mac {:name :vendor}} for `macs`, with each device's name at time `at`
@@ -80,7 +77,7 @@
   [ds macs at]
   (if (empty? macs)
     {}
-    (let [ph   (str/join "," (repeat (count macs) "?"))
+    (let [ph   (sql/placeholders (count macs))
           rows (jdbc/execute! ds (into [(str "SELECT d.mac, d.vendor,
                                                 (SELECT n.name FROM device_name n
                                                  WHERE n.mac = d.mac AND n.valid_from <= ?
@@ -88,5 +85,5 @@
                                               FROM device d WHERE d.mac IN (" ph ")")
                                         (or at Double/MAX_VALUE)]
                                        macs)
-                              as-maps)]
+                              sql/as-maps)]
       (into {} (map (juxt :mac #(select-keys % [:name :vendor]))) rows))))
