@@ -110,7 +110,9 @@ has one) and the Deco owner password (only for nicknames).
   admin password.
 
 **The UI shows every device's DNS history.** On a shared network set
-`WHITEROSE_UI_PASSWORD` (HTTP Basic; any user name).
+`WHITEROSE_UI_PASSWORD`: the UI then asks for it on a sign-in page and keeps
+you signed in for 30 days (Sign out is in the footer). Changing it signs every
+browser out.
 
 **The Deco allows one admin session at a time.** Each ingest signs in for a
 moment, which can sign the Deco app or web console out.
@@ -149,7 +151,7 @@ Every setting is an environment variable; see [`.env.example`](.env.example).
 | `WHITEROSE_ISOLATED_DEVICES` | none | MACs with the Deco's Device Isolation on |
 | `WHITEROSE_DEVICE_NAMES_FILE` | none (`/etc/whiterose/device-names.txt` from the installer) | names by MAC, over Deco nicknames, one per line: `c0:06:c3:51:a8:54  Main Deco` ([example](deploy/device-names.example.txt)); re-read every run |
 | `WHITEROSE_TRACKERDB_URL` | the latest GitHub release | domain info, refreshed monthly; `off` to disable |
-| `WHITEROSE_UI_PASSWORD` | none | HTTP Basic password for the UI |
+| `WHITEROSE_UI_PASSWORD` | none | Password for the UI (sign-in page, 30-day session) |
 | `WHITEROSE_HTTP_HOST` / `_PORT` | `127.0.0.1` dev, `0.0.0.0` prod / `8053` | |
 | `WHITEROSE_DB_PATH` | `data/whiterose.db` dev, `/var/lib/whiterose/whiterose.db` prod | |
 | `WHITEROSE_INGEST_INTERVAL_SECONDS` | `300` | |

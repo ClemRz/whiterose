@@ -14,10 +14,10 @@
             [whiterose.store.merges :as merges]
             [whiterose.store.trackerdb :as trackerdb]
             [whiterose.test-db :refer [*ds* with-db]]
-            [whiterose.web.basic-auth :as basic-auth]
+            [whiterose.web.auth :as auth]
             [whiterose.web.handlers :as handlers])
-  (:import (java.time ZoneId)
-           (java.util Base64)))
+  (:import (java.io ByteArrayInputStream)
+           (java.time ZoneId)))
 
 (use-fixtures :each with-db)
 
@@ -351,21 +351,102 @@
     (is (false? (schedule/request-run! component)))
     (is (= 409 (:status ((handlers/ingest-now {:ingest component}) {}))))))
 
-(defn- basic [user pw]
-  (str "Basic " (.encodeToString (Base64/getEncoder) (.getBytes (str user ":" pw) "UTF-8"))))
+(def ^:private pw (secret/secret "s3cret"))
 
-(deftest basic-auth
-  (let [pw (secret/secret "s3cret")]
-    (is (basic-auth/authorized? pw (basic "anyone" "s3cret")))
-    (is (not (basic-auth/authorized? pw (basic "anyone" "wrong"))))
-    (is (not (basic-auth/authorized? pw nil)))
-    (is (not (basic-auth/authorized? pw "Basic !!!")))
-    (testing "the interceptor answers 401 except on /healthz"
-      (let [enter (:enter (basic-auth/interceptor pw))]
-        (is (= 401 (get-in (enter {:request {:uri "/" :headers {}}}) [:response :status])))
-        (is (nil? (:response (enter {:request {:uri "/healthz" :headers {}}}))))
-        (is (nil? (:response (enter {:request {:uri "/" :headers {"authorization" (basic "x" "s3cret")}}}))))))
-    (is (nil? (basic-auth/interceptor nil)) "no password: no interceptor")))
+(defn- form-body [s] (ByteArrayInputStream. (.getBytes ^String s "UTF-8")))
+
+(defn- session-cookie
+  "The `name=value` of the response's Set-Cookie."
+  [response]
+  (first (str/split (get-in response [:headers "Set-Cookie"]) #";")))
+
+(deftest session-tokens
+  (let [now 1000000
+        t   (auth/token pw now)]
+    (is (auth/valid-token? pw t now))
+    (is (auth/valid-token? pw t (+ now auth/session-seconds -1)))
+    (is (not (auth/valid-token? pw t (+ now auth/session-seconds))) "expired")
+    (is (not (auth/valid-token? (secret/secret "other") t now)) "another password")
+    (is (not (auth/valid-token? pw nil now)))
+    (is (not (auth/valid-token? pw "garbage" now)))
+    (testing "a token whose expiry was pushed back no longer verifies"
+      (let [[_ nonce sig] (str/split t #"\.")]
+        (is (not (auth/valid-token? pw (str (+ now auth/session-seconds 999) "." nonce "." sig) now)))))))
+
+(deftest safe-next
+  (is (= "/?range=day" (auth/safe-next "/?range=day")))
+  (doseq [bad [nil "" "https://evil.example" "//evil.example" "/\\evil.example" "evil" "/x\r\nSet-Cookie: a=b"]]
+    (is (= "/" (auth/safe-next bad)) (pr-str bad))))
+
+(deftest sign-in
+  (testing "the right password sets a session cookie and goes back to next"
+    (let [r ((auth/login pw) {:body (form-body "username=whiterose&password=s3cret&next=%2F%3Frange%3Dday")})]
+      (is (= 303 (:status r)))
+      (is (= "/?range=day" (get-in r [:headers "Location"])))
+      (is (re-find #"HttpOnly; SameSite=Lax" (get-in r [:headers "Set-Cookie"])))
+      (is (not (re-find #"Secure" (get-in r [:headers "Set-Cookie"]))) "plain http on the LAN")
+      (is (auth/signed-in? pw {:headers {"cookie" (str "theme=dark; " (session-cookie r))}}))))
+  (testing "a wrong or missing password shows the form again, without a cookie"
+    (doseq [body ["password=nope&next=%2F" "next=%2F" ""]]
+      (let [r ((auth/login pw) {:body (form-body body)})]
+        (is (= 401 (:status r)))
+        (is (nil? (get-in r [:headers "Set-Cookie"])))
+        (is (str/includes? (:body r) "Wrong password")))))
+  (testing "next cannot leave the site"
+    (let [r ((auth/login pw) {:body (form-body "password=s3cret&next=%2F%2Fevil.example")})]
+      (is (= "/" (get-in r [:headers "Location"])))))
+  (testing "the form asks for the password alone"
+    (let [body (:body ((auth/login-page pw) {:query-params {:next "/?range=week"}}))]
+      (is (str/includes? body "type=\"password\""))
+      (is (str/includes? body "value=\"/?range=week\""))
+      (is (not (str/includes? body "Wrong password")))))
+  (testing "signed in already: straight to next"
+    (let [cookie (str auth/cookie-name "=" (auth/token pw (quot (System/currentTimeMillis) 1000)))
+          r ((auth/login-page pw) {:headers {"cookie" cookie} :query-params {:next "/?range=week"}})]
+      (is (= 303 (:status r)))
+      (is (= "/?range=week" (get-in r [:headers "Location"]))))))
+
+(deftest sign-out
+  (let [r (auth/logout {})]
+    (is (= 303 (:status r)))
+    (is (= "/login" (get-in r [:headers "Location"])))
+    (is (re-find #"^whiterose_session=; Path=/; Max-Age=0" (get-in r [:headers "Set-Cookie"])))))
+
+(deftest auth-interceptor
+  (let [enter   (:enter (auth/interceptor pw))
+        respond #(:response (enter {:request %}))
+        cookie  (str auth/cookie-name "=" (auth/token pw (quot (System/currentTimeMillis) 1000)))]
+    (testing "open without a session: health, the sign-in page and its assets"
+      (doseq [uri ["/healthz" "/login" "/logout" "/app.css" "/js/theme.js" "/fonts/archivo-latin.woff2"]]
+        (is (nil? (respond {:uri uri :headers {}})) uri)))
+    (testing "the page redirects to the sign-in, keeping its query"
+      (let [r (respond {:uri "/" :query-string "range=day" :request-method :get :headers {}})]
+        (is (= 303 (:status r)))
+        (is (= "/login?next=%2F%3Frange%3Dday" (get-in r [:headers "Location"])))))
+    (testing "the live view's refresh swaps #view for a sign-in link"
+      (let [r (respond {:uri "/view" :query-string "range=day" :request-method :get
+                        :headers {"datastar-request" "true"}})]
+        (is (= 200 (:status r)))
+        (is (= "text/event-stream" (get-in r [:headers "Content-Type"])))
+        (is (str/includes? (:body r) "id=\"view\""))
+        (is (str/includes? (:body r) "/login?next=%2F%3Frange%3Dday"))))
+    (testing "anything else is a 401, without a Basic challenge"
+      (doseq [[method uri] [[:post "/ingest"] [:get "/ingest"] [:get "/domain-info"] [:get "/js/main.js"]]]
+        (let [r (respond {:uri uri :request-method method :headers {}})]
+          (is (= 401 (:status r)) uri)
+          (is (nil? (get-in r [:headers "WWW-Authenticate"]))))))
+    (testing "a session opens every path"
+      (doseq [uri ["/" "/view" "/ingest" "/domain-info"]]
+        (is (nil? (respond {:uri uri :request-method :get :headers {"cookie" cookie}})) uri)))
+    (testing "a Basic header alone no longer signs in"
+      (is (= 303 (:status (respond {:uri "/" :request-method :get
+                                    :headers {"authorization" "Basic YTpzM2NyZXQ="}}))))))
+  (is (nil? (auth/interceptor nil)) "no password: no interceptor"))
+
+(deftest page-sign-out-link
+  (with-redefs [handlers/render-view (constantly {:view [:div#view] :status [:p#status]})]
+    (is (str/includes? (:body ((handlers/page {:ui-password pw}) {})) "action=\"/logout\""))
+    (is (not (str/includes? (:body ((handlers/page {}) {})) "action=\"/logout\"")))))
 
 (def echo "74:58:f3:a6:ef:59")
 

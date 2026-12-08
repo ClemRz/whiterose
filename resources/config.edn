@@ -48,7 +48,7 @@
  :whiterose/http
  {:host   #or [#env WHITEROSE_HTTP_HOST #profile {:dev "127.0.0.1" :prod "0.0.0.0"}]
   :port   #or [#env WHITEROSE_HTTP_PORT 8053]
-  ;; Optional HTTP Basic password for the UI (any user name).
+  ;; Optional password for the UI: a sign-in page, then a 30-day session cookie.
   :ui-password #secret WHITEROSE_UI_PASSWORD
   ;; Optional names for Deco parental-control groups, which the Deco's local
   ;; API gives by id only: "616891162=IoT, 42=Kids".

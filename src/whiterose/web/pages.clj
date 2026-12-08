@@ -1031,14 +1031,22 @@
        (empty-message v ctx))
      (silent-section (:silent ctx) v ctx)]))
 
-(def ^:private colophon
+(def ^:private sign-out
+  "A muted Sign out at the footer's far end, when the UI has a password: a
+  POST form, so it works without JavaScript."
+  [:form.sign-out {:method "post" :action "/logout"}
+   [:button {:type "submit"} "Sign out"]])
+
+(defn- colophon
   "The page's footer: the GitHub mark and a muted line linking to the
-  project's repository, out of the way below the view."
+  project's repository, out of the way below the view, and Sign out."
+  [sign-out?]
   [:footer.colophon
    [:a.repo {:href "https://github.com/ClemRz/whiterose"}
    [:svg.icon.mark {:viewBox "0 0 16 16" :aria-hidden "true" :focusable "false"}
     [:path {:d "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"}]]
-    [:span "whiterose on GitHub"]]])
+    [:span "whiterose on GitHub"]]
+   (when sign-out? sign-out)])
 
 (def ^:private logo
   "The hour rose before the wordmark: twelve two-hour petals sized like a
@@ -1074,25 +1082,60 @@
 (defn- module [src nonce]
   [:script {:type "module" :src src :nonce nonce}])
 
-(defn page
-  "The full HTML document around the `#view` region, with the header's
-  freshness line `status`."
-  [view-hiccup {:keys [nonce status]}]
+(defn- head
+  "The `<head>` both documents share; the page adds its modules."
+  [nonce]
+  [:head
+   [:meta {:charset "utf-8"}]
+   [:meta {:name "viewport" :content "width=device-width, initial-scale=1"}]
+   [:meta {:name "color-scheme" :content "light dark"}]
+   [:title "whiterose · DNS by device"]
+   [:link {:rel "icon" :href "/favicon.svg" :type "image/svg+xml"}]
+   [:link {:rel "preload" :href "/fonts/archivo-latin.woff2" :as "font" :type "font/woff2" :crossorigin ""}]
+   ;; A classic script, so it runs before the first paint (modules wait).
+   [:script {:src "/js/theme.js" :nonce nonce}]
+   [:link {:rel "stylesheet" :href "/app.css"}]])
+
+(defn login-page
+  "The sign-in document: the password alone (the hidden user name only helps
+  password managers file it), then back to `next`. `error?` after a wrong
+  password."
+  [{:keys [nonce next error?]}]
   (str "<!DOCTYPE html>\n"
        (h/html
         [:html {:lang "en"}
-         [:head
-          [:meta {:charset "utf-8"}]
-          [:meta {:name "viewport" :content "width=device-width, initial-scale=1"}]
-          [:meta {:name "color-scheme" :content "light dark"}]
-          [:title "whiterose · DNS by device"]
-          [:link {:rel "icon" :href "/favicon.svg" :type "image/svg+xml"}]
-          [:link {:rel "preload" :href "/fonts/archivo-latin.woff2" :as "font" :type "font/woff2" :crossorigin ""}]
-          ;; A classic script, so it runs before the first paint (modules wait).
-          [:script {:src "/js/theme.js" :nonce nonce}]
-          [:link {:rel "stylesheet" :href "/app.css"}]
-          (module "/datastar.js" nonce)
-          (module "/js/main.js" nonce)]
+         (head nonce)
+         [:body
+          [:main.login
+           [:div.brand logo [:h1 "whiterose"]]
+           [:form {:method "post" :action "/login"}
+            [:input {:type "text" :name "username" :value "whiterose" :autocomplete "username" :hidden true}]
+            [:input {:type "hidden" :name "next" :value next}]
+            [:label {:for "password"} "Password"]
+            [:input#password {:type "password" :name "password" :autocomplete "current-password"
+                              :required true :autofocus true
+                              :aria-describedby (when error? "login-error")
+                              :aria-invalid (when error? "true")}]
+            (when error?
+              [:p#login-error.login-error {:role "alert"} "Wrong password. Try again."])
+            [:button.btn {:type "submit"} "Sign in"]]]]])))
+
+(defn signed-out-view
+  "What replaces `#view` when the session ends while the page is open."
+  [login-href]
+  [:div#view
+   [:p.signed-out "Signed out. " [:a {:href login-href} "Sign in again"] " to see the view."]])
+
+(defn page
+  "The full HTML document around the `#view` region, with the header's
+  freshness line `status`."
+  [view-hiccup {:keys [nonce status sign-out?]}]
+  (str "<!DOCTYPE html>\n"
+       (h/html
+        [:html {:lang "en"}
+         (into (head nonce)
+               [(module "/datastar.js" nonce)
+                (module "/js/main.js" nonce)])
          [:body {"data-on:wr-navigate" navigate-bridge}
           [:main
            [:header.top
@@ -1110,7 +1153,7 @@
             ;; The live view's countdown to its next refresh (navigate.js shows it).
             [:div#refresh.refresh.needs-js {:aria-hidden "true" :hidden true}]]
            view-hiccup
-           colophon]
+           (colophon sign-out?)]
           [:div#tip {:role "tooltip"}]]])))
 
 (defn fragment

@@ -5,19 +5,23 @@
             [io.pedestal.http.ring-middlewares :as ring-mw]
             [io.pedestal.http.route :as route]
             [io.pedestal.http.route.definition.table :as table]
-            [whiterose.web.basic-auth :as basic-auth]
+            [whiterose.web.auth :as auth]
             [whiterose.web.csp :as csp]
             [whiterose.web.handlers :as handlers]))
 
 (defn routes
-  [deps]
+  [{:keys [ui-password] :as deps}]
   (table/table-routes
-   [["/"        :get  [csp/interceptor (handlers/page deps)] :route-name :page]
-    ["/view"    :get  (handlers/view deps)                   :route-name :view]
-    ["/ingest"  :post (handlers/ingest-now deps)             :route-name :ingest-now]
-    ["/ingest"  :get  (handlers/ingest-status deps)          :route-name :ingest-status]
-    ["/domain-info" :get (handlers/domain-info deps)          :route-name :domain-info]
-    ["/healthz" :get  (handlers/healthz deps)                :route-name :healthz]]))
+   (cond-> [["/"        :get  [csp/interceptor (handlers/page deps)] :route-name :page]
+            ["/view"    :get  (handlers/view deps)                   :route-name :view]
+            ["/ingest"  :post (handlers/ingest-now deps)             :route-name :ingest-now]
+            ["/ingest"  :get  (handlers/ingest-status deps)          :route-name :ingest-status]
+            ["/domain-info" :get (handlers/domain-info deps)          :route-name :domain-info]
+            ["/healthz" :get  (handlers/healthz deps)                :route-name :healthz]]
+     ui-password
+     (into [["/login"  :get  [csp/interceptor (auth/login-page ui-password)] :route-name :login-page]
+            ["/login"  :post [csp/interceptor (auth/login ui-password)]      :route-name :login]
+            ["/logout" :post auth/logout                                     :route-name :logout]]))))
 
 (def ^:private body-params-name :io.pedestal.http.body-params/body-params)
 
@@ -29,7 +33,7 @@
       (update :interceptors (fn [is] (into [] (remove #(= body-params-name (:name %))) is)))
       (connector/with-interceptors
        (into [] (remove nil?)
-             [(basic-auth/interceptor ui-password)
+             [(auth/interceptor ui-password)
               (ring-mw/resource "public")
               (ring-mw/content-type)
               route/query-params

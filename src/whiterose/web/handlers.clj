@@ -269,7 +269,8 @@
     (let [{:keys [view status]} (render-view deps (:query-params request))]
       {:status  200
        :headers {"Content-Type" "text/html; charset=utf-8" "Cache-Control" "no-store"}
-       :body    (pages/page view {:nonce (:csp-nonce request) :status status})})))
+       :body    (pages/page view {:nonce (:csp-nonce request) :status status
+                                  :sign-out? (some? (:ui-password deps))})})))
 
 (defn- event-buffer
   "An SSE generator writing events, in wire format, into `sb`."
@@ -283,7 +284,7 @@
       (close-sse! [_] true)
       (sse-gen? [_] true))))
 
-(defn- sse-response
+(defn sse-response
   "A complete SSE response whose events `write!` sends to the generator."
   [write!]
   (let [sb (StringBuilder.)]

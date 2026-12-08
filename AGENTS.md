@@ -25,7 +25,7 @@ Guidance for coding agents working in this repository.
 | `src/whiterose/query_types.clj` | the `?qtype=-PTR` filter: names only, PTR lookups hidden (pure) |
 | `src/whiterose/device_names.clj` | the names-by-MAC file, re-read on every ingest run (pure parse) |
 | `src/whiterose/presence.clj` | whether each device is online now, offline or unknown, from the last run (pure) |
-| `src/whiterose/web/` | Pedestal routes, handlers, Hiccup pages, CSP, Basic auth |
+| `src/whiterose/web/` | Pedestal routes, handlers, Hiccup pages, CSP, password sign-in |
 | `resources/public/js/` | `<wr-chart>` element and navigation (no build step) |
 | `resources/migrations/` | SQL migrations, never edited once released |
 | `deploy/` | systemd unit, installer, Pi env template |
