@@ -17,7 +17,7 @@
   before the upgrade cannot be. Under the filter, periods before then are
   left out (hatched on the traces), never shown with their PTR lookups in.
 
-  A filter, as reads take it (`whiterose.store.lookups`), is nil (every
+  A filter, as reads take it (`whiterose.store.qtype-sql`), is nil (every
   lookup) or {:kind :since :since-day}: `:kind` :names (PTR lookups left
   out) or :ptr (the PTR lookups only, to say how many are hidden);
   `:since` (epoch seconds, a local midnight) and `:since-day` (its ISO date)

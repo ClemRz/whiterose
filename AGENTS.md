@@ -13,12 +13,18 @@ Guidance for coding agents working in this repository.
 | `src/whiterose/ingest.clj` | one ingest run: snapshot, attribution, fetch, backfill, prune |
 | `src/whiterose/pihole/`, `deco/` | read-only clients (Deco: RSA/AES protocol in `deco/crypto.clj`) |
 | `src/whiterose/store/` | SQLite access, one namespace per table group; `store/sql.clj` the row maps and `?` lists they share |
+| `src/whiterose/store/lookups.clj` | the lookup log: inserts, re-attribution, the counts kept with it, pruning, raw-log reads |
+| `src/whiterose/store/counts.clj` | the views' reads: bars, totals, busiest minutes from the count tables or a target's raw log; domain lists, first sightings, hours |
+| `src/whiterose/store/target.clj` | the pivot's own reads of a domain or company: days, first and last lookups |
+| `src/whiterose/store/retries.clj` | retries counted per minute (`minute_retry_count`) and read back |
+| `src/whiterose/store/qtype_sql.clj` | the `?qtype=` filter as SQL pieces every read builds on (pure) |
 | `src/whiterose/time.clj` | epoch seconds in the zone: the clock, local days, the short time formats (pure but the clock) |
 | `src/whiterose/view_range.clj` | URL → time window, links, axis ticks (pure) |
 | `src/whiterose/device_series.clj`, `device_tags.clj` | per-device bars by verdict; tags and the tag filter (pure) |
 | `src/whiterose/silent_devices.clj` | devices online in the window with no lookup in it |
 | `src/whiterose/unusual_hours.clj` | per-device usual hours of the day, and busy hours it is usually quiet in |
 | `src/whiterose/retry_bursts.clj` | minutes a device kept asking again (answers probably not reaching it) |
+| `src/whiterose/domain_summary.clj` | a device's domain lists: blocked and allowed, busiest first, with totals (pure) |
 | `src/whiterose/first_seen.clj` | domains, TrackerDB companies and devices first seen in the window |
 | `src/whiterose/domain_devices.clj` | the pivot: devices that reach a domain or company, first and last seen |
 | `src/whiterose/source_status.clj` | whether the last run reached Pi-hole and the Deco, and why not (pure) |

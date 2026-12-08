@@ -18,6 +18,7 @@
             [whiterose.retry-bursts :as retry-bursts]
             [whiterose.silent-devices :as silent-devices]
             [whiterose.source-status :as source-status]
+            [whiterose.store.counts :as counts]
             [whiterose.store.devices :as devices]
             [whiterose.store.device-attrs :as device-attrs]
             [whiterose.ingest-schedule :as schedule]
@@ -80,7 +81,7 @@
       {:key          open
        :from         f
        :to           t
-       :domains      (lookups/domain-counts ds open split domain-list-limit intervals qt)
+       :domains      (counts/domain-counts ds open split domain-list-limit intervals qt)
        :firsts       (first-seen/for-device ds zone open f t records intervals qt)
        :looked-up    (filterv #(= open (:from %)) es)
        :looked-up-by (filterv #(= open (:to %)) es)
@@ -199,9 +200,7 @@
   [ds {:keys [from to]} qt pivot intervals]
   (when qt
     (let [h  (query-types/hidden-filter qt)
-          by (if pivot
-               (lookups/target-device-totals ds (:target pivot) from to intervals h)
-               (lookups/device-totals ds from to intervals h))]
+          by (counts/device-totals ds (if pivot (:target pivot) :tables) from to intervals h)]
       {:by-device by
        :lookups   (reduce + 0 (vals by))
        :since     (:since qt)})))
@@ -256,7 +255,7 @@
         found   (filterv #(device-series/matches-query? (:q v) %) all)
         ;; Silent means no lookup at all reached Pi-hole, hidden ones included.
         active  (cond-> (map :key all)
-                  qt (concat (keys (lookups/device-totals ds (first (:base v)) (second (:base v)) merged))))
+                  qt (concat (keys (counts/device-totals ds :tables (first (:base v)) (second (:base v)) merged))))
         silent  (if pivot
                   []
                   (-> (silent-devices/for-view ds v active (:pihole-ips deps) merged)

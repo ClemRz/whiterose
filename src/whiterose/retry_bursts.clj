@@ -6,7 +6,7 @@
   the answer arrived: a reply lost on the way (a firewall, a VLAN, a Wi-Fi
   drop) looks like any other lookup. What gives it away is the device
   itself, asking again. The retries are counted per device and minute at
-  ingest (`whiterose.store.lookups/recount-retries!`, which says what a
+  ingest (`whiterose.store.retries/recount-retries!`, which says what a
   retry is); a minute is a retry minute when it holds at least
   `min-retried` of them and they are at least `min-share` of its lookups,
   and retry minutes at most `merge-minutes` apart are one burst.
@@ -18,7 +18,7 @@
   its retry minutes. The chart reads bursts from the `data-retries`
   attribute (`encode`)."
   (:require [clojure.spec.alpha :as s]
-            [whiterose.store.lookups :as lookups]
+            [whiterose.store.retries :as retries]
             [whiterose.time :as time]
             [whiterose.trace-marks :as marks]))
 
@@ -82,7 +82,7 @@
   ([ds v devices] (for-view ds v devices [] nil))
   ([ds {:keys [from to]} devices intervals qt]
    (let [wanted (set devices)]
-     (->> (lookups/retry-minutes ds (quot (long from) 60) (long (Math/ceil (/ to 60.0))) intervals qt)
+     (->> (retries/retry-minutes ds (quot (long from) 60) (long (Math/ceil (/ to 60.0))) intervals qt)
           (keep (fn [[d minutes]]
                   (when (wanted d)
                     (when-let [bs (seq (bursts minutes))] [d (vec bs)]))))

@@ -15,7 +15,9 @@
   (:require [clojure.spec.alpha :as s]
             [whiterose.first-seen :as first-seen]
             [whiterose.store.domain-companies :as domain-companies]
+            [whiterose.store.counts :as counts]
             [whiterose.store.lookups :as lookups]
+            [whiterose.store.target :as target]
             [whiterose.view-range :as vr])
   (:import (java.time LocalDate ZoneId)))
 
@@ -70,14 +72,14 @@
   [ds zone target days intervals qt]
   (if (empty? days)
     {}
-    (let [kept (lookups/target-device-totals ds target
-                                             (first (day-span zone (first days)))
-                                             (second (day-span zone (peek days)))
-                                             intervals
-                                             qt)]
+    (let [kept (counts/device-totals ds target
+                                      (first (day-span zone (first days)))
+                                      (second (day-span zone (peek days)))
+                                      intervals
+                                      qt)]
       (into {}
             (keep (fn [[device n]] (let [m (- n (get kept device 0))] (when (pos? m) [device m]))))
-            (lookups/target-day-totals ds target days intervals qt)))))
+            (target/day-totals ds target days intervals qt)))))
 
 (defn for-view
   "The pivot of view `v`, or nil without one: {:target :name :known? :counts
@@ -96,21 +98,21 @@
    (when-let [t (target v)]
      (let [[bf bt]  (or base [from to])
            log-from (lookups/oldest-at ds)
-           raw      (lookups/target-device-totals ds t bf bt intervals qt)
+           raw      (counts/device-totals ds t bf bt intervals qt)
            daily    (daily-only ds zone t (pruned-days zone bf bt log-from) intervals qt)
            devices  (into (set (keys raw)) (keys daily))
-           spans    (lookups/target-day-span ds t devices intervals qt)
+           spans    (target/day-span ds t devices intervals qt)
            edge     (fn [k which]
-                      (lookups/target-at ds t which
-                                         (mapv (fn [[d span]] (into [d] (day-span zone (get span k)))) spans)
-                                         intervals
-                                         qt))
+                      (target/seen-at ds t which
+                                      (mapv (fn [[d span]] (into [d] (day-span zone (get span k)))) spans)
+                                      intervals
+                                      qt))
            company  (when-let [c (:company t)] (get (domain-companies/names ds [c]) c))]
        {:target   t
         :name     (or (:domain t) company (:company t))
         :known?   (boolean (or (:domain t) company))
-        :counts   {:rows        (lookups/target-bar-counts ds t v intervals qt)
-                   :histogram   (lookups/target-minute-histogram ds t from to intervals qt)
+        :counts   {:rows        (counts/bar-counts ds t v intervals qt)
+                   :histogram   (counts/minute-histogram ds t from to intervals qt)
                    :base-totals (merge-with max raw daily)}
         :daily    daily
         :reach    (reach zone spans (edge :first-day :first) (edge :last-day :last) lookups-from)

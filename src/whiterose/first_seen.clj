@@ -20,7 +20,7 @@
             [whiterose.device-merges :as device-merges]
             [whiterose.store.devices :as devices]
             [whiterose.store.domain-companies :as domain-companies]
-            [whiterose.store.lookups :as lookups]
+            [whiterose.store.counts :as counts]
             [whiterose.time :as time]))
 
 (def grace-seconds
@@ -54,7 +54,7 @@
       :else              :other)))
 
 (defn sighting
-  "`row` (`whiterose.store.lookups/first-domains`) with `:at`, its first
+  "`row` (`whiterose.store.counts/first-domains`) with `:at`, its first
   lookup, `:exact?`: false when the raw log no longer has it and `:at` is the
   start of its first day, and its `:verdict` (`first-verdict`). Pure."
   [zone {:keys [first_at first_day] :as row}]
@@ -96,7 +96,7 @@
   (if (or (nil? lookups-from) (<= to (+ lookups-from grace-seconds)))
     {:domains [] :companies []}
     (let [day-from (time/local-day zone from)
-          rows     (->> (lookups/first-domains ds {:day-from day-from
+          rows     (->> (counts/first-domains ds {:day-from day-from
                                                    :day-to   (time/local-day zone (dec to))
                                                    :since    (time/day-start zone day-from)
                                                    :device   device}

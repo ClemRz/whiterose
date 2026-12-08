@@ -27,7 +27,7 @@
   (`encode`)."
   (:require [clojure.spec.alpha :as s]
             [clojure.string :as str]
-            [whiterose.store.lookups :as lookups]
+            [whiterose.store.counts :as counts]
             [whiterose.time :as time]
             [whiterose.trace-marks :as marks])
   (:import (java.time LocalDate ZoneId)
@@ -262,12 +262,12 @@
   ([ds ^ZoneId zone {:keys [from to base]} devices fetched-from intervals qt]
    (let [start   (first (or base [from to]))
          records (if-let [s (:since qt)] (some-> fetched-from (max s)) fetched-from)
-         firsts  (lookups/first-hours ds devices intervals)
+         firsts  (counts/first-hours ds devices intervals)
          hist    (into {} (map (fn [d] [d (history zone start (some-> (get firsts d) (* 3600)) records)]))
                        devices)
          ripe    (filterv #(>= (apply days-between (get hist %)) min-days) devices)
          day     (.toLocalDate (time/zoned zone start))
-         past    (lookups/hour-totals ds ripe
+         past    (counts/hour-totals ds ripe
                                       (quot (time/day-start zone (.minusDays day history-days)) 3600)
                                       (ceil-hour (time/day-start zone day))
                                       1
@@ -278,7 +278,7 @@
                                    [d (baseline (days-between f t) (by-hour-of-day zone (get past d []) f t))])))
                        devices)
          ready   (filterv #(= :ready (:state (get bases %))) devices)
-         now     (lookups/hour-totals ds ready (quot from 3600) (ceil-hour to) min-lookups intervals qt)]
+         now     (counts/hour-totals ds ready (quot from 3600) (ceil-hour to) min-lookups intervals qt)]
      (into {}
            (map (fn [d] [d {:baseline (get bases d) :spans (spans (get bases d) zone (get now d []))}]))
            devices))))

@@ -1,10 +1,12 @@
 (ns whiterose.store.merges-test
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [next.jdbc :as jdbc]
+            [whiterose.store.counts :as counts]
             [whiterose.store.devices :as devices]
             [whiterose.store.domain-companies :as domain-companies]
             [whiterose.store.lookups :as lookups]
             [whiterose.store.merges :as merges]
+            [whiterose.store.target :as target]
             [whiterose.store.trackerdb :as trackerdb]
             [whiterose.test-db :refer [*ds* with-db]])
   (:import (java.time ZoneId)))
@@ -110,33 +112,33 @@
   (rotation!)
   (let [ivs (intervals)]
     (testing "without merges, two devices"
-      (is (= {phone 2 rotated 3 tv 1} (lookups/device-totals *ds* 0 day))))
+      (is (= {phone 2 rotated 3 tv 1} (counts/device-totals *ds* :tables 0 day))))
     (testing "totals, from hours or minutes"
-      (is (= {phone 5 tv 1} (lookups/device-totals *ds* 0 day ivs)))
-      (is (= {phone 5 tv 1} (lookups/device-totals *ds* 0 (- day 60) ivs))))
+      (is (= {phone 5 tv 1} (counts/device-totals *ds* :tables 0 day ivs)))
+      (is (= {phone 5 tv 1} (counts/device-totals *ds* :tables 0 (- day 60) ivs))))
     (testing "bars"
       (is (= #{{:device phone :bar 0 :allowed 4 :blocked 1 :other 0}
                {:device tv :bar 0 :allowed 1 :blocked 0 :other 0}}
-             (set (lookups/bar-counts *ds* {:from 0 :to day :bucket day} ivs))))
+             (set (counts/bar-counts *ds* :tables {:from 0 :to day :bucket day} ivs))))
       (is (= #{{:device phone :bar 0 :allowed 1 :blocked 0 :other 0}
                {:device phone :bar 1 :allowed 0 :blocked 1 :other 0}
                {:device phone :bar 2 :allowed 2 :blocked 0 :other 0}
                {:device phone :bar 3 :allowed 1 :blocked 0 :other 0}
                {:device tv :bar 2 :allowed 1 :blocked 0 :other 0}}
-             (set (lookups/bar-counts *ds* {:from 0 :to (* 4 h) :bucket h} ivs)))))
+             (set (counts/bar-counts *ds* :tables {:from 0 :to (* 4 h) :bucket h} ivs)))))
     (testing "the minute histogram adds the MACs' minutes up"
       (is (= #{{:device phone :n 1 :minutes 3 :first_minute 10}
                {:device phone :n 2 :minutes 1 :first_minute 150}
                {:device tv :n 1 :minutes 1 :first_minute 150}}
-             (set (lookups/minute-histogram *ds* 0 day ivs)))))
+             (set (counts/minute-histogram *ds* :tables 0 day ivs)))))
     (testing "hours, and the first of them"
-      (is (= {phone [[0 1] [1 1] [2 2] [3 1]]} (lookups/hour-totals *ds* [phone] 0 24 1 ivs)))
-      (is (= {phone [[2 2]]} (lookups/hour-totals *ds* [phone] 0 24 2 ivs)) "the minimum applies to the sum")
-      (is (= {} (lookups/hour-totals *ds* [rotated] 0 24 1 ivs)) "the merged MAC is no device of its own")
-      (is (= {phone 0 tv 2} (lookups/first-hours *ds* [phone rotated tv] ivs))))
+      (is (= {phone [[0 1] [1 1] [2 2] [3 1]]} (counts/hour-totals *ds* [phone] 0 24 1 ivs)))
+      (is (= {phone [[2 2]]} (counts/hour-totals *ds* [phone] 0 24 2 ivs)) "the minimum applies to the sum")
+      (is (= {} (counts/hour-totals *ds* [rotated] 0 24 1 ivs)) "the merged MAC is no device of its own")
+      (is (= {phone 0 tv 2} (counts/first-hours *ds* [phone rotated tv] ivs))))
     (testing "addresses and the latest lookup"
       (is (= {phone #{"192.168.68.10"} tv #{"192.168.68.10"}} (lookups/devices-ips *ds* 0 day ivs)))
-      (is (= {phone 10800} (lookups/last-lookup-at *ds* [phone] ivs))))))
+      (is (= {phone 10800} (counts/last-lookup-at *ds* [phone] ivs))))))
 
 (deftest a-merge-applies-from-its-start-only
   (seen! phone rotated)
@@ -144,24 +146,24 @@
   (look! rotated (* 3 h) "late.example")
   (merge! rotated phone (* 2 h))
   (let [ivs (intervals)]
-    (is (= {rotated 1 phone 1} (lookups/device-totals *ds* 0 day ivs)) "from hours")
+    (is (= {rotated 1 phone 1} (counts/device-totals *ds* :tables 0 day ivs)) "from hours")
     (is (= #{{:device rotated :bar 0 :allowed 1 :blocked 0 :other 0}
              {:device phone :bar 0 :allowed 1 :blocked 0 :other 0}}
-           (set (lookups/bar-counts *ds* {:from 0 :to day :bucket day} ivs))))
+           (set (counts/bar-counts *ds* :tables {:from 0 :to day :bucket day} ivs))))
     (is (= {:allowed {:domains [{:domain "late.example" :count 1}] :count 1 :requests 1}
             :blocked {:domains [] :count 0 :requests 0}}
-           (lookups/domain-counts *ds* phone {:spans [[0 day]] :days []} 10 ivs)))
+           (counts/domain-counts *ds* phone {:spans [[0 day]] :days []} 10 ivs)))
     (is (= {:allowed {:domains [{:domain "early.example" :count 1}] :count 1 :requests 1}
             :blocked {:domains [] :count 0 :requests 0}}
-           (lookups/domain-counts *ds* rotated {:spans [[0 day]] :days []} 10 ivs)))
+           (counts/domain-counts *ds* rotated {:spans [[0 day]] :days []} 10 ivs)))
     (testing "the day the merge starts is the merged device's in the daily counts"
       (is (= {:allowed {:domains [{:domain "early.example" :count 1} {:domain "late.example" :count 1}]
                         :count 2 :requests 2}
               :blocked {:domains [] :count 0 :requests 0}}
-             (lookups/domain-counts *ds* phone {:spans [] :days ["1970-01-01"]} 10 ivs))))
+             (counts/domain-counts *ds* phone {:spans [] :days ["1970-01-01"]} 10 ivs))))
     (testing "undone, each MAC is its own device again"
       (merges/close! *ds* rotated nil)
-      (is (= {rotated 2} (lookups/device-totals *ds* 0 day (intervals)))))))
+      (is (= {rotated 2} (counts/device-totals *ds* :tables 0 day (intervals)))))))
 
 (deftest a-domain-a-device-looked-up-under-its-old-address-is-not-new
   (seen! phone rotated)
@@ -170,7 +172,7 @@
   (look! rotated (+ day 700) "b.example")
   (merge! rotated phone day)
   (let [ivs   (intervals)
-        rows #(lookups/first-domains *ds* {:day-from "1970-01-02" :day-to "1970-01-02" :since day :device %1} %2)]
+        rows #(counts/first-domains *ds* {:day-from "1970-01-02" :day-to "1970-01-02" :since day :device %1} %2)]
     (is (= #{[rotated "a.example"] [rotated "b.example"]} (set (map (juxt :device :domain) (rows nil []))))
         "unmerged, both are the new address's first")
     (is (= [[phone "b.example" (+ day 700.0) 1]]
@@ -196,15 +198,15 @@
 (deftest a-pivot-counts-a-merged-device-once
   (rotation!)
   (let [ivs (intervals) t {:domain "a.example"}]
-    (is (= {phone 3} (lookups/target-device-totals *ds* t 0 day ivs)))
-    (is (= {phone 3} (lookups/target-day-totals *ds* t ["1970-01-01"] ivs)))
+    (is (= {phone 3} (counts/device-totals *ds* t 0 day ivs)))
+    (is (= {phone 3} (target/day-totals *ds* t ["1970-01-01"] ivs)))
     (is (= #{{:device phone :bar 0 :allowed 2 :blocked 1 :other 0}}
-           (set (lookups/target-bar-counts *ds* t {:from 0 :to day :bucket day} ivs))))
+           (set (counts/bar-counts *ds* t {:from 0 :to day :bucket day} ivs))))
     (is (= #{{:device phone :n 1 :minutes 3 :first_minute 10}}
-           (set (lookups/target-minute-histogram *ds* t 0 day ivs))))
-    (is (= {phone {:first-day "1970-01-01" :last-day "1970-01-01"}} (lookups/target-day-span *ds* t [phone] ivs)))
-    (is (= {phone 10800.0} (lookups/target-at *ds* t :last [[phone 0 day]] ivs)) "the rotated address's lookup")
-    (is (= {phone 600.0} (lookups/target-at *ds* t :first [[phone 0 day]] ivs)))))
+           (set (counts/minute-histogram *ds* t 0 day ivs))))
+    (is (= {phone {:first-day "1970-01-01" :last-day "1970-01-01"}} (target/day-span *ds* t [phone] ivs)))
+    (is (= {phone 10800.0} (target/seen-at *ds* t :last [[phone 0 day]] ivs)) "the rotated address's lookup")
+    (is (= {phone 600.0} (target/seen-at *ds* t :first [[phone 0 day]] ivs)))))
 
 (deftest reads-stay-on-the-indexes
   (rotation!)

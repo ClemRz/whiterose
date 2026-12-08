@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [whiterose.device-merges :as device-merges]
             [whiterose.mac :as mac]
+            [whiterose.store.counts :as counts]
             [whiterose.store.devices :as devices]
             [whiterose.store.lookups :as lookups]))
 
@@ -60,7 +61,7 @@
 (defn bucket-rows
   "{device {:blocked [n ...] :allowed [n ...] :other [n ...]}}: requests per
   bar and verdict for `rows` of bar counts ({:device :bar :allowed :blocked
-  :other}, `whiterose.store.lookups/bar-counts`), with `bars` bars; rows of
+  :other}, `whiterose.store.counts/bar-counts`), with `bars` bars; rows of
   another bar are left out. Pure."
   [rows {:keys [bars]}]
   (let [zeros (vec (repeat bars 0))
@@ -100,7 +101,7 @@
 
 (defn histogram-stats
   "{device {:peak :peak-at :busy :p90}} for `rows` of a minute histogram
-  ({:device :n :minutes :first_minute}, `whiterose.store.lookups/minute-histogram`):
+  ({:device :n :minutes :first_minute}, `whiterose.store.counts/minute-histogram`):
   each device's busiest minute (lookups, and its start in epoch seconds; the
   earliest on a tie), how many minutes had any lookup, and the 90th
   percentile of those minutes. Pure."
@@ -140,7 +141,7 @@
   never which cards are shown or their order. A device idle in the zoomed
   window keeps its card, with zeros.
 
-  The counts are summed in SQL (`whiterose.store.lookups/bar-counts`,
+  The counts are summed in SQL (`whiterose.store.counts/bar-counts`,
   `minute-histogram`), so a month costs a few rows per bar and device, not
   its minutes. `counts` ({:rows :histogram :base-totals}: the window's bar
   counts and minute histogram, and the base window's {device total})
@@ -154,9 +155,9 @@
   ([ds {:keys [from to base bars] :as v} intervals counts qt]
    (let [[bf bt] (or base [from to])
          {:keys [rows histogram base-totals]}
-         (or counts {:rows        (lookups/bar-counts ds v intervals qt)
-                     :histogram   (lookups/minute-histogram ds from to intervals qt)
-                     :base-totals (lookups/device-totals ds bf bt intervals qt)})
+         (or counts {:rows        (counts/bar-counts ds :tables v intervals qt)
+                     :histogram   (counts/minute-histogram ds :tables from to intervals qt)
+                     :base-totals (counts/device-totals ds :tables bf bt intervals qt)})
          bars-of (bucket-rows rows v)
          minutes (histogram-stats histogram)
          order   (device-order base-totals (keys bars-of))

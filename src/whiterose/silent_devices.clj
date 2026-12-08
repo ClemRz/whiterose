@@ -10,7 +10,7 @@
             [whiterose.mac :as mac]
             [whiterose.store.devices :as devices]
             [whiterose.store.leases :as leases]
-            [whiterose.store.lookups :as lookups]))
+            [whiterose.store.counts :as counts]))
 
 (defn silent
   "The devices of `online` ([{:mac :ips :last-seen}]) that are not in
@@ -63,7 +63,7 @@
    (let [[bf bt] (or base [from to])
          online  (by-device intervals (leases/online ds bf bt) bt)
          macs    (mapv :mac online)]
-     (->> (silent online active pihole-ips (devices/labels ds macs nil) (lookups/last-lookup-at ds macs intervals))
+     (->> (silent online active pihole-ips (devices/labels ds macs nil) (counts/last-lookup-at ds macs intervals))
           (mapv #(assoc % :merged (device-merges/periods intervals (:key %))))))))
 
 (s/def ::mac string?)
