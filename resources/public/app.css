@@ -218,7 +218,7 @@ input[type="search"] { width: 240px; max-width: 100%; }
 .pill.flag .n { color: var(--pen); }
 .pill.flag.on { background: var(--pen); color: var(--ground); }
 .pill.flag.on .n { color: var(--ground); }
-.pill.lan .kind { color: inherit; }
+.pill.lan .kind, .pill.retries .kind { color: inherit; }
 .pill.lan.on { background: var(--pen); color: var(--ground); }
 .pill.lan:hover, .pill.flag:hover, .pill.unusual:hover, .pill.retries:hover { box-shadow: inset 0 0 0 1px var(--pen); }
 .btn.clear { height: 22px; padding: 0 8px; font-size: 12px; }

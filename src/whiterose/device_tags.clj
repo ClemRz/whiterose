@@ -33,7 +33,8 @@
   {:id "flag:unusual-hours" :kind :flag :label "Unusual hours"})
 
 (def no-answer-flag
-  {:id "flag:no-answer" :kind :flag :label "No answer?"})
+  {:id "flag:no-answer" :kind :flag :label "retries"
+   :meaning "that kept asking again (answers probably not reaching them)"})
 
 (def ^:private known-flags
   (into {} (map (juxt :id identity)) [looked-up-flag unusual-hours-flag no-answer-flag]))

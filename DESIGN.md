@@ -171,7 +171,7 @@ A cool, nearly colourless paper-and-ink ground with three data hues and a single
 - **Other Grey** (other-grey): errors and unanswered lookups, stacked on top of allowed.
 
 ### Tertiary
-- **Red Pen** (red-pen): picks drawn on the trace (a 1px capped tick and a mono label), the unusual-hours underline and the dashed retry-burst underline, the pick, unusual and retry lines in the hover tooltip, and the flag pills and facets ("Looked up home devices", "Unusual hours", "No answer?"). Nothing else.
+- **Red Pen** (red-pen): picks drawn on the trace (a 1px capped tick and a mono label), the unusual-hours underline and the dashed retry-burst underline, the pick, unusual and retry lines in the hover tooltip, and the flag pills and facets ("Looked up home devices", "Unusual hours", "retries"). Nothing else.
 
 ### Neutral
 - **Drum Paper** (drum-paper): the page ground, also the sticky toolbar's background so traces scroll under it cleanly.
@@ -185,7 +185,7 @@ A cool, nearly colourless paper-and-ink ground with three data hues and a single
 Every token has a night counterpart (the `-night` keys), applied when the OS prefers dark unless `data-theme="light"` is set, or when `data-theme="dark"` is set.
 
 ### Named Rules
-**The One Pen Rule.** Red pen marks only picks, unusual hours, retry bursts, and the flags and facets that lead to them ("Looked up home devices", "Unusual hours", "No answer?"). It is never a status colour, an error colour, a hover colour or a decoration.
+**The One Pen Rule.** Red pen marks only picks, unusual hours, retry bursts, and the flags and facets that lead to them ("Looked up home devices", "Unusual hours", "retries"). It is never a status colour, an error colour, a hover colour or a decoration.
 
 **The Measured Contrast Rule.** Every text pair meets 4.5:1 and every series colour and control border meets 3:1 against the ground, in both themes. A colour that fails is darkened (or lightened at night) until it passes; the rule changes the value, never the threshold.
 
@@ -255,7 +255,7 @@ Outlined, compact, ink on paper.
 
 ### Chips
 - **Style:** tag pills, 22px tall (20px inside a row), fully rounded, rule-strong border on light paper; the kind is a 12px icon (Wi-Fi arcs, two people for a group, a location pin for the Deco, whose names are rooms) named for screen readers, and it and the count are in muted ink. A name that comes from whiterose's settings rather than the Deco (group names, Isolated) is set in italics.
-- **State:** selected pills fill with ink; stale pills use a dashed border; the flag pills and facets ("Looked up N home devices", "Unusual hours", "No answer?") are drawn in red pen, 600 weight on the card (outline at rest, pen fill when a facet is selected). The card's "Unusual hours" pill links to the device's domains in the first unusual span, its "No answer?" pill zooms from the earliest retry burst to the latest (the burst's length again on each side, at least 30 minutes, sliding inward at the base's edges) with the domains open for that span.
+- **State:** selected pills fill with ink; stale pills use a dashed border; the flag pills and facets ("N local" with a magnifier, "Unusual hours", "N retries" with a circling arrow; the facets read "local" and "retries") are drawn in red pen, 600 weight on the card (outline at rest, pen fill when a facet is selected). The card's "Unusual hours" pill links to the device's domains in the first unusual span. Its retries pill zooms from the earliest retry burst to the latest, and its local pill from its first lookup of a home device to its last (whole minutes); both add the span's length again on each side (at least 30 minutes, sliding inward at the base's edges) and open the domains for that span. Filtering on a flag is the facet's job.
 - **Learning:** a device whose usual hours are still being learned says "Learning its hours" in 12px muted ink, unframed, at the end of its pills, so it never reads as a mark; its hint says how many days of history it has.
 - **New:** first sightings ("New: 3 domains", "New device") are 600-weight pills with an ink border, never pen: they are news, not picks. In the domain lists a first-looked-up domain carries a small mono "new" tag (ink 1px border, 2px corner).
 

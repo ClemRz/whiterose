@@ -216,15 +216,18 @@
 
 (deftest a-device-looking-up-home-addresses-is-flagged
   (seed!)
-  (let [now (quot (System/currentTimeMillis) 1000)]
-    (lookups/insert! *ds* zone [{:id 9 :at (- now 60.0) :client-ip "192.168.68.102" :device mac
-                                 :domain "123.68.168.192.in-addr.arpa" :qtype "PTR" :status "CACHE"
-                                 :verdict :allowed}]))
-  (let [body #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))]
-    (is (re-find #"class=\"pill lan\" data-nav=\"\" href=\"/\?tag=flag%3Alooked-up\"><span class=\"kind\"><svg[^>]*>.*?</svg><span class=\"vh\">Looked up</span></span>1 local</a>" (body {}))
-        "the pill filters on the flag, like a tag")
-    (is (str/includes? (body {"tag" "flag:looked-up"}) "class=\"pill lan on\" data-nav=\"\" href=\"/\"")
-        "selected, it removes the flag from the filter")
+  (let [now  (quot (System/currentTimeMillis) 1000)
+        _    (lookups/insert! *ds* zone [{:id 9 :at (- now 60.0) :client-ip "192.168.68.102" :device mac
+                                          :domain "123.68.168.192.in-addr.arpa" :qtype "PTR" :status "CACHE"
+                                          :verdict :allowed}])
+        body #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))]
+    (let [m (quot (- now 60) 60)]
+      (is (re-find (re-pattern (str "class=\"pill lan\" data-nav=\"\" href=\"/\\?[^\"]*open=" mac "&amp;sel=" (* 60 m) "-" (* 60 (inc m))
+                                    "\"><span class=\"kind\"><svg[^>]*>.*?</svg><span class=\"vh\">Looked up</span></span>1 local</a>"))
+                   (body {}))
+          "the pill zooms to the minute of the lookup, its domains open"))
+    (is (str/includes? (body {"tag" "flag:looked-up"}) "class=\"pill lan\"")
+        "filtering on the flag does not change the card's pill")
     (is (re-find #"data-picks=\"\d+\|probe\|looked up 1 home device · \d\d:\d\d\"" (body {})))
     (testing "the facet filters on the window's flag"
       (is (str/includes? (body {}) "href=\"/?tag=flag%3Alooked-up\""))
@@ -236,7 +239,7 @@
       (is (str/includes? open "Home devices it looked up"))
       (is (str/includes? open "Unknown device<span class=\"ip\" data-copy=\"192.168.68.123\"> 192.168.68.123</span>"))
       (hints-resolve open))
-    (is (re-find #"<a aria-describedby=\"hint-device-86-91-de-5a-d0-f5-lan\" class=\"pill lan\"[^>]*>.*?1 local</a><span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-lan\" role=\"tooltip\">Looked up the names of 1 home device in this window: show only devices that did" (body {}))
+    (is (re-find #"<a aria-describedby=\"hint-device-86-91-de-5a-d0-f5-lan\" class=\"pill lan\"[^>]*>.*?1 local</a><span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-lan\" role=\"tooltip\">Looked up the names of 1 home device in this window. Zoom to \d\d:\d\d–\d\d:\d\d and open its domains" (body {}))
         "the flag says what it means")))
 
 (deftest the-toolbar-and-the-header-hint-what-their-labels-do-not-say
@@ -859,13 +862,14 @@
         (is (str/includes? b (str "data-retries=\"" t "|" (+ t 60) "|" label "\"")))
         (is (str/includes? b (str "Guest phone: 16 lookups, peak 16/min; " label "\"")) "in the trace's figures")
         (is (re-find (re-pattern (str "<a aria-describedby=\"(hint-device-[^\"]+-retries)\" class=\"pill retries\" data-nav=\"\" href=\"/\\?day=" ld
-                                      "&amp;from=" (- t 900) "&amp;to=" (+ t 960) "&amp;open=" phone "&amp;sel=" t "-" (+ t 60) "\">No answer\\?</a>"
-                                      "<span class=\"hint-tip\" id=\"\\1\" role=\"tooltip\">Asked for the same names again and again, waiting longer each time, in this window \\(03:00–03:01\\)"))
+                                      "&amp;from=" (- t 900) "&amp;to=" (+ t 960) "&amp;open=" phone "&amp;sel=" t "-" (+ t 60) "\"><span class=\"kind\"><svg[^>]*>.*?</svg></span>8 retries</a>"
+                                      "<span class=\"hint-tip\" id=\"\\1\" role=\"tooltip\">No answer\\? Asked for the same names again and again, waiting longer each time, in this window \\(03:00–03:01\\)"))
                      b)
             "a link zooming to that minute in context, its domains open")
         (is (str/includes? b "Zoom to 03:00–03:01 and open its domains"))
         (hints-resolve b)
-        (is (str/includes? b "tag=flag%3Ano-answer\""))
+        (is (re-find #"href=\"/\?day=[^\"]*tag=flag%3Ano-answer\"><span class=\"kind\"><svg[^>]*>.*?</svg></span>retries<span class=\"n\">1</span></a><span class=\"hint-tip\"[^>]*>Show only devices that kept asking again \(answers probably not reaching them\) in this window</span>" b)
+            "the facet carries the circling arrow and says what retries means")
         (is (str/includes? (body {"day" (str ld) "tag" "flag:no-answer"}) "Guest phone"))))
     (testing "a week dates it"
       (is (re-find #"data-retries=\"\d+\|\d+\|no answer\? [A-Z][a-z]{2} \d+ 03:00–03:01 · 8 retried lookups\""
@@ -874,7 +878,7 @@
       (let [b (body {"day" (str ld) "domain" "name0.example"})]
         (is (str/includes? b "Guest phone"))
         (is (not (str/includes? b "data-retries")))
-        (is (not (str/includes? b "No answer?")))))))
+        (is (not (str/includes? b "pill retries")))))))
 
 (deftest no-answer-zooms-from-the-earliest-burst-to-the-latest
   (let [[phone ld t] (seed-retries!)
@@ -885,6 +889,6 @@
                                   :status "FORWARDED" :verdict :allowed}))
     (let [b (:body ((handlers/page (deps)) {:query-params {"day" (str ld)} :csp-nonce "n"}))]
       (is (str/includes? b (str "href=\"/?day=" ld "&amp;from=" (- t 1860) "&amp;to=" (+ t2 1860 60)
-                                "&amp;open=" phone "&amp;sel=" t "-" (+ t2 60) "\">No answer?</a>"))
+                                "&amp;open=" phone "&amp;sel=" t "-" (+ t2 60) "\"><span class=\"kind\">"))
           "the gap between them included, with their own length again on each side")
       (is (str/includes? b "(03:00–03:01, 03:30–03:31): Pi-hole&apos;s answers probably did not reach it. Zoom to 03:00–03:31 and open its domains")))))

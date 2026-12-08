@@ -114,9 +114,16 @@
   [:svg.icon {:viewBox "0 0 16 16" :aria-hidden "true" :focusable "false"}
    [:path {:d "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10ZM10.5 10.5 14 14"}]])
 
+(def ^:private retries-icon
+  "A circling arrow, asking again: the mark of the no-answer flag, on its
+  filter tag and on a card."
+  [:svg.icon {:viewBox "0 0 16 16" :aria-hidden "true" :focusable "false"}
+   [:path {:d "M13.5 8a5.5 5.5 0 1 1-1.6-3.9M12.25 1.5v2.75H9.5"}]])
+
 (def ^:private flag-icons
   "A flag's mark, drawn before its label."
-  {(:id device-tags/looked-up-flag) looked-up-icon})
+  {(:id device-tags/looked-up-flag) looked-up-icon
+   (:id device-tags/no-answer-flag) retries-icon})
 
 (def ^:private shortcuts
   "A keyboard icon in the axis row whose hint lists the pointer and
@@ -725,9 +732,10 @@
 
 (defn- retry-pill
   "The card's mark when the device kept asking again in the window (answers
-  probably not reaching it): a link zooming, in context, from its earliest
-  burst to its latest (gaps between them included), with its domains open
-  for that span (`whiterose.view-range/focus-query`)."
+  probably not reaching it): a circling arrow and the retried lookups, a
+  link zooming, in context, from its earliest burst to its latest (gaps
+  between them included), with its domains open for that span
+  (`whiterose.view-range/focus-query`)."
   [{:keys [key retries]} {:keys [from to] :as v} zone dated? id]
   (when (seq retries)
     (let [f    (max from (:from (first retries)))
@@ -736,28 +744,32 @@
       (hint (hint-id id "retries")
             [:a.pill.retries {:href     (str "/" (vr/focus-query v key [f t]))
                               :data-nav ""}
-             "No answer?"]
-            (str "Asked for the same names again and again, waiting longer each time, in this window ("
+             [:span.kind retries-icon]
+             (str (fmt-num (transduce (map :retried) + 0 retries)) " retries")]
+            (str "No answer? Asked for the same names again and again, waiting longer each time, in this window ("
                  (str/join ", " (map #(unusual-hours/span-time zone % dated?) (take 3 retries)))
                  (when (> (count retries) 3) ", …")
                  "): Pi-hole's answers probably did not reach it. Zoom to "
                  (unusual-hours/span-time zone span dated?) " and open its domains")))))
 
 (defn- looked-up-pill
-  "The card's mark when the device looked up `n` other home devices in the
-  window: a magnifier and the count. Like any tag, it adds the looked-up flag
-  to the filter, or removes it when selected."
-  [v n id]
-  (let [flag (:id device-tags/looked-up-flag)
-        on?  (contains? (:tags v) flag)]
-    (hint (hint-id id "lan")
-          [:a {:class    (cond-> "pill lan" on? (str " on"))
-               :href     (str "/" (vr/tag-query v flag))
-               :data-nav ""}
-           [:span.kind looked-up-icon [:span.vh "Looked up"]]
-           (str (fmt-num n) " local")]
-          (str "Looked up the names of " (plural n "home device") " in this window: "
-               (if on? "stop filtering on devices that did" "show only devices that did")))))
+  "The card's mark when the device looked up other home devices in the
+  window: a magnifier and how many, a link zooming, in context, from its
+  first such lookup to its last (whole minutes), with its domains open for
+  that span (`whiterose.view-range/focus-query`)."
+  [{:keys [key looked-up]} {:keys [from to] :as v} zone dated? id]
+  (when (seq looked-up)
+    (let [n    (device-picks/home-devices looked-up)
+          f    (max from (* 60 (quot (long (reduce min (map :first looked-up))) 60)))
+          t    (min to (+ 60 (* 60 (quot (long (reduce max (map :last looked-up))) 60))))
+          span {:from f :to t}]
+      (hint (hint-id id "lan")
+            [:a.pill.lan {:href     (str "/" (vr/focus-query v key [f t]))
+                          :data-nav ""}
+             [:span.kind looked-up-icon [:span.vh "Looked up"]]
+             (str (fmt-num n) " local")]
+            (str "Looked up the names of " (plural n "home device") " in this window. Zoom to "
+                 (unusual-hours/span-time zone span dated?) " and open its domains")))))
 
 (defn- learning-mark
   "Says the device's usual hours are still being learned, so none is marked
@@ -839,7 +851,6 @@
         open?   (= key (:key breakdown))
         id      (dom-id "device-" key)
         panel   (dom-id "domains-" key)
-        n-home  (device-picks/home-devices looked-up)
         deco    (remove #(= :flag (:kind %)) tags)
         firsts  (new-domains device)]
     [:section.row {:id id :data-filter (device-series/search-text device)
@@ -864,8 +875,7 @@
          (new-device-pill device zone id)
          (unusual-pill device v zone dated? id)
          (retry-pill device v zone dated? id)
-         (when (seq looked-up)
-           (looked-up-pill v n-home id))
+         (looked-up-pill device v zone dated? id)
          (map-indexed (fn [i t] (pill v t {:now now :zone zone :hint-id (hint-id id "tag" i)})) deco)
          (learning-mark device id)])]
      [:wr-chart (cond-> {:data-device  key
