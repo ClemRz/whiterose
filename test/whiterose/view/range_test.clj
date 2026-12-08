@@ -446,6 +446,17 @@
     (is (nil? (:qtype (vr/view {"qtype" "A"} zone now))))
     (is (= "" (:self (vr/links (vr/view {"qtype" "bogus"} zone now)))))))
 
+(deftest the-cards-grouping-is-in-the-url-and-follows-every-link
+  (let [v (vr/view {"day" "2026-12-01" "sort" "name" "group" "deco"} zone now)
+        l (vr/links v)]
+    (is (= :deco (:group v)))
+    (is (= "?day=2026-11-30&sort=name&group=deco" (:prev-day l)) "day links keep it, after the order")
+    (is (= "?range=week&sort=name&group=deco" (get-in l [:ranges :week])))
+    (is (= [["sort" "name"] ["group" "deco"]] (vr/query-pairs (vr/day-form-params v))) "the day picker keeps it")
+    (is (= "?day=2026-12-01&sort=name&group=presence" (vr/query v assoc :group :presence)))
+    (is (= "?day=2026-12-01&sort=name" (vr/query v assoc :group nil)) "no groups leaves the parameter out"))
+  (is (nil? (:group (vr/view {"group" "bogus"} zone now)))))
+
 (deftest the-cards-order-is-in-the-url-and-follows-every-link
   (let [mac "86:91:de:5a:d0:f5"
         f   (+ dec-1 36000)

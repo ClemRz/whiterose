@@ -633,6 +633,43 @@
           (is (re-find #"</nav><div class=\"sorts\">" b) "right of the tags")
           (hints-resolve b))))))
 
+(deftest the-cards-group-by-vendor-sorted-inside-each-group
+  (let [now  (quot (System/currentTimeMillis) 1000)
+        ;; name, MAC, vendor, address, lookups
+        devs [["Zebra TV" "aa:00:00:00:00:01" "Samsung" "192.168.68.20" 3]
+              ["apple tv" "aa:00:00:00:00:02" "Apple, Inc." "192.168.68.100" 1]
+              ["Mantel clock" "aa:00:00:00:00:03" nil "192.168.68.9" 2]
+              ["iPad" "aa:00:00:00:00:04" "Apple, Inc." "192.168.68.30" 4]]
+        id   (atom 0)]
+    (doseq [[nm m vendor ip n] devs]
+      (devices/seen! *ds* {:mac m :vendor vendor :at now})
+      (devices/named! *ds* {:mac m :name nm :source :deco :at now})
+      (lookups/insert! *ds* zone (vec (for [i (range n)]
+                                        {:id (swap! id inc) :at (- now 120.0 i) :client-ip ip :device m
+                                         :domain "a.example" :qtype "A" :status "FORWARDED" :verdict :allowed}))))
+    (state/put! *ds* :fetched-from (- now 86400))
+    (state/put! *ds* :fetched-until now)
+    (let [body   #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))
+          ;; Each group up to the next: its data-group, name, count and cards' names.
+          groups (fn [b] (->> (rest (str/split b #"<details class=\"group\" "))
+                              (mapv (fn [g]
+                                      (let [[_ dg label n] (re-find #"^data-group=\"([^\"]+)\" open=\"open\"><summary>.*?<span class=\"label\">([^<]+)</span><span class=\"count\">([^<]+)</span></summary>" g)]
+                                        [dg label n (mapv second (re-seq #"<h2 class=\"name\" title=\"([^\"]+)\"" g))])))))]
+      (is (= [["vendor/vendor:apple, inc." "Apple, Inc." " · 2 devices" ["apple tv" "iPad"]]
+              ["vendor/vendor:samsung" "Samsung" " · 1 device" ["Zebra TV"]]
+              ["vendor/other" "Other" " · 1 device" ["Mantel clock"]]]
+             (groups (body {"group" "vendor" "sort" "name"})))
+          "A to Z, Other last; each group's cards by name")
+      (is (= ["iPad" "apple tv"] (last (first (groups (body {"group" "vendor"}))))) "busiest first inside")
+      (is (empty? (groups (body {}))) "no groups by default")
+      (testing "the switch: links that keep the view, the current one pressed, after the order"
+        (let [b (body {"group" "vendor" "sort" "name"})]
+          (is (re-find #"</div></div><div class=\"sorts groupings\"><span class=\"label\">Group</span><div aria-label=\"Group devices\" class=\"seg\" role=\"group\">" b))
+          (is (re-find #"<a aria-current=\"true\" [^>]*href=\"/\?sort=name&amp;group=vendor\">Vendor</a>" b))
+          (is (str/includes? b "href=\"/?sort=name\"") "None")
+          (is (str/includes? b "href=\"/?sort=name&amp;group=presence\""))
+          (hints-resolve b))))))
+
 (deftest a-domain-pivots-to-the-devices-that-look-it-up
   (seed!)
   (let [now  (quot (System/currentTimeMillis) 1000)

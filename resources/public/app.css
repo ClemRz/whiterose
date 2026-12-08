@@ -276,6 +276,8 @@ input[type="search"] { width: 240px; max-width: 100%; }
 .sorts { display: inline-flex; align-items: baseline; gap: 6px; flex: none; margin-left: auto; }
 .sorts .label { color: var(--ink-2); font-size: 12px; }
 .sorts + .limits { margin-left: 0; }
+/* None / Wi-Fi / Group / Deco / Presence / Vendor: right after the order. */
+.sorts + .groupings { margin-left: 0; }
 
 /* A pivot: the devices that reach one domain or company. */
 .pivot {
@@ -320,6 +322,14 @@ wr-axis { display: block; height: 23px; min-width: 0; }
 
 .row { border-bottom: 1px solid var(--rule); align-items: stretch; }
 .row[hidden] { display: none; }
+/* A group of cards (?group=): its name and count, then its rows; hidden when the text filter hides them all. */
+.group > summary {
+  display: flex; align-items: center; gap: 5px; padding: 10px 0 4px;
+  border-bottom: 1px solid var(--ink); cursor: pointer; font-size: 13px; font-weight: 600;
+}
+.group > summary .count { font-weight: 400; color: var(--ink-2); }
+.group > summary:hover .label { text-decoration: underline; }
+.group:not(:has(.row:not([hidden]))) { display: none; }
 .lead { display: grid; gap: 2px; align-content: center; min-width: 0; padding: 6px 0; }
 .title { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 22px; }
 h2.name, h3.name {

@@ -21,6 +21,7 @@
             [whiterose.time :as time]
             [whiterose.time.period :as period]
             [whiterose.view.axis :as axis]
+            [whiterose.view.card-groups :as card-groups]
             [whiterose.view.range :as vr]
             [whiterose.web.pages.card :as card]
             [whiterose.web.pages.layout :as layout]
@@ -111,6 +112,23 @@
        [:p (str "Nothing fetched after " (time/fmt-time zone fetched-until) " yet.")]
        :else [:p "No lookups in this period."])]))
 
+(defn- cards
+  "The device cards of view `v`, one after the other, or in groups
+  (`whiterose.view.card-groups`) when the view has a `:group`: each a
+  disclosure, open, headed by its name and how many devices it holds.
+  `data-group` names it for `js/main.js`, which keeps the groups closed
+  in the tab closed across navigation patches."
+  [v devices ctx]
+  (if-let [groups (card-groups/arrange (:group v) devices)]
+    (for [{:keys [id label] ds :devices} groups]
+      [:details.group {:open true :data-group (str (card-groups/param (:group v)) "/" id)}
+       [:summary
+        (ui/caret false)
+        [:span.label label]
+        [:span.count (str " · " (ui/plural (count ds) "device"))]]
+       (map #(card/device-row % v ctx) ds)])
+    (map #(card/device-row % v ctx) devices)))
+
 (defn view-region
   "The `#view` region for view `v` and its `devices` (from
   `whiterose.device.series/series`, with tags and home-network lookups),
@@ -150,7 +168,7 @@
         [:div.axis-row
          [:div.axis-lead shortcuts]
          [:wr-axis (assoc axis :aria-hidden "true")]]
-        (map #(card/device-row % v ctx) devices)]
+        (cards v devices ctx)]
        (empty-message v ctx))
      (silent/silent-section (:silent ctx) v ctx)]))
 

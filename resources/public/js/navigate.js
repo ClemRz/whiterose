@@ -77,9 +77,10 @@ export function follow(selector) {
   if (a && a.tagName === 'A') a.click();
 }
 
-/** The traces shown, top to bottom: those of rows the filter hides are left out. */
+/** The traces shown, top to bottom: those of rows the filter hides, or in a closed group, are left out. */
 export function traces() {
-  return [...document.querySelectorAll('#view .row:not([hidden]) wr-chart')];
+  return [...document.querySelectorAll('#view .row:not([hidden]) wr-chart')]
+    .filter(t => !t.closest('details.group:not([open])'));
 }
 
 function onKey(e) {

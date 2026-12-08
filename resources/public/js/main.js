@@ -23,6 +23,10 @@ function writePref(key, value) {
 const FILTER_DELAY_MS = 400;
 let filterTimer = null;
 
+// Groups of cards (?group=) closed in this tab: the server renders every group
+// open, so `applyFilter` closes them again after each navigation patch.
+const closedGroups = new Set();
+
 const urlQuery = () => new URLSearchParams(window.location.search).get('q') || '';
 
 function applyFilter() {
@@ -32,6 +36,9 @@ function applyFilter() {
   const q = (input ? input.value : '').trim().toLowerCase();
   document.querySelectorAll('#devices .row, #silent li').forEach(row => {
     row.hidden = !!q && !(row.dataset.filter || '').includes(q);
+  });
+  document.querySelectorAll('#devices details.group[open]').forEach(g => {
+    if (closedGroups.has(g.dataset.group)) g.open = false;
   });
   redrawAll();
 }
@@ -103,6 +110,13 @@ document.querySelectorAll('[data-theme-choice]').forEach(b => b.addEventListener
   writePref(THEME_KEY, b.dataset.themeChoice);
 }));
 document.getElementById('fetch-now')?.addEventListener('click', e => fetchNow(e.currentTarget));
+// A closed group's charts have no width: they are drawn when it opens.
+// `toggle` does not bubble.
+document.addEventListener('toggle', e => {
+  const g = e.target;
+  if (!(g instanceof HTMLDetailsElement) || !g.classList.contains('group')) return;
+  if (g.open) { closedGroups.delete(g.dataset.group); redrawAll(); } else closedGroups.add(g.dataset.group);
+}, true);
 
 // #view is morphed by navigation patches: re-apply the filter to new rows and
 // redraw when the time axis changes.

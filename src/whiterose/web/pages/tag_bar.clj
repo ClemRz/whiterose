@@ -1,7 +1,8 @@
 (ns whiterose.web.pages.tag-bar
   "The bar above the cards: the text filter, the query types, the tags to
-  filter on, the cards' order, and what whiterose can't see."
+  filter on, the cards' order and grouping, and what whiterose can't see."
   (:require [whiterose.time :as time]
+            [whiterose.view.card-groups :as card-groups]
             [whiterose.view.card-order :as card-order]
             [whiterose.view.query-types :as query-types]
             [whiterose.view.range :as vr]
@@ -73,10 +74,24 @@
                      :title    title
                      :current? (= id (:sort v))}))])
 
+(defn- group-switch
+  "What the cards are grouped by (`whiterose.view.card-groups/presets`):
+  links in a segmented group, the current one pressed."
+  [v]
+  [:div.sorts.groupings
+   [:span.label "Group"]
+   (ui/seg-switch :div.seg "Group devices"
+                  (for [{:keys [id label title]} card-groups/presets]
+                    {:hint-id  (ui/hint-id "group" (or (some-> id name) "none"))
+                     :query    (vr/query v assoc :group id)
+                     :label    label
+                     :title    title
+                     :current? (= id (:group v))}))])
+
 (defn tag-bar
   "The text filter, the query types, then every tag of the view's devices
   to filter on (the window's flags first), a way to clear the tag filter,
-  the cards' order and the limits."
+  the cards' order and grouping, and the limits."
   [v {:keys [facets hidden zone]}]
   [:div.tagbar
    (text-filter v)
@@ -86,4 +101,5 @@
     (when (seq (:tags v))
       (ui/nav-a :a.btn.clear (vr/query v dissoc :tags) "Clear tags"))]
    (sort-switch v)
+   (group-switch v)
    (limits)])

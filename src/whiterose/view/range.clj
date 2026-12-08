@@ -14,6 +14,7 @@
             [whiterose.domain.info :as domain-info]
             [whiterose.time :as time]
             [whiterose.time.period :as period]
+            [whiterose.view.card-groups :as card-groups]
             [whiterose.view.card-order :as card-order]
             [whiterose.view.query-types :as query-types])
   (:import (java.net URLEncoder)
@@ -171,7 +172,11 @@
    {:name "sort" :key :sort :link? true :move? true
     :doc "`name` or `address`: the order of the device cards
           (`whiterose.view.card-order`); absent = busiest first"
-    :parse card-order/parse :write card-order/param}])
+    :parse card-order/parse :write card-order/param}
+   {:name "group" :key :group :link? true :move? true
+    :doc "`wifi`, `group`, `deco`, `presence` or `vendor`: the device cards
+          in groups (`whiterose.view.card-groups`); absent = one list"
+    :parse card-groups/parse :write card-groups/param}])
 
 (defn- read-params
   "Each parameter of `params` (string keys or keywords) read by its
@@ -231,7 +236,7 @@
   `url-params`), in `zone` at epoch second `now`:
   {:range :day|:week|:month :mode :day|:last24|:current :day LocalDate :today
    :anchor :base [from to] :moved? :latest :from :to :zoomed? :bucket :edges
-   :bars :open :sel :tags :q :domain :company :qtype :sort}.
+   :bars :open :sel :tags :q :domain :company :qtype :sort :group}.
 
   `:base` is the whole range the page is about: the day, the last 24 h
   (`:last24`), the week or month holding `:day` (`:day` is its first day),
@@ -249,9 +254,10 @@
   moved base that lands on a calendar period or on the last 24 h is that
   period or the last 24 h. `:domain` or `:company` (one at most) is the
   pivot, nil without one. `:qtype` is :names when PTR lookups are hidden,
-  nil for every lookup. `:sort` is the cards' order, nil for busiest first."
+  nil for every lookup. `:sort` is the cards' order, nil for busiest first;
+  `:group` what they are grouped by, nil for one list."
   [params ^ZoneId zone now]
-  (let [{:keys [range open tags q domain company qtype sort] :as p} (read-params params)
+  (let [{:keys [range open tags q domain company qtype sort group] :as p} (read-params params)
         today    (period/today zone now)
         latest   (* minute (inc (quot (long now) minute)))
         last24   [(- latest 86400) latest]
@@ -304,7 +310,8 @@
      :domain  domain
      :company (when-not domain company)
      :qtype   qtype
-     :sort    sort}))
+     :sort    sort
+     :group   group}))
 
 (defn pan-step
   "The step, in seconds, a drag moves view `v`'s base by: a minute in a
@@ -320,7 +327,7 @@
 (defn query-pairs
   "The [name value] pairs, in URL order, for parameters by `:key` of
   `url-params` ({:range :day :base :from :to :open :sel :domain :company
-  :tags :q :qtype :sort}): what a link's query string or a GET form's
+  :tags :q :qtype :sort :group}): what a link's query string or a GET form's
   hidden inputs carry. A :day range is the default, left out."
   [params]
   (into []
@@ -356,7 +363,7 @@
 (defn- base-params
   "The parameters every link of view `v` keeps (`:link?`): the range, the
   day (or the moved base), the open device, the pivot, the tag filter, the
-  text filter, the query types, the cards' order."
+  text filter, the query types, the cards' order and grouping."
   [v]
   (url-values v :link?))
 
