@@ -1,28 +1,12 @@
 (ns whiterose.web.pages.tag-bar
   "The bar above the cards: the text filter, the query types, the tags to
-  filter on, the cards' order and grouping, and what whiterose can't see."
+  filter on, and the cards' order and grouping."
   (:require [whiterose.time :as time]
             [whiterose.view.card-groups :as card-groups]
             [whiterose.view.card-order :as card-order]
             [whiterose.view.query-types :as query-types]
             [whiterose.view.range :as vr]
             [whiterose.web.ui :as ui]))
-
-(defn- limits
-  "What whiterose cannot see, from PRODUCT.md's limits, behind a disclosure."
-  []
-  [:details.limits
-   [:summary (ui/caret false) "What whiterose can't see"]
-   [:ul
-    [:li "Devices with hard-coded DNS servers bypass Pi-hole: their lookups never reach it, so they have no trace. Those seen online are listed under Silent devices."]
-    [:li "Phones and computers that use a private, rotating MAC address reappear as a new device each time the address changes, until their addresses are merged into one device (whiterose merge)."]
-    [:li "Deco group names and Device Isolation come from whiterose's settings, not from the Deco: its local API does not report them."]
-    [:li "\"Looked up\" means a device asked for another home device's name: intent, not traffic."]
-    [:li "When no IP history covers a moment, the device behind an address is a best guess, marked \"(probably)\"."]
-    [:li "Periods not fetched from Pi-hole are hatched on the traces, never drawn as zero."]
-    [:li "Red marks are picks, not verdicts: the first lookup of another home device, a minute far busier than the device's usual one, a short burst far above the page's usual peak, and hours a device was busy when it is usually quiet (learned from its previous four weeks; until it has a week of history, it is still learning). Its usually quiet hours are shaded behind its bars, except under a month's day bars."]
-    [:li "A dashed red underline marks minutes a device kept asking for the same names, waiting longer each time: what a device does when Pi-hole's answers do not reach it. Pi-hole cannot tell whether they did, so it is a guess."]
-    [:li "\"New\" means first seen since whiterose's records began: what appears in their first 24 hours is not marked, as it was most likely there before."]]])
 
 (defn- text-filter
   "The text filter: a GET form for `q` that keeps the rest of the view. The
@@ -91,7 +75,7 @@
 (defn tag-bar
   "The text filter, the query types, then every tag of the view's devices
   to filter on (the window's flags first), a way to clear the tag filter,
-  the cards' order and grouping, and the limits."
+  and the cards' order and grouping."
   [v {:keys [facets hidden zone]}]
   [:div.tagbar
    (text-filter v)
@@ -101,5 +85,4 @@
     (when (seq (:tags v))
       (ui/nav-a :a.btn.clear (vr/query v dissoc :tags) "Clear tags"))]
    (sort-switch v)
-   (group-switch v)
-   (limits)])
+   (group-switch v)])

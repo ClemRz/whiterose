@@ -20,14 +20,33 @@
 (def ^:private github-mark
   "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z")
 
+(defn- limits
+  "What whiterose cannot see, from PRODUCT.md's limits, behind a disclosure
+  that opens upward from the footer."
+  []
+  [:details.limits
+   [:summary (ui/caret true) "What whiterose can't see"]
+   [:ul
+    [:li "Devices with hard-coded DNS servers bypass Pi-hole: their lookups never reach it, so they have no trace. Those seen online are listed under Silent devices."]
+    [:li "Phones and computers that use a private, rotating MAC address reappear as a new device each time the address changes, until their addresses are merged into one device (whiterose merge)."]
+    [:li "Deco group names and Device Isolation come from whiterose's settings, not from the Deco: its local API does not report them."]
+    [:li "\"Looked up\" means a device asked for another home device's name: intent, not traffic."]
+    [:li "When no IP history covers a moment, the device behind an address is a best guess, marked \"(probably)\"."]
+    [:li "Periods not fetched from Pi-hole are hatched on the traces, never drawn as zero."]
+    [:li "Red marks are picks, not verdicts: the first lookup of another home device, a minute far busier than the device's usual one, a short burst far above the page's usual peak, and hours a device was busy when it is usually quiet (learned from its previous four weeks; until it has a week of history, it is still learning). Its usually quiet hours are shaded behind its bars, except under a month's day bars."]
+    [:li "A dashed red underline marks minutes a device kept asking for the same names, waiting longer each time: what a device does when Pi-hole's answers do not reach it. Pi-hole cannot tell whether they did, so it is a guess."]
+    [:li "\"New\" means first seen since whiterose's records began: what appears in their first 24 hours is not marked, as it was most likely there before."]]])
+
 (defn- colophon
   "The page's footer: the GitHub mark and a muted line linking to the
-  project's repository, out of the way below the view, and Sign out."
+  project's repository, out of the way below the view, what whiterose
+  can't see, and Sign out."
   [sign-out?]
   [:footer.colophon
    [:a.repo {:href "https://github.com/ClemRz/whiterose"}
     (ui/icon "mark" github-mark)
     [:span "whiterose on GitHub"]]
+   (limits)
    (when sign-out? sign-out)])
 
 (def ^:private logo

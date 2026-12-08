@@ -272,10 +272,9 @@ input[type="search"] { width: 240px; max-width: 100%; }
 /* All lookups / Names only, then what Names only hides, in secondary ink. */
 .qtypes { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; flex: none; min-width: 0; }
 .qtypes .hidden { color: var(--ink-2); font-size: 12px; max-width: 75ch; }
-/* Busiest / Name / Address: pushed to the right of the tags, before the limits. */
+/* Busiest / Name / Address: pushed to the right of the tags. */
 .sorts { display: inline-flex; align-items: baseline; gap: 6px; flex: none; margin-left: auto; }
 .sorts .label { color: var(--ink-2); font-size: 12px; }
-.sorts + .limits { margin-left: 0; }
 /* None / Wi-Fi / Group / Deco / Presence / Vendor: right after the order. */
 .sorts + .groupings { margin-left: 0; }
 
@@ -289,13 +288,15 @@ input[type="search"] { width: 240px; max-width: 100%; }
 .pivot-what .count { font-weight: 400; color: var(--ink-2); }
 .pivot .note { flex-basis: 100%; margin: 0; max-width: 75ch; color: var(--ink-2); font-size: 12px; }
 
-.limits { position: relative; margin-left: auto; flex: none; font-size: 12px; color: var(--ink-2); }
+/* What whiterose can't see, in the footer beside the repository link: as
+   muted as it, the list opening upward over the view's end, in body type. */
+.limits { position: relative; flex: none; color: var(--ink-3); }
 .limits summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 5px; }
 .limits summary:hover { color: var(--ink); }
 .limits ul {
-  position: absolute; right: 0; top: calc(100% + 6px); z-index: 8; width: min(62ch, calc(100vw - 32px));
+  position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 8; width: min(62ch, calc(100vw - 32px));
   margin: 0; padding: 10px 14px 10px 28px; background: var(--surface); color: var(--ink);
-  border: 1px solid var(--ink); line-height: 1.45;
+  border: 1px solid var(--ink); font: 12px/1.45 var(--font);
 }
 .limits li { margin: 3px 0; }
 
@@ -568,11 +569,8 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
   .tagbar { position: relative; }
   .tags .hint { position: static; }
   .tags .hint-tip { top: 100%; left: 0; }
-  .limits { margin-left: 0; order: -1; flex: none; max-width: 9.5em; }
-  .limits summary { line-height: 1.2; text-wrap: balance; }
   .tagbar .filter { order: -2; }
   .sorts { margin-left: 0; }
-  .limits ul { left: auto; right: 0; }
   .axis-row { grid-template-columns: minmax(0, 1fr); }
   .axis-lead { display: none; }
   .row { grid-template-columns: minmax(0, 1fr); padding-bottom: 6px; }
