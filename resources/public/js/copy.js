@@ -1,5 +1,5 @@
 // Copying addresses: a click on an element with `data-copy` (a device's MAC
-// or IP, pages.clj) puts that value on the clipboard and says so in a toast.
+// or IP, web/pages/) puts that value on the clipboard and says so in a toast.
 // A click that ends a text selection selects, and copies nothing.
 //
 // The page is usually served over plain http on the LAN, where the async

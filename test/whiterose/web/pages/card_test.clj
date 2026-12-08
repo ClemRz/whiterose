@@ -1,8 +1,8 @@
-(ns whiterose.web.pages-test
+(ns whiterose.web.pages.card-test
   (:require [clojure.test :refer [deftest is]]
-            [whiterose.web.pages :as pages]))
+            [whiterose.web.pages.card :as card]))
 
-(def ^:private device-url #'pages/device-url)
+(def ^:private device-url #'card/device-url)
 
 (deftest a-device-name-links-to-its-first-ipv4-address
   (is (= "http://192.168.68.102/" (device-url ["192.168.68.102" "192.168.68.110"])))

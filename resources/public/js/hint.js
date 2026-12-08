@@ -1,5 +1,5 @@
 // Static hints: a trigger and its sibling `.hint-tip` in a `.hint` wrapper
-// (pages.clj's `hint`). CSS shows a hint while its trigger is hovered or
+// (ui.clj's `hint`). CSS shows a hint while its trigger is hovered or
 // focused and while the hint itself is hovered, without JavaScript. This
 // module adds what CSS cannot (WCAG 1.4.13):
 //

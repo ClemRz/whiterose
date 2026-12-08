@@ -35,6 +35,9 @@ Guidance for coding agents working in this repository.
 | `src/whiterose/trace_marks.clj` | the `data-*` format of a trace's marks, as `js/chart/marks.js` reads them (pure) |
 | `src/whiterose/presence.clj` | whether each device is online now, offline or unknown, from the last run (pure) |
 | `src/whiterose/web/` | Pedestal routes, handlers, Hiccup pages, CSP, password sign-in; `web/response.clj` the HTML, JSON, redirect and SSE responses |
+| `src/whiterose/web/ui.clj` | the page's building blocks: hints, icons, view links, segmented switches, tag pills, numbers and spans in words |
+| `src/whiterose/web/pages.clj` | the `#view` region put together, and the entry points the handlers call |
+| `src/whiterose/web/pages/` | one namespace per section: `layout` (head, header, footer, sign-in), `status` (freshness line), `toolbar`, `tag_bar`, `pivot`, `card` (a device row), `breakdown` (its domains panel), `silent` |
 | `resources/public/js/` | `<wr-chart>` element (`chart.js`, its parts in `chart/`) and navigation (no build step) |
 | `resources/migrations/` | SQL migrations, never edited once released |
 | `deploy/` | systemd unit, installer, Pi env template |

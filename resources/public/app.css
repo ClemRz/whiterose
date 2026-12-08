@@ -459,7 +459,7 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
   padding: var(--float-pad); font: var(--float-type); letter-spacing: normal; text-align: left;
 }
 
-/* A static hint (pages.clj's `hint`): the trigger, then its hint, in a
+/* A static hint (ui.clj's `hint`): the trigger, then its hint, in a
    wrapper it is placed against. Shown while the trigger is hovered or has
    keyboard focus, on any focus of a mark that is not a control (a tap),
    and while the hint itself is hovered; js/hint.js adds Esc and moves it to
