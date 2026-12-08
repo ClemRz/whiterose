@@ -43,6 +43,8 @@
   --nodata: #c9ccc6;       /* opaque, pale: the not-fetched hatch stroke */
   --pen: #c0262d;          /* the red pen: picks, unusual hours, retry bursts and their flags only, plus the logo's midnight tick */
   --quiet: rgba(22, 26, 31, .05); /* the wash behind a device's usually quiet hours */
+  --new: #346a78;          /* teal: the NEW marks (domains, companies, devices first seen) */
+  --new-inverse: #88c0d0;  /* the NEW mark on the open, inverted Domains button */
   --focus: #2b5fa8;
   --select: rgba(43, 95, 168, .14);
   --lead: 320px;           /* the fixed left column shared by the axis and every row */
@@ -62,6 +64,7 @@
     --rule: #262b32; --rule-strong: #6b7179; --countdown: var(--ink-2); /* mid-grey vanishes beside a light rule */
     --allowed: #6c9be0; --blocked: #e0923c; --other: #7d8288; --nodata: #353b42;
     --pen: #f05a5f; --focus: #8fb4ec; --select: rgba(108, 155, 224, .22); --quiet: rgba(232, 234, 236, .06);
+    --new: #88c0d0; --new-inverse: #346a78;
   }
 }
 :root[data-theme="dark"] {
@@ -70,6 +73,7 @@
   --rule: #262b32; --rule-strong: #6b7179; --countdown: var(--ink-2); /* mid-grey vanishes beside a light rule */
   --allowed: #6c9be0; --blocked: #e0923c; --other: #7d8288; --nodata: #353b42;
   --pen: #f05a5f; --focus: #8fb4ec; --select: rgba(108, 155, 224, .22); --quiet: rgba(232, 234, 236, .06);
+  --new: #88c0d0; --new-inverse: #346a78;
 }
 
 /* -------------------------------------------------------------------- base */
@@ -336,13 +340,9 @@ h2.name, h3.name {
   font-size: 12px; color: var(--ink-2);
 }
 .btn.toggle[aria-expanded="true"] { color: var(--ground); background: var(--ink); border-color: var(--ink); }
-/* Domains or companies first seen from the device in the window: the domain
-   list's "new" mark, in the button's own colour so it inverts when open. */
-.toggle-new {
-  padding: 0 3px; border: 1px solid currentColor; border-radius: 2px;
-  font: 600 10px/1.2 var(--mono); color: var(--ink);
-}
-.btn.toggle[aria-expanded="true"] .toggle-new { color: var(--ground); }
+/* Domains or companies first seen from the device in the window: the NEW
+   mark (see .new), the lighter teal when the open button inverts. */
+.btn.toggle[aria-expanded="true"] .toggle-new { color: var(--new-inverse); }
 /* The addresses take an ellipsis when too long; the private marker after
    them never does (nor clips its hint). */
 .sub { display: flex; min-width: 0; color: var(--ink-2); font: 12px/1.4 var(--mono); white-space: nowrap; }
@@ -361,8 +361,7 @@ h2.name, h3.name {
 /* A baseline still being learned: muted words, no frame, so it never reads as a mark. */
 .learning { display: inline-flex; align-items: center; height: 20px; color: var(--ink-3); font-size: 12px; white-space: nowrap; }
 /* First sightings: ink, not pen (the pen is for picks, unusual hours and their flags). */
-.pill.new { font-weight: 600; border-color: var(--ink); }
-a.pill.new:hover { box-shadow: inset 0 0 0 1px var(--ink); }
+.pill.new, .pill.new:hover { padding: 0 2px; border-color: transparent; background: transparent; }
 wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
 
 /* ------------------------------------------------------- the domains panel */
@@ -410,10 +409,10 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
 .domains .none, .domains .more { color: var(--ink-2); font-size: 12px; margin: 6px 0 0; }
 .domains .who { overflow-wrap: anywhere; }
 .domains .n { white-space: nowrap; }
-.new {
-  flex: none; margin-right: auto; padding: 1px 4px; border: 1px solid var(--ink); border-radius: 2px;
-  font: 500 10.5px/1.2 var(--mono); color: var(--ink); align-self: center;
-}
+/* First seen: a bold, borderless NEW in teal. Archivo, which has a real 600;
+   the mono face ships at 400 only, and a synthesized bold smears at 10px. */
+.new, .toggle-new { font: 600 10px/1.2 var(--font); color: var(--new); }
+.new { flex: none; margin-right: auto; align-self: center; }
 .domains li > .new-hint { flex: none; margin-right: auto; align-self: center; }
 .first-device { margin: 0; font-size: 12px; }
 .first-device .new { margin-right: 4px; }

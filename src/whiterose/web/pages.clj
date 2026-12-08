@@ -323,7 +323,7 @@
 (defn- new-mark
   "The mark on a domain first looked up in the window, its hint `id`."
   [zone sighting id]
-  (hint id [:span.new "new"] (str "First looked up by this device " (first-time zone sighting))
+  (hint id [:span.new "NEW"] (str "First looked up by this device " (first-time zone sighting))
         {:class "new-hint"}))
 
 (defn- domain-name
@@ -459,7 +459,7 @@
      [:p.note "whiterose's records begin in this window: what a device did in their first 24 hours
                is not marked new, as it was most likely there before."])
    (when device
-     [:p.first-device [:span.new "new"] (str " First seen on the network " (fmt-time zone device))])
+     [:p.first-device [:span.new "NEW"] (str " First seen on the network " (fmt-time zone device))])
    (when (or (seq domains) (seq companies))
      [:div.firsts
       [:div.lists
@@ -689,7 +689,7 @@
   window. Nil otherwise."
   [{{:keys [device]} :new} zone id]
   (when device
-    (hint (hint-id id "new-device") [:span.pill.new "New device"]
+    (hint (hint-id id "new-device") [:span.pill.new "NEW DEVICE"]
           (str "First seen on the network " (fmt-time zone device)))))
 
 (defn- new-domains
@@ -864,7 +864,7 @@
                              :data-nav      ""
                              :aria-expanded (str open?)
                              :aria-controls panel}
-              "Domains" (when firsts [:span.toggle-new "new"]) (caret open?)]
+              "Domains" (when firsts [:span.toggle-new "NEW"]) (caret open?)]
              (str "Blocked and allowed domains in this time window"
                   (when firsts (str ". New to this device: " firsts))))]
       (sub-line device id)

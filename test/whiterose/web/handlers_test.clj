@@ -517,15 +517,15 @@
     (state/put! *ds* :fetched-from (- now (* 3 86400)))
     (state/put! *ds* :fetched-until now)
     (let [all (body {})]
-      (is (str/includes? all "Domains<span class=\"toggle-new\">new</span><svg")
+      (is (str/includes? all "Domains<span class=\"toggle-new\">NEW</span><svg")
           "the Domains button of the MacBook marks its new domain")
       (is (str/includes? all "<span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-domains\" role=\"tooltip\">Blocked and allowed domains in this time window. New to this device: 1 domain looked up</span>"))
       (is (not (str/includes? all ">New: ")) "no separate pill for new domains")
-      (is (re-find #"<span aria-describedby=\"hint-device-aa-bb-cc-00-11-22-new-device\" class=\"pill new\" tabindex=\"0\">New device</span><span class=\"hint-tip\" id=\"hint-device-aa-bb-cc-00-11-22-new-device\" role=\"tooltip\">First seen on the network [A-Z][a-z]{2} \d+ \d\d:\d\d</span>" all))
+      (is (re-find #"<span aria-describedby=\"hint-device-aa-bb-cc-00-11-22-new-device\" class=\"pill new\" tabindex=\"0\">NEW DEVICE</span><span class=\"hint-tip\" id=\"hint-device-aa-bb-cc-00-11-22-new-device\" role=\"tooltip\">First seen on the network [A-Z][a-z]{2} \d+ \d\d:\d\d</span>" all))
       (hints-resolve all)
-      (is (= 1 (count (re-seq #">New device<" all))) "the MacBook was seen before"))
+      (is (= 1 (count (re-seq #">NEW DEVICE<" all))) "the MacBook was seen before"))
     (let [open (body {"open" mac})]
-      (is (re-find #"<a class=\"domain\" data-nav=\"\" href=\"/\?domain=fresh.example\">fresh.example</a><span class=\"hint new-hint\"><span aria-describedby=\"hint-new-allowed-\d+\" class=\"new\" tabindex=\"0\">new</span><span class=\"hint-tip\" id=\"hint-new-allowed-\d+\" role=\"tooltip\">First looked up by this device [A-Z][a-z]{2} \d+ \d\d:\d\d</span></span>" open))
+      (is (re-find #"<a class=\"domain\" data-nav=\"\" href=\"/\?domain=fresh.example\">fresh.example</a><span class=\"hint new-hint\"><span aria-describedby=\"hint-new-allowed-\d+\" class=\"new\" tabindex=\"0\">NEW</span><span class=\"hint-tip\" id=\"hint-new-allowed-\d+\" role=\"tooltip\">First looked up by this device [A-Z][a-z]{2} \d+ \d\d:\d\d</span></span>" open))
       (is (not (re-find #"old.example</a><span class=\"hint new-hint\"" open)) "looked up two days ago")
       (is (str/includes? open "First looked up<span class=\"count\"> · 1</span>"))
       (is (str/includes? open (str "<span class=\"first\"><span class=\"hint\"><i aria-describedby=\"hint-first-domain-0\" aria-label=\"allowed\" class=\"swatch allowed\" role=\"img\" tabindex=\"0\"></i>"
