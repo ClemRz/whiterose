@@ -51,11 +51,12 @@
 import {navigate, traces} from './navigate.js';
 
 // The plot fills the element's width; the top PAD.t pixels are headroom for
-// picks and the y maximum, the bottom PAD.b the baseline and, under it, the
-// unusual-hours and retry-burst underlines (UNDERLINE_PX). <wr-axis> uses the same left/right padding, so its
+// picks and the y maximum, the bottom PAD.b the baseline and, UNDERLINE_GAP_PX under
+// it, the unusual-hours and retry-burst underlines (UNDERLINE_PX). <wr-axis> uses the same left/right padding, so its
 // ticks line up with every row.
-const PAD = {l: 0, r: 0, t: 14, b: 3};
 const UNDERLINE_PX = 2;
+const UNDERLINE_GAP_PX = 2;  // paper between the baseline and the underlines, so they read as marks
+const PAD = {l: 0, r: 0, t: 14, b: 1 + UNDERLINE_GAP_PX + UNDERLINE_PX};
 const DASH_PX = [3, 2];    // the retry-burst underline: 3 px of pen, 2 px of gap
 const MIN_DRAG_PX = 4;
 const PAN_WAIT_MS = 10000;  // after a pan, hold the traces where they were dropped this long at most
