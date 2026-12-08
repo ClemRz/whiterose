@@ -258,6 +258,13 @@
       (is (not (str/includes? all "source-tip")))
       (is (str/includes? all "aria-describedby=\"hint-device-86-91-de-5a-d0-f5-domains\" aria-expanded=\"false\"") "the Domains toggle says what it lists")
       (hints-resolve all))
+    (testing "the theme toggle: Auto until JavaScript reads the stored choice"
+      (is (str/includes? all "<script nonce=\"n\" src=\"/js/theme.js\"></script><link href=\"/app.css\" rel=\"stylesheet\" />")
+          "the stored choice is applied before the stylesheet paints")
+      (is (str/includes? all "<div aria-label=\"Theme\" class=\"seg theme\" role=\"group\">"))
+      (is (re-find #"<button aria-describedby=\"hint-theme-auto\" aria-label=\"Auto\" aria-pressed=\"true\" class=\"btn\" data-theme-choice=\"auto\" type=\"button\"><svg[^>]*>.*?</svg></button><span class=\"hint-tip\" id=\"hint-theme-auto\" role=\"tooltip\">Follow this computer&apos;s light or dark setting</span>" all))
+      (is (re-find #"aria-label=\"Light\" aria-pressed=\"false\"[^>]*data-theme-choice=\"light\"" all))
+      (is (re-find #"aria-label=\"Dark\" aria-pressed=\"false\"[^>]*data-theme-choice=\"dark\"" all)))
     (testing "zoomed: zoom out names its key, reset says where it goes"
       (is (re-find #"<a aria-describedby=\"hint-zoom-out\" class=\"btn\" data-key=\"-\" data-nav=\"\" href=\"/\?[^\"]+\">Zoom out</a><span class=\"hint-tip\" id=\"hint-zoom-out\" role=\"tooltip\">Twice the time span, or press <kbd>-</kbd></span>" zoom))
       (is (re-find #"id=\"hint-reset-zoom\" role=\"tooltip\">Back to the whole (day|last 24 h)</span>" zoom))

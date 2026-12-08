@@ -1049,6 +1049,28 @@
    [:circle {:cx "16" :cy "16" :r "1.6"}]
    [:rect.pen {:x "15.25" :y "0.5" :width "1.5" :height "4"}]])
 
+(def ^:private theme-choices
+  "The paper the page is drawn on: Auto follows the computer's light or dark
+  setting (the default, and all the page does without JavaScript); Light and
+  Dark hold one. `main.js` remembers the choice and `theme.js` applies it
+  before the first paint. Each is an icon: a half-inked disc, a sun, a moon."
+  [["auto"  "Auto"  "Follow this computer's light or dark setting"
+    [[:path {:d "M8 14.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Z"}]
+     [:path.fill {:d "M8 1.5a6.5 6.5 0 0 1 0 13Z"}]]]
+   ["light" "Light" "Light paper, whatever this computer's setting"
+    [[:path {:d "M8 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3.05 3.05l1.06 1.06M11.89 11.89l1.06 1.06M3.05 12.95l1.06-1.06M11.89 4.11l1.06-1.06"}]]]
+   ["dark"  "Dark"  "Dark paper, whatever this computer's setting"
+    [[:path {:d "M13.5 9.5A6 6 0 1 1 6.5 2.5a4.75 4.75 0 0 0 7 7Z"}]]]])
+
+(def ^:private theme-toggle
+  [:div.seg.theme {:role "group" :aria-label "Theme"}
+   (for [[id label tip paths] theme-choices]
+     (hint (str "hint-theme-" id)
+           [:button.btn {:type "button" :data-theme-choice id :aria-label label
+                         :aria-pressed (str (= id "auto"))}
+            (into [:svg.icon {:viewBox "0 0 16 16" :aria-hidden "true" :focusable "false"}] paths)]
+           tip))])
+
 (defn- module [src nonce]
   [:script {:type "module" :src src :nonce nonce}])
 
@@ -1066,6 +1088,8 @@
           [:title "whiterose · DNS by device"]
           [:link {:rel "icon" :href "/favicon.svg" :type "image/svg+xml"}]
           [:link {:rel "preload" :href "/fonts/archivo-latin.woff2" :as "font" :type "font/woff2" :crossorigin ""}]
+          ;; A classic script, so it runs before the first paint (modules wait).
+          [:script {:src "/js/theme.js" :nonce nonce}]
           [:link {:rel "stylesheet" :href "/app.css"}]
           (module "/datastar.js" nonce)
           (module "/js/main.js" nonce)]
@@ -1081,7 +1105,8 @@
               [:button {:type "button" :data-scale "own" :aria-pressed "true"} [:span.wide "Scale per device"] [:span.narrow "Own scale"]]
               [:button {:type "button" :data-scale "shared" :aria-pressed "false"} "Shared scale"]]
              (hint "hint-fetch-now" [:button#fetch-now.btn {:type "button"} "Fetch now"]
-                   "Fetch new lookups from Pi-hole now, without waiting for the next run")]
+                   "Fetch new lookups from Pi-hole now, without waiting for the next run")
+             theme-toggle]
             ;; The live view's countdown to its next refresh (navigate.js shows it).
             [:div#refresh.refresh.needs-js {:aria-hidden "true" :hidden true}]]
            view-hiccup

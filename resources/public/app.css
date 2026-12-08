@@ -182,6 +182,13 @@ input[type="search"] { width: 240px; max-width: 100%; }
 .seg > .hint + .hint { margin-left: -1px; }
 .seg .btn:hover, .seg .btn[aria-current="true"] { position: relative; z-index: 1; }
 .ranges { margin-right: 10px; }
+/* The theme toggle: three icon buttons, each in its hint's wrapper (so the
+   plain `.seg button` corners would round every one of them). */
+.theme > .hint > .btn { border-radius: 0; padding: 0 8px; }
+.theme > .hint:first-child > .btn { border-radius: 2px 0 0 2px; }
+.theme > .hint:last-child > .btn { border-radius: 0 2px 2px 0; }
+.theme .btn:hover, .theme .btn[aria-pressed="true"] { position: relative; z-index: 1; }
+.theme .icon .fill { fill: currentColor; stroke: none; }
 
 /* ----------------------------------------------------------------- toolbar */
 

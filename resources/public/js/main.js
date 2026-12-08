@@ -8,6 +8,7 @@ import {install as installHints} from './hint.js';
 import {install as installCopy} from './copy.js';
 
 const SCALE_KEY = 'whiterose.scale';
+const THEME_KEY = 'whiterose.theme';   // also read by theme.js
 
 function readPref(key) {
   try { return window.localStorage.getItem(key); } catch { return null; }
@@ -53,6 +54,18 @@ function applyScale(mode) {
   setSharedScale(mode === 'shared');
 }
 
+// Light and Dark set data-theme on the root (app.css's overrides); Auto
+// removes it, so the computer's setting decides. theme.js applied the stored
+// choice before the first paint; this marks its button.
+function applyTheme(mode) {
+  const root = document.documentElement;
+  if (mode === 'light' || mode === 'dark') root.dataset.theme = mode; else delete root.dataset.theme;
+  const shown = root.dataset.theme || 'auto';
+  document.querySelectorAll('[data-theme-choice]').forEach(b =>
+    b.setAttribute('aria-pressed', String(b.dataset.themeChoice === shown)));
+  redrawAll();   // the traces read their colours from the tokens
+}
+
 async function fetchNow(button) {
   const status = document.getElementById('status');
   button.disabled = true;
@@ -85,6 +98,10 @@ document.querySelectorAll('[data-scale]').forEach(b => b.addEventListener('click
   applyScale(b.dataset.scale);
   writePref(SCALE_KEY, b.dataset.scale);
 }));
+document.querySelectorAll('[data-theme-choice]').forEach(b => b.addEventListener('click', () => {
+  applyTheme(b.dataset.themeChoice);
+  writePref(THEME_KEY, b.dataset.themeChoice);
+}));
 document.getElementById('fetch-now')?.addEventListener('click', e => fetchNow(e.currentTarget));
 
 // #view is morphed by navigation patches: re-apply the filter to new rows and
@@ -95,3 +112,4 @@ new MutationObserver(applyFilter).observe(document.querySelector('main'), {
 });
 
 applyScale(readPref(SCALE_KEY) === 'shared' ? 'shared' : 'own');
+applyTheme(readPref(THEME_KEY));
