@@ -38,9 +38,10 @@ Guidance for coding agents working in this repository.
 | `src/whiterose/trace_marks.clj` | the `data-*` format of a trace's marks, as `js/chart/marks.js` reads them (pure) |
 | `src/whiterose/presence.clj` | whether each device is online now, offline or unknown, from the last run (pure) |
 | `src/whiterose/web/` | Pedestal routes, handlers, Hiccup pages, CSP, password sign-in; `web/response.clj` the HTML, JSON, redirect and SSE responses |
+| `src/whiterose/web/card_features.clj` | the card features as data (presence, you, firsts, unusual hours, retry bursts, home-network lookups, tags, reach, hidden): what each adds to the devices, its flag, and what the card draws for it |
 | `src/whiterose/web/ui.clj` | the page's building blocks: hints, icons, view links, segmented switches, tag pills, numbers and spans in words |
 | `src/whiterose/web/pages.clj` | the `#view` region put together, and the entry points the handlers call |
-| `src/whiterose/web/pages/` | one namespace per section: `layout` (head, header, footer, sign-in), `status` (freshness line), `toolbar`, `tag_bar`, `pivot`, `card` (a device row), `breakdown` (its domains panel), `silent` |
+| `src/whiterose/web/pages/` | one namespace per section: `layout` (head, header, footer, sign-in), `status` (freshness line), `toolbar`, `tag_bar`, `pivot`, `card` (a device row, and what each card feature draws), `breakdown` (its domains panel), `silent` |
 | `resources/public/js/` | `<wr-chart>` element (`chart.js`, its parts in `chart/`) and navigation (no build step) |
 | `resources/migrations/` | SQL migrations, never edited once released |
 | `deploy/` | systemd unit, installer, Pi env template |
@@ -63,6 +64,13 @@ Guidance for coding agents working in this repository.
   A new cross-cutting filter is a key of it, not a new argument. Pure
   functions keep plain arguments; ingest and migrations, which are not
   views, keep theirs.
+- **A card feature** (what a device's card shows besides its trace) is
+  one entry of `whiterose.web.card-features/features`: the lists it runs
+  on, its `:read` and `:enrich`, its flag, and its `:mark`, `:line`,
+  `:pill`, `:note`, `:trace-text` or `:trace-attrs` (drawn by fns in
+  `web/pages/card.clj`), in drawing order. Add one there, with its own
+  namespace for what it computes, its CSS and its test; `render-view`,
+  the card, the silent devices and the tag bar's flags read the list.
 - **Schema changes** are new files in `resources/migrations/` listed in
   `whiterose.db.migrations/migrations`.
 - **The page works without JavaScript.** Controls are links or GET forms;

@@ -13,6 +13,9 @@
   (:require [clojure.spec.alpha :as s]
             [clojure.string :as str]
             [whiterose.device-merges :as device-merges]
+            [whiterose.device-series :as device-series]
+            [whiterose.mac :as mac]
+            [whiterose.store.devices :as devices]
             [whiterose.store.leases :as leases]
             [whiterose.store.lookups :as lookups]))
 
@@ -76,6 +79,19 @@
                  :last  (:at (last ls))}))
          (sort-by (juxt (comp - :count) :from :ip))
          vec)))
+
+(defn labeled-edges
+  "`edges` in [from, to), each with `:from-name` and `:to-name`, named as
+  the cards of the view's devices (`view-keys`) are, so shared nicknames
+  carry the same short MAC."
+  [{:keys [ds] :as rc} from to view-keys]
+  (let [es     (edges rc from to)
+        keys   (into (set view-keys) (comp (mapcat (juxt :from :to)) (remove nil?)) es)
+        labels (device-series/device-labels keys (devices/labels ds (filterv mac/normalize keys) nil))
+        label  #(:name (get labels %))]
+    (mapv #(cond-> (assoc % :from-name (label (:from %)))
+             (:to %) (assoc :to-name (label (:to %))))
+          es)))
 
 (s/fdef reverse-lookup?
   :args (s/cat :domain string?)

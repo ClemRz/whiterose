@@ -135,19 +135,15 @@
    :group   "M6 7a2.25 2.25 0 1 0 0-4.5A2.25 2.25 0 0 0 6 7ZM1.5 13.5a4.5 4.5 0 0 1 9 0M10.5 2.6a2.25 2.25 0 0 1 0 4.3M12 9.2a4.5 4.5 0 0 1 2.5 4.3"
    :deco    "M8 14.5S3.25 10 3.25 6.25a4.75 4.75 0 0 1 9.5 0C12.75 10 8 14.5 8 14.5ZM8 8a1.75 1.75 0 1 0 0-3.5A1.75 1.75 0 0 0 8 8Z"})
 
-(def ^:private flag-icons
-  "A flag's mark, drawn before its label."
-  {(:id device-tags/looked-up-flag) looked-up-icon
-   (:id device-tags/no-answer-flag) retries-icon})
-
 (def ^:private stale-seconds
   "A Deco unit last seen longer ago than this is shown as the last one."
   900)
 
 (defn pill
   "A tag as a link that adds it to the filter, or removes it when selected,
-  with its hint `hint-id`. With `n`, the number of devices that have it."
-  [v {:keys [id kind label meaning last-seen from-settings?]} {:keys [now zone n hint-id]}]
+  with its hint `hint-id`, a flag's `:icon` before its label. With `n`, the
+  number of devices that have it."
+  [v {:keys [id kind label meaning last-seen from-settings?] flag-icon :icon} {:keys [now zone n hint-id]}]
   (let [on?    (contains? (:tags v) id)
         stale? (and last-seen now (> (- now last-seen) stale-seconds))
         prefix (device-tags/kind-label kind)]
@@ -159,7 +155,7 @@
                     (if-let [d (kind-icons kind)]
                       (list (icon d) [:span.vh prefix])
                       prefix)])
-                 (when-let [mark (flag-icons id)] [:span.kind mark])
+                 (when flag-icon [:span.kind flag-icon])
                  (if from-settings? [:span.configured label] label)
                  (when stale? [:span.kind "last"])
                  (when n [:span.n (fmt-num n)]))

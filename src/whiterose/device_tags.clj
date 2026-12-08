@@ -7,7 +7,9 @@
   - group:    the Deco parental-control group, named by `WHITEROSE_DECO_GROUPS`
   - deco:     the Deco unit the device is (or was last) connected to
   - isolated: the Deco's Device Isolation, from `WHITEROSE_ISOLATED_DEVICES`
-  - flag:     what the device did in the time window, from its lookups
+  - flag:     what the device did in the time window, from its lookups:
+              each card feature that flags devices
+              (`whiterose.web.card-features`) defines its flag
               (`flag:looked-up`: it looked up other home devices;
               `flag:unusual-hours`: it was busy at hours it is usually
               quiet, `whiterose.unusual-hours`; `flag:no-answer`: it kept
@@ -24,31 +26,6 @@
 
 (def kind-label
   {:network "Wi-Fi" :group "Group" :deco "Deco" :isolated nil :flag nil})
-
-(def looked-up-flag
-  {:id "flag:looked-up" :kind :flag :label "local"
-   :meaning "that looked up home devices"})
-
-(def unusual-hours-flag
-  {:id "flag:unusual-hours" :kind :flag :label "Unusual hours"})
-
-(def no-answer-flag
-  {:id "flag:no-answer" :kind :flag :label "retries"
-   :meaning "that kept asking again (answers probably not reaching them)"})
-
-(def ^:private known-flags
-  (into {} (map (juxt :id identity)) [looked-up-flag unusual-hours-flag no-answer-flag]))
-
-(defn flags
-  "The flag tags of `device` for its window: `looked-up-flag` when it looked
-  up other home devices (`:looked-up` edges), `unusual-hours-flag` when it
-  was busy at hours it is usually quiet (`:unusual` spans), `no-answer-flag`
-  when it kept asking again (`:retries` bursts). Pure."
-  [{:keys [looked-up unusual retries]}]
-  (cond-> []
-    (seq looked-up) (conj looked-up-flag)
-    (seq unusual)   (conj unusual-hours-flag)
-    (seq retries)   (conj no-answer-flag)))
 
 (defn tags
   "The tags of device `mac` from its current `attrs` ({attr {:value
@@ -78,12 +55,14 @@
 
 (defn facets
   "Every tag of `devices` once, with how many devices have it, plus each tag
-  of `selected` (ids) no device has (count 0, so it can still be removed),
-  the window's flags first (the facet that matters most, and the first seen
-  on a narrow screen), then in kind order, then by label: [{:id :kind :label
+  of `selected` (ids) no device has (count 0, so it can still be removed;
+  a flag keeps its label from `flags`, the flag tags there are), the
+  window's flags first (the facet that matters most, and the first seen on
+  a narrow screen), then in kind order, then by label: [{:id :kind :label
   :count :from-settings?}]. Pure."
-  [devices selected]
-  (let [order   (zipmap (cons :flag (remove #{:flag} kinds)) (range))
+  [devices selected flags]
+  (let [known-flags (into {} (map (juxt :id identity)) flags)
+        order   (zipmap (cons :flag (remove #{:flag} kinds)) (range))
         present (->> devices
                      (mapcat :tags)
                      (group-by :id)
@@ -107,15 +86,12 @@
   :args (s/cat :mac string? :attrs (s/nilable map?) :opts map?)
   :ret  (s/coll-of ::tag :kind vector?))
 
-(s/fdef flags
-  :args (s/cat :device map?)
-  :ret  (s/coll-of ::tag :kind vector?))
-
 (s/fdef matches?
   :args (s/cat :selected (s/coll-of string?) :device-tags (s/coll-of ::tag))
   :ret  boolean?)
 
 (s/fdef facets
-  :args (s/cat :devices (s/coll-of (s/keys :opt-un [::tags])) :selected (s/coll-of string?))
+  :args (s/cat :devices (s/coll-of (s/keys :opt-un [::tags])) :selected (s/coll-of string?)
+               :flags (s/coll-of ::tag))
   :ret  (s/coll-of (s/keys :req-un [::id ::kind ::label ::count]) :kind vector?))
 (s/def ::tags (s/coll-of ::tag))

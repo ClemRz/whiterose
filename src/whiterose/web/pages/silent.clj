@@ -7,22 +7,22 @@
             [whiterose.web.ui :as ui :refer [hint]]))
 
 (defn- silent-row
-  "A silent device: its name, addresses and tags, when it was last seen online
-  and when it last looked anything up."
-  [{:keys [key tags last-seen last-lookup] :as device} v {:keys [zone now] :as ctx}]
-  (let [id (ui/dom-id "silent-" key)]
+  "A silent device: its name, marks, addresses and tags (the card features'
+  marks and pills, `whiterose.web.pages.card/parts`), when it was last seen
+  online and when it last looked anything up."
+  [{:keys [key last-seen last-lookup] :as device} v {:keys [zone features] :as ctx}]
+  (let [id    (ui/dom-id "silent-" key)
+        draw  #(card/parts features % device (assoc ctx :v v :id id :dated? false))
+        pills (draw :pill)]
     [:li {:id id :data-filter (device-series/search-text device)}
      [:div.lead
       [:div.title
        (card/device-name device id :h3.name)
-       (card/presence-dot device ctx id)
-       (card/you-mark device id)
-       (card/new-device-mark device zone id)]
+       (draw :mark)]
       (card/sub-line device id)
       (card/merged-line device zone id)
-      (when (seq tags)
-        [:div.pills
-         (map-indexed (fn [i t] (ui/pill v t {:now now :zone zone :hint-id (ui/hint-id id "tag" i)})) tags)])]
+      (when (seq pills)
+        [:div.pills pills])]
      [:p.seen
       [:span "Last seen online " [:span.when (ui/nbsp (time/fmt-time zone last-seen))]]
       [:span "Last lookup "

@@ -2,7 +2,12 @@
   "A device's card, one row of the record: its name and marks, addresses,
   pills and trace, and its domains panel when open. The name, marks and
   address lines are shared with the silent devices
-  (`whiterose.web.pages.silent`)."
+  (`whiterose.web.pages.silent`).
+
+  What each card feature draws is here too, as fns of the device and the
+  card's `env` (the page's context with :v, :id and :dated?), which the
+  feature list (`whiterose.web.card-features`) names and the card draws in
+  its order (`parts`)."
   (:require [clojure.string :as str]
             [whiterose.device-picks :as device-picks]
             [whiterose.device-series :as device-series]
@@ -97,7 +102,7 @@
   "A device's presence: a filled dot when online, a ring when offline, a
   dashed ring when unknown, as the source lights draw reached, unreachable
   and not configured, the words in its hint. Nil without a presence."
-  [{:keys [presence]} {:keys [zone sources]} id]
+  [{:keys [presence]} {:keys [zone sources id]}]
   (when-let [state (:state presence)]
     (hint (ui/hint-id id "presence")
           [:span {:class (str "presence " (name state)) :role "img" :aria-label (presence-names state)}]
@@ -107,7 +112,7 @@
 (defn new-device-mark
   "The NEW after a device's name when the device itself first joined the
   network in the window. Nil otherwise."
-  [{{:keys [device]} :new} zone id]
+  [{{:keys [device]} :new} {:keys [zone id]}]
   (when device
     (hint (ui/hint-id id "new-device") [:span.new "NEW"]
           (str "First seen on the network " (time/fmt-time zone device))
@@ -116,7 +121,7 @@
 (defn you-mark
   "The YOU after a device's name when it is the device viewing the page
   (`:you`, the address the page was requested from). Nil otherwise."
-  [{:keys [you]} id]
+  [{:keys [you]} {:keys [id]}]
   (when you
     (hint (ui/hint-id id "you") [:span.you "YOU"]
           (str "The device viewing this page: it holds " you ", the address this page was requested from")
@@ -132,10 +137,10 @@
                        (pos? domains)   (conj (str (plural domains "domain") " looked up"))
                        (pos? companies) (conj (str (plural companies "company" "companies") " reached")))))))
 
-(defn- reach-line
+(defn reach-line
   "In a pivot, when the device first and last looked its target up, over all
   of whiterose's records (`whiterose.domain-devices`). Nil outside a pivot."
-  [{:keys [reach]} zone id]
+  [{:keys [reach]} {:keys [zone id]}]
   (when-let [{first-at :first last-at :last :keys [since-records?]} reach]
     [:p.reach
      [:span "First "
@@ -146,10 +151,10 @@
         [:span.when (ui/nbsp (breakdown/first-time zone first-at))])]
      [:span "Last " [:span.when (ui/nbsp (breakdown/first-time zone last-at))]]]))
 
-(defn- unusual-pill
+(defn unusual-pill
   "The card's mark when the device was busy at hours it is usually quiet in
   the window: a link to its domains in the first of those hours."
-  [{:keys [key unusual]} {:keys [from to] :as v} zone dated? id]
+  [{:keys [key unusual]} {{:keys [from to] :as v} :v :keys [zone dated? id]}]
   (when-let [{f :from t :to :as span} (first unusual)]
     (hint (ui/hint-id id "unusual")
           (ui/nav-a :a.pill.unusual (vr/query v assoc :open key :sel [(max f from) (min t to)])
@@ -158,13 +163,13 @@
                (ui/spans-text unusual #(time/span-time zone % dated?) ", " (constantly "…"))
                "): open its domains for " (time/span-time zone span dated?)))))
 
-(defn- retry-pill
+(defn retry-pill
   "The card's mark when the device kept asking again in the window (answers
   probably not reaching it): a circling arrow and the retried lookups, a
   link zooming, in context, from its earliest burst to its latest (gaps
   between them included), with its domains open for that span
   (`whiterose.view-range/focus-query`)."
-  [{:keys [key retries]} {:keys [from to] :as v} zone dated? id]
+  [{:keys [key retries]} {{:keys [from to] :as v} :v :keys [zone dated? id]}]
   (when (seq retries)
     (let [f    (max from (:from (first retries)))
           t    (min to (:to (peek retries)))
@@ -178,12 +183,12 @@
                  "): Pi-hole's answers probably did not reach it. Zoom to "
                  (time/span-time zone span dated?) " and open its domains")))))
 
-(defn- looked-up-pill
+(defn looked-up-pill
   "The card's mark when the device looked up other home devices in the
   window: a magnifier and how many, a link zooming, in context, from its
   first such lookup to its last (whole minutes), with its domains open for
   that span (`whiterose.view-range/focus-query`)."
-  [{:keys [key looked-up]} {:keys [from to] :as v} zone dated? id]
+  [{:keys [key looked-up]} {{:keys [from to] :as v} :v :keys [zone dated? id]}]
   (when (seq looked-up)
     (let [n    (device-picks/home-devices looked-up)
           f    (max from (* 60 (quot (long (reduce min (map :first looked-up))) 60)))
@@ -196,10 +201,10 @@
             (str "Looked up the names of " (plural n "home device") " in this window. Zoom to "
                  (time/span-time zone span dated?) " and open its domains")))))
 
-(defn- learning-mark
+(defn learning-mark
   "Says the device's usual hours are still being learned, so none is marked
   unusual yet. Nil once it has a baseline, or outside one (a pivot)."
-  [{{:keys [state days]} :hours} id]
+  [{{:keys [state days]} :hours} {:keys [id]}]
   (when (= :learning state)
     (hint (ui/hint-id id "learning") [:span.learning "Learning"]
           (if (< days unusual-hours/min-days)
@@ -208,21 +213,72 @@
                  " days). Unusual hours will be marked after that.")
             "Learning when this device is usually quiet: too few lookups in its last four weeks to tell."))))
 
-(defn- unusual-text
-  "The unusual spans in words, for the trace's accessible label and its
-  text without JavaScript: the first three, then how many more."
-  [unusual zone dated?]
-  (when (seq unusual)
-    (str "; " (ui/spans-text unusual #(unusual-hours/label zone % dated?) "; "
-                             #(str "and " (plural % "more unusual span"))))))
+(defn tag-pills
+  "The device's tags as pills, but its flags: the flag pills say more
+  (`unusual-pill`, `retry-pill`, `looked-up-pill`). Nil without."
+  [{:keys [tags]} {:keys [v now zone id]}]
+  (seq (map-indexed (fn [i t] (ui/pill v t {:now now :zone zone :hint-id (ui/hint-id id "tag" i)}))
+                    (remove #(= :flag (:kind %)) tags))))
 
-(defn- retry-text
+(defn- quiet-windows
+  "The device's usually quiet hours in the window, shaded behind its bars
+  while a bar is less than a day: under a month's day bars they would be
+  stripes."
+  [{:keys [hours]} {:keys [v zone]}]
+  (when-not (:edges v) (unusual-hours/quiet-windows hours zone (:from v) (:to v))))
+
+(defn unusual-hours-text
+  "The usually quiet hours and the unusual spans in words, for the trace's
+  accessible label and its text without JavaScript: the first three spans,
+  then how many more. Nil without."
+  [{:keys [hours unusual] :as device} {:keys [zone dated?] :as env}]
+  (not-empty
+   (str (when (seq (quiet-windows device env)) (str "; " (unusual-hours/quiet-text hours)))
+        (when (seq unusual)
+          (str "; " (ui/spans-text unusual #(unusual-hours/label zone % dated?) "; "
+                                   #(str "and " (plural % "more unusual span"))))))))
+
+(defn unusual-hours-attrs
+  "The trace's `data-unusual` (unusual spans) and `data-quiet` (usually
+  quiet hours) attributes, those it has."
+  [{:keys [unusual] :as device} {:keys [zone dated?] :as env}]
+  (let [quiet (quiet-windows device env)]
+    (cond-> {}
+      (seq unusual) (assoc :data-unusual (unusual-hours/encode zone unusual dated?))
+      (seq quiet)   (assoc :data-quiet (unusual-hours/encode-quiet quiet)))))
+
+(defn retry-text
   "The retry bursts in words, for the trace's accessible label and its text
-  without JavaScript: the first three, then how many more."
-  [retries zone dated?]
+  without JavaScript: the first three, then how many more. Nil without."
+  [{:keys [retries]} {:keys [zone dated?]}]
   (when (seq retries)
     (str "; " (ui/spans-text retries #(retry-bursts/label zone % dated?) "; "
                              #(str "and " (plural % "more retry burst"))))))
+
+(defn retry-attrs
+  "The trace's `data-retries` attribute, when it has retry bursts."
+  [{:keys [retries]} {:keys [zone dated?]}]
+  (when (seq retries)
+    {:data-retries (retry-bursts/encode zone retries dated?)}))
+
+(defn daily-text
+  "In a pivot, the lookups on days only the daily counts hold, in words."
+  [{:keys [daily]} _]
+  (when (and daily (pos? daily))
+    (str "; " (plural daily "more lookup") " on days kept as daily counts only")))
+
+(defn hidden-text
+  "Under Names only, the lookups the filter hides, in words."
+  [{:keys [hidden]} _]
+  (when (and hidden (pos? hidden))
+    (str "; " (plural hidden "PTR lookup") " hidden")))
+
+(defn parts
+  "What the card `features` (`whiterose.web.card-features`) draw for
+  `device` under key `k` (`:mark`, `:pill`...), in their order, the nils
+  left out."
+  [features k device env]
+  (keep #(when-let [draw (k %)] (draw device env)) features))
 
 (defn- device-url
   "The device's own web page, `http://` its first IPv4 address (an IPv6 one
@@ -250,44 +306,36 @@
 (def ^:private close-icon (ui/icon "m4 4 8 8M12 4l-8 8"))
 
 (defn device-row
-  "The card of `device` (`whiterose.device-series/series`, with its tags,
-  home-network lookups and marks) in view `v`."
-  [{:keys [key name named? total blocked bars tags looked-up minutes] :as device} v
-   {:keys [breakdown zone now peak-median] :as ctx}]
+  "The card of `device` (`whiterose.device-series/series`, with what the
+  card features added) in view `v`: what each of `ctx`'s `:features`
+  draws, in their order, after its name (`:mark`), under its addresses
+  (`:line`), in its pills (`:pill`, then `:note`), in its trace's words
+  (`:trace-text`) and attributes (`:trace-attrs`)."
+  [{:keys [key name total blocked bars minutes] :as device} v
+   {:keys [breakdown zone peak-median features] :as ctx}]
   (let [share   (blocked-share blocked total)
         dated?  (> (- (:to v) (:from v)) vr/max-base-seconds)
         picks   (device-picks/picks device zone peak-median dated?)
-        unusual (:unusual device)
-        retries (:retries device)
-        ;; Usually quiet hours shaded behind the bars, while a bar is less
-        ;; than a day: under a month's day bars they would be stripes.
-        quiet   (when-not (:edges v) (unusual-hours/quiet-windows (:hours device) zone (:from v) (:to v)))
+        id      (ui/dom-id "device-" key)
+        draw    #(parts features % device (assoc ctx :v v :id id :dated? dated?))
         ;; The trace's figures: its accessible label, and its text without JavaScript.
         figures (str (plural total "lookup") (when share (str ", " share))
                      ;; A peak pick says the peak itself, with its time.
                      (when-not (some #(= :peak (:kind %)) picks)
                        (str ", peak " (fmt-num (:peak minutes 0)) "/min"))
                      (when (seq picks) (str "; " (str/join "; " (map :label picks))))
-                     (when (seq quiet) (str "; " (unusual-hours/quiet-text (:hours device))))
-                     (unusual-text unusual zone dated?)
-                     (retry-text retries zone dated?)
-                     (when-let [d (:daily device)]
-                       (when (pos? d) (str "; " (plural d "more lookup") " on days kept as daily counts only")))
-                     (when-let [h (:hidden device)]
-                       (when (pos? h) (str "; " (plural h "PTR lookup") " hidden"))))
+                     (apply str (draw :trace-text)))
         open?   (= key (:key breakdown))
-        id      (ui/dom-id "device-" key)
         panel   (ui/dom-id "domains-" key)
-        deco    (remove #(= :flag (:kind %)) tags)
-        firsts  (new-domains device)]
+        firsts  (new-domains device)
+        pills   (draw :pill)
+        notes   (draw :note)]
     [:section.row {:id id :data-filter (device-series/search-text device)
                    :class (when open? "open")}
      [:div.lead
       [:div.title
        (device-name device id :h2.name)
-       (presence-dot device ctx id)
-       (you-mark device id)
-       (new-device-mark device zone id)
+       (draw :mark)
        (hint (ui/hint-id id "domains")
              (ui/nav-a :a.btn.toggle (if open? (:close (vr/links v)) (vr/query v assoc :open key))
                        {:aria-expanded (str open?)
@@ -297,26 +345,20 @@
                   (when firsts (str ". New to this device: " firsts))))]
       (sub-line device id)
       (merged-line device zone id)
-      (reach-line device zone id)
-      (when (or (seq deco) (seq looked-up) (seq unusual) (seq retries) (= :learning (:state (:hours device))))
-        [:div.pills
-         (unusual-pill device v zone dated? id)
-         (retry-pill device v zone dated? id)
-         (looked-up-pill device v zone dated? id)
-         (map-indexed (fn [i t] (ui/pill v t {:now now :zone zone :hint-id (ui/hint-id id "tag" i)})) deco)
-         (learning-mark device id)])]
-     [:wr-chart (cond-> {:data-device  key
-                         :data-blocked (str/join "," (:blocked bars))
-                         :data-allowed (str/join "," (:allowed bars))
-                         :data-other   (str/join "," (:other bars))
-                         :data-peak    (:peak device)
-                         :role         "group"
-                         :tabindex     "0"
-                         :aria-label   (str name ": " figures)}
-                  (seq picks)   (assoc :data-picks (device-picks/encode picks))
-                  (seq unusual) (assoc :data-unusual (unusual-hours/encode zone unusual dated?))
-                  (seq quiet)   (assoc :data-quiet (unusual-hours/encode-quiet quiet))
-                  (seq retries) (assoc :data-retries (retry-bursts/encode zone retries dated?)))
+      (draw :line)
+      (when (or (seq pills) (seq notes))
+        [:div.pills pills notes])]
+     [:wr-chart (apply merge
+                       (cond-> {:data-device  key
+                                :data-blocked (str/join "," (:blocked bars))
+                                :data-allowed (str/join "," (:allowed bars))
+                                :data-other   (str/join "," (:other bars))
+                                :data-peak    (:peak device)
+                                :role         "group"
+                                :tabindex     "0"
+                                :aria-label   (str name ": " figures)}
+                         (seq picks) (assoc :data-picks (device-picks/encode picks)))
+                       (draw :trace-attrs))
       [:span.trace-text figures]]
      (when open?
        [:div.panel {:id panel}

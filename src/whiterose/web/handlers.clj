@@ -4,7 +4,6 @@
             [next.jdbc :as jdbc]
             [starfederation.datastar.clojure.api :as d*]
             [whiterose.card-order :as card-order]
-            [whiterose.device-merges :as device-merges]
             [whiterose.device-picks :as device-picks]
             [whiterose.device-series :as device-series]
             [whiterose.device-tags :as device-tags]
@@ -12,24 +11,18 @@
             [whiterose.domain-info :as domain-info]
             [whiterose.first-seen :as first-seen]
             [whiterose.lan-lookups :as lan-lookups]
-            [whiterose.mac :as mac]
             [whiterose.period :as period]
             [whiterose.presence :as presence]
-            [whiterose.query-types :as query-types]
             [whiterose.read-context :as read-context]
-            [whiterose.retry-bursts :as retry-bursts]
             [whiterose.silent-devices :as silent-devices]
             [whiterose.source-status :as source-status]
             [whiterose.store.counts :as counts]
-            [whiterose.store.devices :as devices]
-            [whiterose.store.device-attrs :as device-attrs]
             [whiterose.ingest-schedule :as schedule]
             [whiterose.store.ingest-state :as ingest-state]
-            [whiterose.store.leases :as leases]
             [whiterose.store.lookups :as lookups]
             [whiterose.time :as time]
-            [whiterose.unusual-hours :as unusual-hours]
             [whiterose.view-range :as vr]
+            [whiterose.web.card-features :as card-features]
             [whiterose.web.pages :as pages]
             [whiterose.web.response :as response]))
 
@@ -59,8 +52,6 @@
   "Domains listed per verdict in a device's breakdown."
   100)
 
-(declare labeled-edges)
-
 (defn- breakdown
   "The open device of view `v`: its domains and home-network lookups in the
   selected bar (or the whole window), what it did there for the first time,
@@ -76,7 +67,7 @@
   [{:keys [ds zone qt] :as rc} {:keys [open from to sel]} view-keys]
   (when open
     (let [[f t]    (or sel [from to])
-          es       (labeled-edges rc f t view-keys)
+          es       (lan-lookups/labeled-edges rc f t view-keys)
           split    (period/split-days zone f t)
           log-from (lookups/oldest-at ds)
           since    (:since-day qt)]
@@ -93,126 +84,6 @@
        :untyped?     (boolean (and since (some #(neg? (compare % since)) (:days split))))
        :since        (:since qt)})))
 
-(defn- with-tags
-  "`devices` with their `:tags`: a merged device's are the newest of the
-  MACs it is `now` (`whiterose.device-merges/current-macs`)."
-  [{:keys [ds intervals now]} devices tag-config]
-  (let [macs  (into {} (keep (fn [{:keys [mac]}] (when mac [mac (device-merges/current-macs intervals mac now)])))
-                    devices)
-        attrs (device-attrs/current ds (vec (into #{} cat (vals macs))))]
-    (mapv (fn [{:keys [mac] :as d}]
-            (assoc d :tags (if mac
-                             (device-tags/tags mac (device-merges/newest-attrs attrs (get macs mac)) tag-config)
-                             [])))
-          devices)))
-
-(defn- labeled-edges
-  "`whiterose.lan-lookups/edges` in [from, to), each with `:from-name` and
-  `:to-name`, named as the cards of the view's devices (`view-keys`) are, so
-  shared nicknames carry the same short MAC."
-  [{:keys [ds] :as rc} from to view-keys]
-  (let [es     (lan-lookups/edges rc from to)
-        keys   (into (set view-keys) (comp (mapcat (juxt :from :to)) (remove nil?)) es)
-        labels (device-series/device-labels keys (devices/labels ds (filterv mac/normalize keys) nil))
-        label  #(:name (get labels %))]
-    (mapv #(cond-> (assoc % :from-name (label (:from %)))
-             (:to %) (assoc :to-name (label (:to %))))
-          es)))
-
-(defn- with-lan-lookups
-  "`devices` with `:looked-up` (home devices each one looked up in the window)
-  and `:looked-up-by`."
-  [rc devices {:keys [from to]}]
-  (let [es     (labeled-edges rc from to (map :key devices))
-        out    (group-by :from es)
-        in     (group-by :to es)]
-    (mapv #(assoc % :looked-up (get out (:key %) []) :looked-up-by (get in (:key %) [])) devices)))
-
-(defn- with-firsts
-  "`devices` with `:new` {:domains n :companies n :device first-seen}: what
-  each one did for the first time in the window (`whiterose.first-seen`)."
-  [devices {:keys [counts] new-devices :devices}]
-  (mapv (fn [{:keys [key] :as d}]
-          (assoc d :new (cond-> (merge {:domains 0 :companies 0} (get counts key))
-                          (get new-devices key) (assoc :device (get new-devices key)))))
-        devices))
-
-(defn- with-presence
-  "`devices` with `:presence`, whether each is online now
-  (`whiterose.presence/state`); nil for a card that is not a device's MAC. A
-  merged device was last seen when the latest of the MACs it is `now` was."
-  [{:keys [ds intervals now]} devices ctx]
-  (let [macs (into {} (keep (fn [{:keys [mac]}] (when mac [mac (device-merges/current-macs intervals mac now)])))
-                   devices)
-        seen (leases/last-seen ds (vec (into #{} cat (vals macs))))]
-    (mapv #(assoc % :presence (when-let [m (:mac %)]
-                                (presence/state (some->> (seq (keep seen (get macs m))) (reduce max)) ctx)))
-          devices)))
-
-(defn- with-unusual-hours
-  "`devices` with `:hours`, the baseline of their usual hours, and
-  `:unusual`, the window's spans at hours each one is usually quiet
-  (`whiterose.unusual-hours`)."
-  [rc devices v]
-  (let [by-device (unusual-hours/for-view rc v (mapv :key devices))]
-    (mapv (fn [{:keys [key] :as d}]
-            (let [{:keys [baseline spans]} (get by-device key)]
-              (assoc d :hours baseline :unusual spans)))
-          devices)))
-
-(defn- with-retry-bursts
-  "`devices` with `:retries`, the window's bursts of asking again
-  (`whiterose.retry-bursts`)."
-  [rc devices v]
-  (let [by-device (retry-bursts/for-view rc v (mapv :key devices))]
-    (mapv #(assoc % :retries (get by-device (:key %) [])) devices)))
-
-(defn- with-flags
-  "`devices` with their window's flag tags (`whiterose.device-tags/flags`)."
-  [devices]
-  (mapv #(update % :tags into (device-tags/flags %)) devices))
-
-(defn- with-reach
-  "`devices` with the pivot's `:reach` (first and last sighting of its target)
-  and `:daily` (its lookups on days only the daily counts hold)."
-  [devices {:keys [reach daily]}]
-  (mapv #(assoc % :reach (get reach (:key %)) :daily (get daily (:key %))) devices))
-
-(defn- viewer
-  "The device viewing the page, {:key :ip}: the device whose MAC holds an
-  open lease on `ip`, the address the request came from, named through the
-  merges in force `now`. Nil when no open lease answers for `ip` (a request
-  from loopback, through a proxy, or from an address the last runs did not
-  see)."
-  [{:keys [ds intervals now]} ip]
-  (when-let [m (some->> ip (leases/open-lease ds) :mac)]
-    {:key (device-merges/device-at intervals m now) :ip ip}))
-
-(defn- with-you
-  "`devices` with `:you`, the viewer's address, on the viewer's device
-  (`viewer`)."
-  [devices {:keys [key ip]}]
-  (mapv #(cond-> % (and key (= key (:key %))) (assoc :you ip)) devices))
-
-(defn- hidden
-  "What query-type filter `qt` hides in view `v`'s window, nil without one:
-  {:by-device {device n} :lookups n :since}, the PTR lookups of each
-  device (of the pivot's target, under one) and in all, and since when PTR
-  lookups are told apart."
-  [{:keys [qt] :as rc} {:keys [from to]} pivot]
-  (when qt
-    (let [by (counts/device-totals (update rc :qt query-types/hidden-filter)
-                                   (if pivot (:target pivot) :tables) from to)]
-      {:by-device by
-       :lookups   (reduce + 0 (vals by))
-       :since     (:since qt)})))
-
-(defn- with-hidden
-  "`devices` with `:hidden`, their lookups the query-type filter hides."
-  [devices hidden]
-  (cond->> devices
-    hidden (mapv #(assoc % :hidden (get-in hidden [:by-device (:key %)])))))
-
 (defn- render-view
   "{:view hiccup :status hiccup}: the `#view` region and the freshness line
   in the header for the view in `query-params`. A pivot (`?domain=`,
@@ -224,56 +95,48 @@
   device's MACs one card throughout, and the query-type filter
   (`?qtype=-PTR`, `whiterose.query-types`) leaves out what it hides from
   every count below, except the home-network lookups (PTR lookups by
-  nature) and the silent devices (any lookup reached Pi-hole). The device
-  that holds `viewer-ip` is marked `:you` (`viewer`)."
+  nature) and the silent devices (any lookup reached Pi-hole). The cards,
+  and the silent devices, get what the card features add
+  (`whiterose.web.card-features`), each list the features that run on it;
+  the device that holds `viewer-ip` is marked `:you`."
   [{:keys [ds zone] :as deps} query-params viewer-ip]
-  (let [now     (time/now-whole-seconds)
-        v       (vr/view query-params zone now)
-        ctx     (view-context deps now)
-        rc      (read-context/build ds zone now (:qtype v))
-        qt      (:qt rc)
-        you     (viewer rc viewer-ip)
-        tagged  #(with-tags rc % (select-keys deps [:group-names :isolated]))
-        present #(with-presence rc % (get-in ctx [:sources :presence]))
-        pivot   (domain-devices/for-view rc v)
-        firsts  (if pivot {} (first-seen/for-view rc v))
-        all     (if pivot
-                  (-> (device-series/series rc v (:counts pivot))
-                      tagged
-                      (with-reach pivot)
-                      present)
-                  (-> (device-series/series rc v nil)
-                      tagged
-                      (#(with-lan-lookups rc % v))
-                      (with-firsts firsts)
-                      (#(with-unusual-hours rc % v))
-                      (#(with-retry-bursts rc % v))
-                      with-flags
-                      present))
-        hides   (hidden rc v pivot)
-        all     (card-order/arrange (:sort v) (with-you (with-hidden all hides) you))
-        found   (filterv #(device-series/matches-query? (:q v) %) all)
+  (let [now      (time/now-whole-seconds)
+        v        (vr/view query-params zone now)
+        ctx      (view-context deps now)
+        rc       (read-context/build ds zone now (:qtype v))
+        pivot    (domain-devices/for-view rc v)
+        features card-features/features
+        req      (card-features/request features {:rc         rc
+                                                  :v          v
+                                                  :pivot      pivot
+                                                  :tag-config (select-keys deps [:group-names :isolated])
+                                                  :presence   (get-in ctx [:sources :presence])
+                                                  :viewer-ip  viewer-ip})
+        all      (->> (device-series/series rc v (:counts pivot))
+                      (card-features/run features (if pivot :pivot :cards) req)
+                      (card-order/arrange (:sort v)))
+        found    (filterv #(device-series/matches-query? (:q v) %) all)
         ;; Silent means no lookup at all reached Pi-hole, hidden ones included.
-        active  (cond-> (map :key all)
-                  qt (concat (keys (counts/device-totals (assoc rc :qt nil) :tables (first (:base v)) (second (:base v))))))
-        silent  (if pivot
-                  []
-                  (-> (silent-devices/for-view rc v active (:pihole-ips deps))
-                      tagged
-                      (#(filterv (partial device-series/matches-query? (:q v)) %))
-                      (with-firsts firsts)
-                      present
-                      (with-you you)))
-        tagged? #(device-tags/matches? (:tags v) (:tags %))]
+        active   (cond-> (map :key all)
+                   (:qt rc) (concat (keys (counts/device-totals (assoc rc :qt nil) :tables
+                                                                (first (:base v)) (second (:base v))))))
+        silent   (if pivot
+                   []
+                   (->> (silent-devices/for-view rc v active (:pihole-ips deps))
+                        (filterv (partial device-series/matches-query? (:q v)))
+                        (card-features/run features :silent req)))
+        tagged?  #(device-tags/matches? (:tags v) (:tags %))]
     {:view   (pages/view-region v
                                 (filterv tagged? found)
                                 (assoc ctx
                                        :now       now
+                                       :features  features
                                        :peak-median (device-picks/page-median (map :minutes all))
-                                       :facets    (device-tags/facets (into found silent) (:tags v))
+                                       :facets    (device-tags/facets (into found silent) (:tags v)
+                                                                      (card-features/flag-tags features))
                                        :silent    (filterv tagged? silent)
                                        :pivot     (some-> pivot (dissoc :counts :reach :daily))
-                                       :hidden    (some-> hides (dissoc :by-device))
+                                       :hidden    (some-> (card-features/read-of req :hidden) (dissoc :by-device))
                                        :breakdown (breakdown rc v (map :key all))))
      :status (pages/status-line ctx zone)}))
 
