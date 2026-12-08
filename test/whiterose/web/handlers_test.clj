@@ -689,7 +689,7 @@
         (hints-resolve b)
         (is (str/includes? b "tag=flag%3Aunusual-hours\""))
         (is (str/includes? (body {"day" (str ld) "tag" "flag:unusual-hours"}) "Living room TV"))
-        (is (not (str/includes? b "Learning its hours")))))
+        (is (not (str/includes? b ">Learning</span>")))))
     (testing "a week and a month date their spans"
       (doseq [r ["week" "month"]]
         (is (re-find (re-pattern (str "data-unusual=\"" span "unusual [A-Z][a-z]{2} \\d+ 03:00–04:00 · 150 lookups"))
@@ -704,13 +704,13 @@
         (is (str/includes? b "Living room TV"))
         (is (not (str/includes? b "data-unusual")))
         (is (not (str/includes? b "Unusual hours")))
-        (is (not (str/includes? b "Learning its hours")))))))
+        (is (not (str/includes? b ">Learning</span>")))))))
 
 (deftest a-device-without-enough-history-is-learning
   (seed!)
   (let [b (:body ((handlers/page (deps)) {:query-params {} :csp-nonce "n"}))]
-    (is (str/includes? b (str "<span aria-describedby=\"hint-device-86-91-de-5a-d0-f5-learning\" class=\"learning\" tabindex=\"0\">Learning its hours</span>"
-                              "<span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-learning\" role=\"tooltip\">Learning when this device is usually quiet: 0 days of history so far. Hours it is busy when usually quiet are marked from 7 days on.</span>")))
+    (is (str/includes? b (str "<span aria-describedby=\"hint-device-86-91-de-5a-d0-f5-learning\" class=\"learning\" tabindex=\"0\">Learning</span>"
+                              "<span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-learning\" role=\"tooltip\">Not enough history yet to know when this device is usually quiet (0 of 7 days). Unusual hours will be marked after that.</span>")))
     (is (not (str/includes? b "data-unusual")))
     (is (not (str/includes? b "flag%3Aunusual-hours")) "no facet")))
 

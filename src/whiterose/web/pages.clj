@@ -738,11 +738,11 @@
   unusual yet. Nil once it has a baseline, or outside one (a pivot)."
   [{{:keys [state days]} :hours} id]
   (when (= :learning state)
-    (hint (hint-id id "learning") [:span.learning "Learning its hours"]
+    (hint (hint-id id "learning") [:span.learning "Learning"]
           (if (< days unusual-hours/min-days)
-            (str "Learning when this device is usually quiet: " (plural days "day")
-                 " of history so far. Hours it is busy when usually quiet are marked from "
-                 unusual-hours/min-days " days on.")
+            (str "Not enough history yet to know when this device is usually quiet ("
+                 days " of " unusual-hours/min-days
+                 " days). Unusual hours will be marked after that.")
             "Learning when this device is usually quiet: too few lookups in its last four weeks to tell."))))
 
 (defn- unusual-text
