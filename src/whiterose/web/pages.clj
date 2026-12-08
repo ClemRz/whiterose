@@ -1031,12 +1031,23 @@
        (empty-message v ctx))
      (silent-section (:silent ctx) v ctx)]))
 
-(def ^:private source-link
-  "The GitHub mark beside the wordmark, linking to the project's repository."
-  [:a.repo {:href "https://github.com/ClemRz/whiterose"}
+(def ^:private colophon
+  "The page's footer: the GitHub mark and a muted line linking to the
+  project's repository, out of the way below the view."
+  [:footer.colophon
+   [:a.repo {:href "https://github.com/ClemRz/whiterose"}
    [:svg.icon.mark {:viewBox "0 0 16 16" :aria-hidden "true" :focusable "false"}
     [:path {:d "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"}]]
-   [:span.vh "whiterose on GitHub"]])
+    [:span "whiterose on GitHub"]]])
+
+(def ^:private logo
+  "The hour rose before the wordmark: twelve two-hour petals sized like a
+  day's lookups, midnight at the top, the same drawing as `favicon.svg`."
+  [:svg.logo {:viewBox "0 0 32 32" :aria-hidden "true" :focusable "false"}
+   [:path.allowed {:d "M16 16L16.24 9A7 7 0 0 1 19.29 9.82ZM16 16L18.91 11.34A5.5 5.5 0 0 1 20.66 13.09ZM16 16L20.41 13.65A5 5 0 0 1 21 15.83ZM16 16L22 16.21A6 6 0 0 1 21.3 18.82ZM16 16L23.63 20.77A9 9 0 0 1 20.77 23.63ZM16 16L15.55 28.99A13 13 0 0 1 9.9 27.48ZM16 16L10.17 25.33A11 11 0 0 1 6.67 21.83ZM16 16L4.96 21.87A12.5 12.5 0 0 1 3.51 16.44ZM16 16L4.98 9.11A13 13 0 0 1 9.11 4.98ZM16 16L12.01 8.49A8.5 8.5 0 0 1 15.7 7.51Z"}]
+   [:path.blocked {:d "M16 16L21.63 26.6A12 12 0 0 1 16.42 27.99ZM16 16L6.01 15.65A10 10 0 0 1 7.17 11.31Z"}]
+   [:circle {:cx "16" :cy "16" :r "1.6"}]
+   [:rect.pen {:x "15.25" :y "0.5" :width "1.5" :height "4"}]])
 
 (defn- module [src nonce]
   [:script {:type "module" :src src :nonce nonce}])
@@ -1062,8 +1073,8 @@
           [:main
            [:header.top
             [:div.brand
-             [:h1 "whiterose"]
-             source-link]
+             logo
+             [:h1 "whiterose"]]
             status
             [:div.controls.needs-js
              [:div.seg {:role "group" :aria-label "Y scale"}
@@ -1073,7 +1084,8 @@
                    "Fetch new lookups from Pi-hole now, without waiting for the next run")]
             ;; The live view's countdown to its next refresh (navigate.js shows it).
             [:div#refresh.refresh.needs-js {:aria-hidden "true" :hidden true}]]
-           view-hiccup]
+           view-hiccup
+           colophon]
           [:div#tip {:role "tooltip"}]]])))
 
 (defn fragment

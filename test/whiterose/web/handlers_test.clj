@@ -61,8 +61,10 @@
     (is (str/includes? body "<wr-chart"))
     (is (str/includes? body "nonce=\"n0nce\""))
     (is (str/includes? body "data-on:wr-navigate"))
-    (is (re-find #"<a class=\"repo\" href=\"https://github.com/ClemRz/whiterose\"[^>]*><svg [^>]*>.*?</svg><span class=\"vh\">whiterose on GitHub</span></a>" body)
-        "the header links to the repository, with an accessible name")))
+    (is (re-find #"<footer class=\"colophon\"><a class=\"repo\" href=\"https://github.com/ClemRz/whiterose\"[^>]*><svg [^>]*>.*?</svg><span>whiterose on GitHub</span></a></footer>" body)
+        "the footer links to the repository, with its name in plain sight")
+    (is (not (re-find #"(?s)<header class=\"top\">.*?class=\"repo\".*?</header>" body))
+        "the header no longer carries the repository link")))
 
 (deftest the-header-shows-whether-each-source-was-reached
   (seed!)
