@@ -16,6 +16,7 @@
             [whiterose.period :as period]
             [whiterose.presence :as presence]
             [whiterose.query-types :as query-types]
+            [whiterose.read-context :as read-context]
             [whiterose.retry-bursts :as retry-bursts]
             [whiterose.silent-devices :as silent-devices]
             [whiterose.source-status :as source-status]
@@ -26,7 +27,6 @@
             [whiterose.store.ingest-state :as ingest-state]
             [whiterose.store.leases :as leases]
             [whiterose.store.lookups :as lookups]
-            [whiterose.store.merges :as merges]
             [whiterose.time :as time]
             [whiterose.unusual-hours :as unusual-hours]
             [whiterose.view-range :as vr]
@@ -67,23 +67,24 @@
   and since when the raw log is complete (older lookups were pruned). The
   window's whole days list their domains from the daily counts, kept
   forever; only the hours around them come from the raw log, so `:lost?`
-  when some of those are older than it. A merged device's MACs are one
-  device (`intervals`). Under query-type filter `qt`, the domains and first
-  sightings leave out PTR lookups, and `:untyped?` when the window has days
-  before they are told apart (left out); home-network lookups are PTR
-  lookups and are listed whatever the filter."
-  [ds zone {:keys [open from to sel]} view-keys records intervals qt]
+  when some of those are older than it. Read in read context `rc`
+  (`whiterose.read-context`): a merged device's MACs are one device. Under
+  its query-type filter, the domains and first sightings leave out PTR
+  lookups, and `:untyped?` when the window has days before they are told
+  apart (left out); home-network lookups are PTR lookups and are listed
+  whatever the filter."
+  [{:keys [ds zone qt] :as rc} {:keys [open from to sel]} view-keys]
   (when open
     (let [[f t]    (or sel [from to])
-          es       (labeled-edges ds f t view-keys intervals)
+          es       (labeled-edges rc f t view-keys)
           split    (period/split-days zone f t)
           log-from (lookups/oldest-at ds)
           since    (:since-day qt)]
       {:key          open
        :from         f
        :to           t
-       :domains      (counts/domain-counts ds open split domain-list-limit intervals qt)
-       :firsts       (first-seen/for-device ds zone open f t records intervals qt)
+       :domains      (counts/domain-counts rc open split domain-list-limit)
+       :firsts       (first-seen/for-device rc open f t)
        :looked-up    (filterv #(= open (:from %)) es)
        :looked-up-by (filterv #(= open (:to %)) es)
        :log-from     log-from
@@ -95,7 +96,7 @@
 (defn- with-tags
   "`devices` with their `:tags`: a merged device's are the newest of the
   MACs it is `now` (`whiterose.device-merges/current-macs`)."
-  [ds devices tag-config intervals now]
+  [{:keys [ds intervals now]} devices tag-config]
   (let [macs  (into {} (keep (fn [{:keys [mac]}] (when mac [mac (device-merges/current-macs intervals mac now)])))
                     devices)
         attrs (device-attrs/current ds (vec (into #{} cat (vals macs))))]
@@ -109,8 +110,8 @@
   "`whiterose.lan-lookups/edges` in [from, to), each with `:from-name` and
   `:to-name`, named as the cards of the view's devices (`view-keys`) are, so
   shared nicknames carry the same short MAC."
-  [ds from to view-keys intervals]
-  (let [es     (lan-lookups/edges ds from to intervals)
+  [{:keys [ds] :as rc} from to view-keys]
+  (let [es     (lan-lookups/edges rc from to)
         keys   (into (set view-keys) (comp (mapcat (juxt :from :to)) (remove nil?)) es)
         labels (device-series/device-labels keys (devices/labels ds (filterv mac/normalize keys) nil))
         label  #(:name (get labels %))]
@@ -121,8 +122,8 @@
 (defn- with-lan-lookups
   "`devices` with `:looked-up` (home devices each one looked up in the window)
   and `:looked-up-by`."
-  [ds devices {:keys [from to]} intervals]
-  (let [es     (labeled-edges ds from to (map :key devices) intervals)
+  [rc devices {:keys [from to]}]
+  (let [es     (labeled-edges rc from to (map :key devices))
         out    (group-by :from es)
         in     (group-by :to es)]
     (mapv #(assoc % :looked-up (get out (:key %) []) :looked-up-by (get in (:key %) [])) devices)))
@@ -140,7 +141,7 @@
   "`devices` with `:presence`, whether each is online now
   (`whiterose.presence/state`); nil for a card that is not a device's MAC. A
   merged device was last seen when the latest of the MACs it is `now` was."
-  [ds devices ctx intervals now]
+  [{:keys [ds intervals now]} devices ctx]
   (let [macs (into {} (keep (fn [{:keys [mac]}] (when mac [mac (device-merges/current-macs intervals mac now)])))
                    devices)
         seen (leases/last-seen ds (vec (into #{} cat (vals macs))))]
@@ -152,8 +153,8 @@
   "`devices` with `:hours`, the baseline of their usual hours, and
   `:unusual`, the window's spans at hours each one is usually quiet
   (`whiterose.unusual-hours`)."
-  [ds zone devices v fetched-from intervals qt]
-  (let [by-device (unusual-hours/for-view ds zone v (mapv :key devices) fetched-from intervals qt)]
+  [rc devices v]
+  (let [by-device (unusual-hours/for-view rc v (mapv :key devices))]
     (mapv (fn [{:keys [key] :as d}]
             (let [{:keys [baseline spans]} (get by-device key)]
               (assoc d :hours baseline :unusual spans)))
@@ -162,8 +163,8 @@
 (defn- with-retry-bursts
   "`devices` with `:retries`, the window's bursts of asking again
   (`whiterose.retry-bursts`)."
-  [ds devices v intervals qt]
-  (let [by-device (retry-bursts/for-view ds v (mapv :key devices) intervals qt)]
+  [rc devices v]
+  (let [by-device (retry-bursts/for-view rc v (mapv :key devices))]
     (mapv #(assoc % :retries (get by-device (:key %) [])) devices)))
 
 (defn- with-flags
@@ -183,7 +184,7 @@
   merges in force `now`. Nil when no open lease answers for `ip` (a request
   from loopback, through a proxy, or from an address the last runs did not
   see)."
-  [ds intervals ip now]
+  [{:keys [ds intervals now]} ip]
   (when-let [m (some->> ip (leases/open-lease ds) :mac)]
     {:key (device-merges/device-at intervals m now) :ip ip}))
 
@@ -198,10 +199,10 @@
   {:by-device {device n} :lookups n :since}, the PTR lookups of each
   device (of the pivot's target, under one) and in all, and since when PTR
   lookups are told apart."
-  [ds {:keys [from to]} qt pivot intervals]
+  [{:keys [qt] :as rc} {:keys [from to]} pivot]
   (when qt
-    (let [h  (query-types/hidden-filter qt)
-          by (counts/device-totals ds (if pivot (:target pivot) :tables) from to intervals h)]
+    (let [by (counts/device-totals (update rc :qt query-types/hidden-filter)
+                                   (if pivot (:target pivot) :tables) from to)]
       {:by-device by
        :lookups   (reduce + 0 (vals by))
        :since     (:since qt)})))
@@ -218,48 +219,46 @@
   `?company=`) lists only the devices that reach its target, their traces
   counting its lookups only, with no home-network lookups, first sightings,
   unusual hours, retry bursts or silent devices: those are about all of a device's
-  lookups. The merges in force are read once, here: every read below takes
-  them, so a merged device's MACs are one card throughout. So is the
-  query-type filter (`?qtype=-PTR`, `whiterose.query-types`): every count
-  below leaves out what it hides, except the home-network lookups (PTR
-  lookups by nature) and the silent devices (any lookup reached Pi-hole).
-  The device that holds `viewer-ip` is marked `:you` (`viewer`)."
+  lookups. The read context (`whiterose.read-context`) is built once,
+  here: every read below takes it, so the merges in force make a merged
+  device's MACs one card throughout, and the query-type filter
+  (`?qtype=-PTR`, `whiterose.query-types`) leaves out what it hides from
+  every count below, except the home-network lookups (PTR lookups by
+  nature) and the silent devices (any lookup reached Pi-hole). The device
+  that holds `viewer-ip` is marked `:you` (`viewer`)."
   [{:keys [ds zone] :as deps} query-params viewer-ip]
   (let [now     (time/now-whole-seconds)
         v       (vr/view query-params zone now)
         ctx     (view-context deps now)
-        records {:lookups-from (get-in ctx [:coverage :fetched-from])
-                 :devices-from (devices/records-from ds)}
-        merged  (merges/intervals ds zone)
-        qt      (query-types/lookup-filter zone (:qtype v)
-                                           (query-types/counted-from zone (ingest-state/get-number ds :ptr-counted-from)))
-        you     (viewer ds merged viewer-ip now)
-        tagged  #(with-tags ds % (select-keys deps [:group-names :isolated]) merged now)
-        present #(with-presence ds % (get-in ctx [:sources :presence]) merged now)
-        pivot   (domain-devices/for-view ds zone v records merged qt)
-        firsts  (if pivot {} (first-seen/for-view ds zone v records merged qt))
+        rc      (read-context/build ds zone now (:qtype v))
+        qt      (:qt rc)
+        you     (viewer rc viewer-ip)
+        tagged  #(with-tags rc % (select-keys deps [:group-names :isolated]))
+        present #(with-presence rc % (get-in ctx [:sources :presence]))
+        pivot   (domain-devices/for-view rc v)
+        firsts  (if pivot {} (first-seen/for-view rc v))
         all     (if pivot
-                  (-> (device-series/series ds v merged (:counts pivot))
+                  (-> (device-series/series rc v (:counts pivot))
                       tagged
                       (with-reach pivot)
                       present)
-                  (-> (device-series/series ds v merged nil qt)
+                  (-> (device-series/series rc v nil)
                       tagged
-                      (#(with-lan-lookups ds % v merged))
+                      (#(with-lan-lookups rc % v))
                       (with-firsts firsts)
-                      (#(with-unusual-hours ds zone % v (get-in ctx [:coverage :fetched-from]) merged qt))
-                      (#(with-retry-bursts ds % v merged qt))
+                      (#(with-unusual-hours rc % v))
+                      (#(with-retry-bursts rc % v))
                       with-flags
                       present))
-        hides   (hidden ds v qt pivot merged)
+        hides   (hidden rc v pivot)
         all     (card-order/arrange (:sort v) (with-you (with-hidden all hides) you))
         found   (filterv #(device-series/matches-query? (:q v) %) all)
         ;; Silent means no lookup at all reached Pi-hole, hidden ones included.
         active  (cond-> (map :key all)
-                  qt (concat (keys (counts/device-totals ds :tables (first (:base v)) (second (:base v)) merged))))
+                  qt (concat (keys (counts/device-totals (assoc rc :qt nil) :tables (first (:base v)) (second (:base v))))))
         silent  (if pivot
                   []
-                  (-> (silent-devices/for-view ds v active (:pihole-ips deps) merged)
+                  (-> (silent-devices/for-view rc v active (:pihole-ips deps))
                       tagged
                       (#(filterv (partial device-series/matches-query? (:q v)) %))
                       (with-firsts firsts)
@@ -275,7 +274,7 @@
                                        :silent    (filterv tagged? silent)
                                        :pivot     (some-> pivot (dissoc :counts :reach :daily))
                                        :hidden    (some-> hides (dissoc :by-device))
-                                       :breakdown (breakdown ds zone v (map :key all) records merged qt)))
+                                       :breakdown (breakdown rc v (map :key all))))
      :status (pages/status-line ctx zone)}))
 
 (defn page

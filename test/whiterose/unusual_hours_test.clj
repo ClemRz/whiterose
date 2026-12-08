@@ -1,7 +1,7 @@
 (ns whiterose.unusual-hours-test
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [next.jdbc :as jdbc]
-            [whiterose.test-db :refer [*ds* with-db]]
+            [whiterose.test-db :refer [*ds* rc with-db]]
             [whiterose.unusual-hours :as unusual])
   (:import (java.time Instant LocalDate ZoneId)))
 
@@ -171,7 +171,7 @@
     (put-hours! tv [[(hour-of "2026-12-02T03:00:00Z") 250] [(hour-of "2026-12-02T20:00:00Z") 400]])
     (put-hours! fresh [[(hour-of "2026-11-30T03:00:00Z") 50] [(hour-of "2026-12-02T03:00:00Z") 250]])
     (let [v      {:from dec2 :to (+ dec2 86400) :base [dec2 (+ dec2 86400)]}
-          result (unusual/for-view *ds* utc v [tv fresh] (epoch "2026-11-01T00:00:00Z"))]
+          result (unusual/for-view (rc :zone utc :records {:lookups-from (epoch "2026-11-01T00:00:00Z")}) v [tv fresh])]
       (is (= {:state :learning :days 1} (get-in result [fresh :baseline]))
           "one whole day of its own: its first, partial day is left out")
       (is (= [] (get-in result [fresh :spans])))
@@ -181,9 +181,8 @@
              (get-in result [tv :spans]))
           "the window's own evening is never learned from, and stays usual")
       (testing "a zoom keeps the baseline, and marks only the hours it overlaps"
-        (let [zoom (unusual/for-view *ds* utc (assoc v :from (+ dec2 (* 10 3600)) :to (+ dec2 (* 22 3600)))
-                                     [tv] (epoch "2026-11-01T00:00:00Z"))]
+        (let [zoom (unusual/for-view (rc :zone utc :records {:lookups-from (epoch "2026-11-01T00:00:00Z")}) (assoc v :from (+ dec2 (* 10 3600)) :to (+ dec2 (* 22 3600))) [tv])]
           (is (= (get-in result [tv :baseline]) (get-in zoom [tv :baseline])))
           (is (= [] (get-in zoom [tv :spans])))))
       (testing "without records, every device is learning"
-        (is (= {:state :learning :days 0} (get-in (unusual/for-view *ds* utc v [tv] nil) [tv :baseline])))))))
+        (is (= {:state :learning :days 0} (get-in (unusual/for-view (rc :zone utc :records {:lookups-from nil}) v [tv]) [tv :baseline])))))))

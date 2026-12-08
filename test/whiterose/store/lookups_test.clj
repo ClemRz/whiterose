@@ -4,7 +4,7 @@
             [next.jdbc.result-set :as rs]
             [whiterose.store.counts :as counts]
             [whiterose.store.lookups :as lookups]
-            [whiterose.test-db :refer [*ds* with-db]])
+            [whiterose.test-db :refer [*ds* rc with-db]])
   (:import (java.time ZoneId)))
 
 (use-fixtures :each with-db)
@@ -31,7 +31,7 @@
     (is (= #{{:name "a.example" :allowed 2 :blocked 0} {:name "ads.example" :allowed 0 :blocked 1}}
            (set (q "SELECT d.name, c.allowed, c.blocked FROM daily_domain_count c
                     JOIN domain d ON d.id = c.domain_id WHERE c.day = '1970-01-01'"))))
-    (is (= {dev #{"192.168.68.102"}} (lookups/devices-ips *ds* 0 1000)))))
+    (is (= {dev #{"192.168.68.102"}} (lookups/devices-ips (rc) 0 1000)))))
 
 (deftest prune-keeps-the-counts
   (lookups/insert! *ds* zone [(lookup 1 100.0 "a.example" :allowed) (lookup 2 90000.0 "b.example" :allowed)])

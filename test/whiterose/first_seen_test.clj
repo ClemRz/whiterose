@@ -5,7 +5,7 @@
             [whiterose.store.domain-companies :as domain-companies]
             [whiterose.store.lookups :as lookups]
             [whiterose.store.trackerdb :as trackerdb]
-            [whiterose.test-db :refer [*ds* with-db]])
+            [whiterose.test-db :refer [*ds* rc with-db]])
   (:import (java.time LocalDate ZoneId)))
 
 (use-fixtures :each with-db)
@@ -101,33 +101,33 @@
   (look! phone (+ dec2 (* 11 h)) "fresh.example")
   (look! tv (+ dec2 (* 3 h)) "old.example")             ; new for the TV, not the phone
   (testing "the day"
-    (let [d (fs/for-device *ds* zone phone dec2 dec3 records)]
+    (let [d (fs/for-device (rc :zone zone :records records) phone dec2 dec3)]
       (is (= [{:domain "morning.example" :company nil :at (double (+ dec2 (* 2 h))) :exact? true :verdict :blocked}
               {:domain "fresh.example" :company nil :at (double (+ dec2 (* 10 h))) :exact? true :verdict :allowed}]
              (:domains d)))
       (is (not (:records-began? d))))
-    (is (= {phone {:domains 2} tv {:domains 1}} (:counts (fs/for-view *ds* zone {:from dec2 :to dec3} records)))))
+    (is (= {phone {:domains 2} tv {:domains 1}} (:counts (fs/for-view (rc :zone zone :records records) {:from dec2 :to dec3})))))
   (testing "a window starting inside the day leaves out what was first seen before it"
     (is (= ["fresh.example"]
-           (map :domain (:domains (fs/for-device *ds* zone phone (+ dec2 (* 5 h)) (+ dec2 (* 30 h)) records))))))
+           (map :domain (:domains (fs/for-device (rc :zone zone :records records) phone (+ dec2 (* 5 h)) (+ dec2 (* 30 h))))))))
   (testing "a window ending before the first lookup"
     (is (= ["morning.example"]
-           (map :domain (:domains (fs/for-device *ds* zone phone dec2 (+ dec2 (* 5 h)) records))))))
+           (map :domain (:domains (fs/for-device (rc :zone zone :records records) phone dec2 (+ dec2 (* 5 h))))))))
   (testing "the records' first day marks nothing, and says why"
-    (let [d (fs/for-device *ds* zone phone dec1 dec2 records)]
+    (let [d (fs/for-device (rc :zone zone :records records) phone dec1 dec2)]
       (is (= [] (:domains d)))
       (is (:records-began? d))))
   (testing "once the raw log is pruned, the first day still counts"
     (lookups/prune! *ds* dec3)
     (is (= [{:domain "morning.example" :company nil :at (double dec2) :exact? false :verdict :partly-blocked}
             {:domain "fresh.example" :company nil :at (double dec2) :exact? false :verdict :allowed}]
-           (->> (:domains (fs/for-device *ds* zone phone dec2 dec3 records)) (sort-by :domain) reverse vec)))))
+           (->> (:domains (fs/for-device (rc :zone zone :records records) phone dec2 dec3)) (sort-by :domain) reverse vec)))))
 
 (deftest a-backfill-moves-the-first-sighting-earlier
   (look! phone (+ dec2 (* 2 h)) "late.example")
-  (is (= ["late.example"] (map :domain (:domains (fs/for-device *ds* zone phone dec2 dec3 records)))))
+  (is (= ["late.example"] (map :domain (:domains (fs/for-device (rc :zone zone :records records) phone dec2 dec3)))))
   (look! phone (+ dec1 (* 2 h)) "late.example")
-  (is (= [] (:domains (fs/for-device *ds* zone phone dec2 dec3 records)))))
+  (is (= [] (:domains (fs/for-device (rc :zone zone :records records) phone dec2 dec3)))))
 
 (deftest companies-first-reached-in-the-window
   (look! phone (+ dec1 h) "stats.google-analytics.com")
@@ -137,21 +137,21 @@
   (look! phone (+ dec2 (* 3 h)) "facebook.net")
   (look! phone (+ dec2 (* 4 h)) "cdnhost.example")      ; listed, no company
   (domain-companies/refresh! *ds*)
-  (let [d (fs/for-device *ds* zone phone dec2 dec3 records)]
+  (let [d (fs/for-device (rc :zone zone :records records) phone dec2 dec3)]
     (is (= [{:company "meta" :name "Meta" :domain "connect.facebook.net" :at (double (+ dec2 (* 2 h))) :exact? true
              :verdict :blocked}]
            (:companies d)))
     (is (= {"ad.doubleclick.net" "google" "connect.facebook.net" "meta" "facebook.net" "meta" "cdnhost.example" nil}
            (into {} (map (juxt :domain :company)) (:domains d)))))
-  (is (= {phone {:domains 4 :companies 1}} (:counts (fs/for-view *ds* zone {:from dec2 :to dec3} records)))))
+  (is (= {phone {:domains 4 :companies 1}} (:counts (fs/for-view (rc :zone zone :records records) {:from dec2 :to dec3})))))
 
 (deftest devices-first-seen-in-the-window
   (devices/seen! *ds* {:mac phone :vendor nil :at (+ dec1 60)})
   (devices/seen! *ds* {:mac tv :vendor nil :at (+ dec2 (* 5 h))})
   (let [records {:lookups-from dec1 :devices-from (devices/records-from *ds*)}]
     (is (= (+ dec1 60.0) (:devices-from records)))
-    (is (= {tv (+ dec2 (* 5.0 h))} (:devices (fs/for-view *ds* zone {:from dec2 :to dec3} records))))
-    (is (= {} (:devices (fs/for-view *ds* zone {:from dec1 :to dec2} records)))
+    (is (= {tv (+ dec2 (* 5.0 h))} (:devices (fs/for-view (rc :zone zone :records records) {:from dec2 :to dec3}))))
+    (is (= {} (:devices (fs/for-view (rc :zone zone :records records) {:from dec1 :to dec2})))
         "the devices seen first are there since records began")
-    (is (= (+ dec2 (* 5.0 h)) (:device (fs/for-device *ds* zone tv dec2 dec3 records))))
-    (is (nil? (:device (fs/for-device *ds* zone phone dec2 dec3 records))))))
+    (is (= (+ dec2 (* 5.0 h)) (:device (fs/for-device (rc :zone zone :records records) tv dec2 dec3))))
+    (is (nil? (:device (fs/for-device (rc :zone zone :records records) phone dec2 dec3))))))

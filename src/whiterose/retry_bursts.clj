@@ -76,17 +76,17 @@
 (defn for-view
   "{device [burst ...]} for the cards `devices` of view `v`: the bursts in
   its window, read from the retries by minute; devices with none are left
-  out. A merged device's MACs are one device (`intervals`). Under a
-  query-type filter `qt` (`whiterose.query-types`), the retries and lookups
-  are the ones it counts."
-  ([ds v devices] (for-view ds v devices [] nil))
-  ([ds {:keys [from to]} devices intervals qt]
-   (let [wanted (set devices)]
-     (->> (retries/retry-minutes ds (quot (long from) 60) (long (Math/ceil (/ to 60.0))) intervals qt)
-          (keep (fn [[d minutes]]
-                  (when (wanted d)
-                    (when-let [bs (seq (bursts minutes))] [d (vec bs)]))))
-          (into {})))))
+  out. A merged device's MACs are one device (the read context `rc`,
+  `whiterose.read-context`). Under its query-type filter (`:qt`,
+  `whiterose.query-types`), the retries and lookups are the ones it
+  counts."
+  [rc {:keys [from to]} devices]
+  (let [wanted (set devices)]
+    (->> (retries/retry-minutes rc (quot (long from) 60) (long (Math/ceil (/ to 60.0))))
+         (keep (fn [[d minutes]]
+                 (when (wanted d)
+                   (when-let [bs (seq (bursts minutes))] [d (vec bs)]))))
+         (into {}))))
 
 (s/def ::minute (s/tuple int? nat-int? nat-int?))
 (s/def ::from int?)

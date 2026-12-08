@@ -46,37 +46,36 @@
   `:to` is the device that held `:ip` at the first lookup: from whiterose's
   IP history, else (`:approximate? true`) the device whose own lookups came
   from that IP closest in time, or whose IP history is closest in time,
-  within a day; nil when unknown. Devices are as merged (`intervals`,
-  `whiterose.device-merges`): a device looking up another of its own MACs'
-  addresses is left out."
-  ([ds from to] (edges ds from to []))
-  ([ds from to intervals]
-   (let [as-of (fn [d at] (device-merges/device-at intervals d at))
-         owner (memoize (fn [ip minute]
-                          (let [at (* 60 minute)]
-                            (if-let [m (leases/owner-at ds ip at)]
-                              {:to (as-of m at)}
-                              (when-let [d (or (lookups/device-near ds ip at 86400)
-                                               (leases/nearest-owner ds ip at 86400))]
-                                {:to (as-of d at) :approximate? true})))))]
-     (->> (lookups/reverse-lookups ds from to intervals)
-          (keep (fn [{:keys [device client_ip at domain]}]
-                  (when-let [ip (ptr->ip domain)]
-                    (when (and (private-ip? ip) (not= ip client_ip))   ; not its own address
-                      (let [held-by (owner ip (quot (long at) 60))]
-                        (when-not (= (:to held-by) device)
-                          (merge {:from device :ip ip :to nil :at at} held-by)))))))
-          (group-by (juxt :from :ip))
-          (map (fn [[[from ip] ls]]
-                 {:from  from
-                  :ip    ip
-                  :to    (:to (first ls))
-                  :approximate? (boolean (:approximate? (first ls)))
-                  :count (count ls)
-                  :first (:at (first ls))
-                  :last  (:at (last ls))}))
-          (sort-by (juxt (comp - :count) :from :ip))
-          vec))))
+  within a day; nil when unknown. Devices are as merged (the read context
+  `rc`'s `:intervals`, `whiterose.read-context`): a device looking up
+  another of its own MACs' addresses is left out."
+  [{:keys [ds intervals] :as rc} from to]
+  (let [as-of (fn [d at] (device-merges/device-at intervals d at))
+        owner (memoize (fn [ip minute]
+                         (let [at (* 60 minute)]
+                           (if-let [m (leases/owner-at ds ip at)]
+                             {:to (as-of m at)}
+                             (when-let [d (or (lookups/device-near ds ip at 86400)
+                                              (leases/nearest-owner ds ip at 86400))]
+                               {:to (as-of d at) :approximate? true})))))]
+    (->> (lookups/reverse-lookups rc from to)
+         (keep (fn [{:keys [device client_ip at domain]}]
+                 (when-let [ip (ptr->ip domain)]
+                   (when (and (private-ip? ip) (not= ip client_ip))   ; not its own address
+                     (let [held-by (owner ip (quot (long at) 60))]
+                       (when-not (= (:to held-by) device)
+                         (merge {:from device :ip ip :to nil :at at} held-by)))))))
+         (group-by (juxt :from :ip))
+         (map (fn [[[from ip] ls]]
+                {:from  from
+                 :ip    ip
+                 :to    (:to (first ls))
+                 :approximate? (boolean (:approximate? (first ls)))
+                 :count (count ls)
+                 :first (:at (first ls))
+                 :last  (:at (last ls))}))
+         (sort-by (juxt (comp - :count) :from :ip))
+         vec)))
 
 (s/fdef reverse-lookup?
   :args (s/cat :domain string?)

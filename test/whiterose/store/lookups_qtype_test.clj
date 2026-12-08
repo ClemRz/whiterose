@@ -9,7 +9,7 @@
             [whiterose.store.lookups :as lookups]
             [whiterose.store.merges :as merges]
             [whiterose.store.target :as target]
-            [whiterose.test-db :refer [*ds* with-db]])
+            [whiterose.test-db :refer [*ds* rc with-db]])
   (:import (java.time ZoneId)))
 
 (use-fixtures :each with-db)
@@ -87,88 +87,88 @@
   (seed!)
   (testing "minute bars"
     (is (= [{:device dev :bar 1 :allowed 1 :blocked 0 :other 0}]
-           (counts/bar-counts *ds* :tables {:from 0 :to 600 :bucket 60} [] names))
+           (counts/bar-counts (rc :qt names) :tables {:from 0 :to 600 :bucket 60}))
         "minute 2 and the PTR-only device are left out, not drawn as zero")
     (is (= #{{:device dev :bar 1 :allowed 2 :blocked 1 :other 0} {:device dev :bar 2 :allowed 1 :blocked 0 :other 0}
              {:device other-dev :bar 1 :allowed 1 :blocked 0 :other 0}}
-           (set (counts/bar-counts *ds* :tables {:from 0 :to 600 :bucket 60} [])))
+           (set (counts/bar-counts (rc) :tables {:from 0 :to 600 :bucket 60})))
         "without a filter, as before"))
   (testing "hourly and daily bars"
     (is (= #{{:device dev :bar 0 :allowed 1 :blocked 0 :other 0} {:device dev :bar 1 :allowed 1 :blocked 0 :other 0}}
-           (set (counts/bar-counts *ds* :tables {:from 0 :to 86400 :bucket 3600} [] names))))
+           (set (counts/bar-counts (rc :qt names) :tables {:from 0 :to 86400 :bucket 3600}))))
     (is (= [{:device dev :bar 0 :allowed 2 :blocked 0 :other 0}]
-           (counts/bar-counts *ds* :tables {:from 0 :to 172800 :bucket 86400 :edges [0 86400 172800]} [] names))))
+           (counts/bar-counts (rc :qt names) :tables {:from 0 :to 172800 :bucket 86400 :edges [0 86400 172800]}))))
   (testing "totals, and what the filter hides"
-    (is (= {dev 2} (counts/device-totals *ds* :tables 0 172800 [] names)))
-    (is (= {dev 1} (counts/device-totals *ds* :tables 0 600 [] names)) "from minutes")
-    (is (= {dev 4 other-dev 1} (counts/device-totals *ds* :tables 0 172800 [] ptr-only)))
-    (is (= {dev 6 other-dev 1} (counts/device-totals *ds* :tables 0 172800)))))
+    (is (= {dev 2} (counts/device-totals (rc :qt names) :tables 0 172800)))
+    (is (= {dev 1} (counts/device-totals (rc :qt names) :tables 0 600)) "from minutes")
+    (is (= {dev 4 other-dev 1} (counts/device-totals (rc :qt ptr-only) :tables 0 172800)))
+    (is (= {dev 6 other-dev 1} (counts/device-totals (rc) :tables 0 172800)))))
 
 (deftest names-only-starts-when-ptr-lookups-are-told-apart
   (seed!)
   (let [late (query-types/lookup-filter zone :names 3600)]
     (is (= [{:device dev :bar 1 :allowed 1 :blocked 0 :other 0}]
-           (counts/bar-counts *ds* :tables {:from 0 :to 7200 :bucket 3600} [] late))
+           (counts/bar-counts (rc :qt late) :tables {:from 0 :to 7200 :bucket 3600}))
         "the hour before is not counted, rather than counted with its PTR lookups")
-    (is (= {dev 1} (counts/device-totals *ds* :tables 0 7200 [] late)))
-    (is (= {dev [[1 1]]} (counts/hour-totals *ds* [dev] 0 10 1 [] late)))
-    (is (= [] (counts/minute-histogram *ds* :tables 0 600 [] late)))))
+    (is (= {dev 1} (counts/device-totals (rc :qt late) :tables 0 7200)))
+    (is (= {dev [[1 1]]} (counts/hour-totals (rc :qt late) [dev] 0 10 1)))
+    (is (= [] (counts/minute-histogram (rc :qt late) :tables 0 600)))))
 
 (deftest names-only-histograms-and-hours
   (seed!)
   (is (= #{{:device dev :n 1 :minutes 2 :first_minute 1}}
-         (set (counts/minute-histogram *ds* :tables 0 7200 [] names)))
+         (set (counts/minute-histogram (rc :qt names) :tables 0 7200)))
       "minute 1 has one name left, minute 2 none; hour 1 one")
-  (is (= {dev [[0 1] [1 1]]} (counts/hour-totals *ds* [dev other-dev] 0 10 1 [] names))
+  (is (= {dev [[0 1] [1 1]]} (counts/hour-totals (rc :qt names) [dev other-dev] 0 10 1))
       "the PTR-only device has no hour left")
-  (is (= {dev [[0 4] [1 1]] other-dev [[0 1]]} (counts/hour-totals *ds* [dev other-dev] 0 10 1))))
+  (is (= {dev [[0 4] [1 1]] other-dev [[0 1]]} (counts/hour-totals (rc) [dev other-dev] 0 10 1))))
 
 (deftest names-only-applies-to-merged-devices
   (seed!)
   (jdbc/execute! *ds* ["INSERT INTO device (mac, first_seen, last_seen) VALUES (?, 0, 0), (?, 0, 0)" dev other-dev])
   (merges/record! *ds* {:mac other-dev :into dev :from 0.0 :now 1.0})
   (let [merged (merges/intervals *ds* zone)]
-    (is (= {dev 2} (counts/device-totals *ds* :tables 0 172800 merged names)))
-    (is (= {dev 5} (counts/device-totals *ds* :tables 0 172800 merged ptr-only)))
+    (is (= {dev 2} (counts/device-totals (rc :intervals merged :qt names) :tables 0 172800)))
+    (is (= {dev 5} (counts/device-totals (rc :intervals merged :qt ptr-only) :tables 0 172800)))
     (is (= #{{:device dev :n 1 :minutes 2 :first_minute 1}}
-           (set (counts/minute-histogram *ds* :tables 0 7200 merged names))))
-    (is (= {dev [[0 1] [1 1]]} (counts/hour-totals *ds* [dev] 0 10 1 merged names)))))
+           (set (counts/minute-histogram (rc :intervals merged :qt names) :tables 0 7200))))
+    (is (= {dev [[0 1] [1 1]]} (counts/hour-totals (rc :intervals merged :qt names) [dev] 0 10 1)))))
 
 (deftest names-only-domain-lists
   (seed!)
   (let [split {:days ["1970-01-01"] :spans [[86400 90000]]}]
     (is (= {:allowed {:domains [{:domain "a.example" :count 2}] :count 1 :requests 2}
             :blocked {:domains [] :count 0 :requests 0}}
-           (counts/domain-counts *ds* dev split 10 [] names))
+           (counts/domain-counts (rc :qt names) dev split 10))
         "from the daily counts and the raw log alike")
-    (is (= 2 (get-in (counts/domain-counts *ds* dev split 10) [:allowed :count])) "without a filter, they are listed"))
+    (is (= 2 (get-in (counts/domain-counts (rc) dev split 10) [:allowed :count])) "without a filter, they are listed"))
   (testing "days before PTR lookups are told apart are left out"
-    (is (= 0 (get-in (counts/domain-counts *ds* dev {:days ["1970-01-01"] :spans []} 10 []
-                                            (query-types/lookup-filter zone :names 86400))
+    (is (= 0 (get-in (counts/domain-counts (rc :qt (query-types/lookup-filter zone :names 86400))
+                                            dev {:days ["1970-01-01"] :spans []} 10)
                      [:allowed :count])))))
 
 (deftest names-only-first-sightings
   (seed!)
   (let [opts {:day-from "1970-01-01" :day-to "1970-01-02" :since 0}]
-    (is (= #{rev "a.example"} (set (map :domain (counts/first-domains *ds* opts)))))
+    (is (= #{rev "a.example"} (set (map :domain (counts/first-domains (rc) opts)))))
     (is (= [{:device dev :domain "a.example" :first_at 60.0 :day_allowed 2 :day_blocked 0}]
            (map #(select-keys % [:device :domain :first_at :day_allowed :day_blocked])
-                (counts/first-domains *ds* opts [] names)))
+                (counts/first-domains (rc :qt names) opts)))
         "a domain of PTR lookups only is no first sighting")
-    (is (= [] (counts/first-domains *ds* opts [] (query-types/lookup-filter zone :names 172800)))
+    (is (= [] (counts/first-domains (rc :qt (query-types/lookup-filter zone :names 172800)) opts))
         "no day of the window is told apart")))
 
 (deftest names-only-pivots-read-the-query-type-of-each-lookup
   (seed!)
   (let [t {:domain rev}]
-    (is (= {} (counts/device-totals *ds* t 0 172800 [] names)))
-    (is (= {dev 4 other-dev 1} (counts/device-totals *ds* t 0 172800 [] ptr-only)))
-    (is (= [] (counts/bar-counts *ds* t {:from 0 :to 600 :bucket 60} [] names)))
-    (is (= [] (counts/minute-histogram *ds* t 0 600 [] names)))
-    (is (= {} (target/day-totals *ds* t ["1970-01-01"] [] names)))
-    (is (= {} (target/day-span *ds* t [dev] [] names)))
-    (is (= {} (target/seen-at *ds* t :first [[dev 0 172800]] [] names))))
+    (is (= {} (counts/device-totals (rc :qt names) t 0 172800)))
+    (is (= {dev 4 other-dev 1} (counts/device-totals (rc :qt ptr-only) t 0 172800)))
+    (is (= [] (counts/bar-counts (rc :qt names) t {:from 0 :to 600 :bucket 60})))
+    (is (= [] (counts/minute-histogram (rc :qt names) t 0 600)))
+    (is (= {} (target/day-totals (rc :qt names) t ["1970-01-01"])))
+    (is (= {} (target/day-span (rc :qt names) t [dev])))
+    (is (= {} (target/seen-at (rc :qt names) t :first [[dev 0 172800]]))))
   (let [t {:domain "a.example"}]
-    (is (= {dev 2} (target/day-totals *ds* t ["1970-01-01"] [] names)))
-    (is (= {dev {:first-day "1970-01-01" :last-day "1970-01-01"}} (target/day-span *ds* t [dev] [] names)))
-    (is (= {dev 60.0} (target/seen-at *ds* t :first [[dev 0 172800]] [] names)))))
+    (is (= {dev 2} (target/day-totals (rc :qt names) t ["1970-01-01"])))
+    (is (= {dev {:first-day "1970-01-01" :last-day "1970-01-01"}} (target/day-span (rc :qt names) t [dev])))
+    (is (= {dev 60.0} (target/seen-at (rc :qt names) t :first [[dev 0 172800]])))))

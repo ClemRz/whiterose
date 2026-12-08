@@ -18,7 +18,7 @@
     (lookups/insert! db zone [(lk 1 (+ from 60) "busy") (lk 2 (+ from 120) "busy") (lk 3 (+ from 180) "busy")
                               (lk 4 (+ from 43200) "quiet")])
     (let [noon (vr/view {"day" "2026-12-01" "from" (str (+ from 42000)) "to" (str (+ from 44400))} zone now)
-          s    (ds/series db noon)]
+          s    (ds/series (test-db/rc :ds db) noon nil)]
       (is (:zoomed? noon))
       (is (= ["busy" "quiet"] (mapv :key s)) "the day's order, although only 'quiet' is active at noon")
       (is (= [0 1] (mapv :total s)) "totals are for the zoomed window")
@@ -37,7 +37,7 @@
                               (lk 3 (+ from 3) "busy" :allowed) (lk 4 (+ from 86400 37800) "busy" :blocked)
                               (lk 5 (+ from (* 7 86400) -1) "late" :allowed)
                               (lk 6 (+ from (* 7 86400)) "next-week" :allowed)])
-    (let [s (ds/series db week)
+    (let [s (ds/series (test-db/rc :ds db) week nil)
           busy (first s)]
       (is (= ["busy" "late"] (mapv :key s)) "the week's devices only")
       (is (= 168 (count (:counts busy))))
@@ -45,7 +45,7 @@
       (is (= 1 (get-in busy [:bars :blocked 34])))
       (is (= {:peak 3 :peak-at from :busy 2 :p90 3} (:minutes busy)) "its minutes, not its hours")
       (is (= 1 (peek (:counts (second s))))))
-    (let [s (ds/series db (vr/view {"range" "month" "day" "2026-11-18"} zone now))]
+    (let [s (ds/series (test-db/rc :ds db) (vr/view {"range" "month" "day" "2026-11-18"} zone now) nil)]
       (is (= 30 (count (:counts (first s)))))
       (is (= [3 1] (take 2 (drop 15 (:counts (first s))))) "Nov 16 and 17"))))
 

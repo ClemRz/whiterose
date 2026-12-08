@@ -9,12 +9,12 @@
   log (indexed by domain). Either way the rows have the same shape, so the
   pivot (`whiterose.domain-devices`) draws its traces as the main view does.
 
-  Reads that group or filter by device take the merges in force
-  (`intervals`, `whiterose.store.merges/intervals`; none when left out) and
-  name the device a row is through `whiterose.store.merges/device-sql`, so
-  merged MACs read as one device. Reads of what a view counts also take its
-  query-type filter (`qt`, `whiterose.query-types`; nil, every lookup, when
-  left out): the PTR counts are subtracted, or read alone
+  Reads that group or filter by device take the read context `rc`
+  (`whiterose.read-context`): its merges in force (`:intervals`) name the
+  device a row is through `whiterose.store.merges/device-sql`, so merged
+  MACs read as one device. Reads of what a view counts also apply its
+  query-type filter (`:qt`, `whiterose.query-types`; nil, every lookup):
+  the PTR counts are subtracted, or read alone
   (`whiterose.store.qtype-sql`)."
   (:require [clojure.string :as str]
             [next.jdbc :as jdbc]
@@ -114,38 +114,34 @@
   `qt`, the count tables' bars before its `:since` count nothing and devices
   left with nothing are left out; a target's lookups are filtered by query
   type."
-  ([ds source w] (bar-counts ds source w []))
-  ([ds source w intervals] (bar-counts ds source w intervals nil))
-  ([ds source w intervals qt]
-   (let [{:keys [t cols sum net?] [dev dps] :device [src sps] :from} (source-rows source w intervals qt)
-         [bar ps] (bar-index t w)]
-     (jdbc/execute! ds (into [(str "SELECT device, bar, " (sum "allowed") " AS allowed,
-                                           " (sum "blocked") " AS blocked, " (sum "other") " AS other
-                                    FROM (SELECT " dev " AS device, " bar " AS bar, " cols "
-                                          FROM " src ")
-                                    GROUP BY device, bar"
-                                   (when (and qt net?) " HAVING SUM(allowed) <> 0 OR SUM(blocked) <> 0 OR SUM(other) <> 0"))]
-                             (concat dps ps sps))
-                    sql/as-maps))))
+  [{:keys [ds intervals qt]} source w]
+  (let [{:keys [t cols sum net?] [dev dps] :device [src sps] :from} (source-rows source w intervals qt)
+        [bar ps] (bar-index t w)]
+    (jdbc/execute! ds (into [(str "SELECT device, bar, " (sum "allowed") " AS allowed,
+                                          " (sum "blocked") " AS blocked, " (sum "other") " AS other
+                                   FROM (SELECT " dev " AS device, " bar " AS bar, " cols "
+                                         FROM " src ")
+                                   GROUP BY device, bar"
+                                  (when (and qt net?) " HAVING SUM(allowed) <> 0 OR SUM(blocked) <> 0 OR SUM(other) <> 0"))]
+                            (concat dps ps sps))
+                   sql/as-maps)))
 
 (defn device-totals
   "{device lookups} from `source` in [from, to) (epoch seconds, whole
   minutes); from the count tables, from the hourly rollup when both are
   whole hours. Under filter `qt`, nothing before its `:since` in the count
   tables, and devices with none left out."
-  ([ds source from to] (device-totals ds source from to []))
-  ([ds source from to intervals] (device-totals ds source from to intervals nil))
-  ([ds source from to intervals qt]
-   (let [{:keys [n net?] [dev dps] :device [src sps] :from}
-         (source-rows source {:from from :to to :bucket 3600} intervals qt)]
-     (->> (jdbc/execute! ds (into [(str "SELECT device, SUM(n) AS total
-                                         FROM (SELECT " dev " AS device, " n " AS n
-                                               FROM " src ")
-                                         GROUP BY device"
-                                        (when (and qt net?) " HAVING SUM(n) > 0"))]
-                                  (concat dps sps))
-                         sql/as-maps)
-          (into {} (map (juxt :device :total)))))))
+  [{:keys [ds intervals qt]} source from to]
+  (let [{:keys [n net?] [dev dps] :device [src sps] :from}
+        (source-rows source {:from from :to to :bucket 3600} intervals qt)]
+    (->> (jdbc/execute! ds (into [(str "SELECT device, SUM(n) AS total
+                                        FROM (SELECT " dev " AS device, " n " AS n
+                                              FROM " src ")
+                                        GROUP BY device"
+                                       (when (and qt net?) " HAVING SUM(n) > 0"))]
+                                 (concat dps sps))
+                        sql/as-maps)
+         (into {} (map (juxt :device :total))))))
 
 (defn- minute-rows
   "What `minute-histogram` reads `source` from in [from, to): {:with [sql
@@ -181,28 +177,26 @@
   minutes are read from (`whiterose.device-series/histogram-stats`), at a
   few rows per device whatever the window (see `minute-rows`). With merges,
   the minutes of a merged device's MACs add up first."
-  ([ds source from to] (minute-histogram ds source from to []))
-  ([ds source from to intervals] (minute-histogram ds source from to intervals nil))
-  ([ds source from to intervals qt]
-   (let [{:keys [minute n] [with wps] :with [dev dps] :device [src sps] :from}
-         (minute-rows source from to intervals qt)]
-     (if (and (= :tables source) (empty? intervals))
-       (jdbc/execute! ds (into [(str with "SELECT m.device, " n " AS n,
-                                             COUNT(*) AS minutes, MIN(m.minute) AS first_minute
-                                      FROM " src "
-                                      WHERE " n " > 0
-                                      GROUP BY m.device, n")]
-                               (concat wps sps))
-                      sql/as-maps)
-       (jdbc/execute! ds (into [(str with "SELECT device, n, COUNT(*) AS minutes, MIN(minute) AS first_minute
-                                      FROM (SELECT device, minute, SUM(n) AS n
-                                            FROM (SELECT " dev " AS device, " minute " AS minute, " n " AS n
-                                                  FROM " src ")
-                                            GROUP BY device, minute)
-                                      WHERE n > 0
-                                      GROUP BY device, n")]
-                               (concat wps dps sps))
-                      sql/as-maps)))))
+  [{:keys [ds intervals qt]} source from to]
+  (let [{:keys [minute n] [with wps] :with [dev dps] :device [src sps] :from}
+        (minute-rows source from to intervals qt)]
+    (if (and (= :tables source) (empty? intervals))
+      (jdbc/execute! ds (into [(str with "SELECT m.device, " n " AS n,
+                                            COUNT(*) AS minutes, MIN(m.minute) AS first_minute
+                                     FROM " src "
+                                     WHERE " n " > 0
+                                     GROUP BY m.device, n")]
+                              (concat wps sps))
+                     sql/as-maps)
+      (jdbc/execute! ds (into [(str with "SELECT device, n, COUNT(*) AS minutes, MIN(minute) AS first_minute
+                                     FROM (SELECT device, minute, SUM(n) AS n
+                                           FROM (SELECT " dev " AS device, " minute " AS minute, " n " AS n
+                                                 FROM " src ")
+                                           GROUP BY device, minute)
+                                     WHERE n > 0
+                                     GROUP BY device, n")]
+                              (concat wps dps sps))
+                     sql/as-maps))))
 
 ;; ---------------------------------------------------------------------------
 ;; Domains: the open device's lists and first sightings
@@ -214,36 +208,34 @@
   raw log plus on `days` (ISO dates) from the daily counts, kept forever
   (`whiterose.period/split-days`). Under filter `qt` (:names), PTR
   lookups are left out, and so are the days before its `:since-day`."
-  ([ds device split limit] (domain-counts ds device split limit []))
-  ([ds device split limit intervals] (domain-counts ds device split limit intervals nil))
-  ([ds device {:keys [spans days]} limit intervals qt]
-   (let [days        (qtype-sql/since-days days qt)
-         [join kept] (qtype-sql/daily-join qt "c" "p")]
-    (domain-summary/summarize
-     (concat
-      (mapcat (fn [[from to]]
-                (let [[m mps] (merges/match-sql intervals "l.device" {:t "l.at" :len 0} {:value device})]
-                  (jdbc/execute! ds (into [(str "SELECT d.name AS domain, l.verdict, COUNT(*) AS n
-                                                 FROM lookup l JOIN domain d ON d.id = l.domain_id
-                                                 WHERE " m " AND l.at >= ? AND l.at < ?
-                                                   AND l.verdict IN ('allowed', 'blocked')" (qtype-sql/raw-cond qt "l.qtype") "
-                                                 GROUP BY l.domain_id, l.verdict")]
-                                          (concat mps [from to]))
-                                 sql/as-maps)))
-              spans)
-      (when (seq days)
-        (->> (let [[m mps] (merges/match-sql intervals "c.device" {:day "c.day"} {:value device})]
-               (jdbc/execute! ds (into [(str "SELECT d.name AS domain, SUM(" (qtype-sql/daily-col qt "c" "p" "allowed") ") AS allowed,
-                                                     SUM(" (qtype-sql/daily-col qt "c" "p" "blocked") ") AS blocked
-                                              FROM daily_domain_count c JOIN domain d ON d.id = c.domain_id" join "
-                                              WHERE c.day IN (" (sql/placeholders (count days)) ") AND " m kept "
-                                              GROUP BY c.domain_id")]
-                                       (concat days mps))
-                              sql/as-maps))
-             (mapcat (fn [{:keys [domain allowed blocked]}]
-                       [{:domain domain :verdict "allowed" :n allowed}
-                        {:domain domain :verdict "blocked" :n blocked}])))))
-     limit))))
+  [{:keys [ds intervals qt]} device {:keys [spans days]} limit]
+  (let [days        (qtype-sql/since-days days qt)
+        [join kept] (qtype-sql/daily-join qt "c" "p")]
+   (domain-summary/summarize
+    (concat
+     (mapcat (fn [[from to]]
+               (let [[m mps] (merges/match-sql intervals "l.device" {:t "l.at" :len 0} {:value device})]
+                 (jdbc/execute! ds (into [(str "SELECT d.name AS domain, l.verdict, COUNT(*) AS n
+                                                FROM lookup l JOIN domain d ON d.id = l.domain_id
+                                                WHERE " m " AND l.at >= ? AND l.at < ?
+                                                  AND l.verdict IN ('allowed', 'blocked')" (qtype-sql/raw-cond qt "l.qtype") "
+                                                GROUP BY l.domain_id, l.verdict")]
+                                         (concat mps [from to]))
+                                sql/as-maps)))
+             spans)
+     (when (seq days)
+       (->> (let [[m mps] (merges/match-sql intervals "c.device" {:day "c.day"} {:value device})]
+              (jdbc/execute! ds (into [(str "SELECT d.name AS domain, SUM(" (qtype-sql/daily-col qt "c" "p" "allowed") ") AS allowed,
+                                                    SUM(" (qtype-sql/daily-col qt "c" "p" "blocked") ") AS blocked
+                                             FROM daily_domain_count c JOIN domain d ON d.id = c.domain_id" join "
+                                             WHERE c.day IN (" (sql/placeholders (count days)) ") AND " m kept "
+                                             GROUP BY c.domain_id")]
+                                      (concat days mps))
+                             sql/as-maps))
+            (mapcat (fn [{:keys [domain allowed blocked]}]
+                      [{:domain domain :verdict "allowed" :n allowed}
+                       {:domain domain :verdict "blocked" :n blocked}])))))
+    limit)))
 
 (defn first-domains
   "The domains each device looked up for the first time on a day in
@@ -257,49 +249,47 @@
   the first day. A merged device's MACs are one device (`intervals`). Under
   filter `qt` (:names), PTR lookups do not count, and days before its
   `:since-day` are not searched (on them, any lookup counts as earlier)."
-  ([ds opts] (first-domains ds opts []))
-  ([ds opts intervals] (first-domains ds opts intervals nil))
-  ([ds {:keys [day-from day-to since device]} intervals qt]
-   (let [day-from  (let [d (:since-day qt)] (if (and d (neg? (compare day-from d))) d day-from))
-         day       {:day "c.day"}
-         [dev dps] (merges/device-sql intervals "c.device" day)
-         [own ops] (if device (merges/match-sql intervals "c.device" day {:value device}) ["1" []])
-         [l lps]   (merges/match-sql intervals "l.device" {:t "l.at" :len 0} {:col "w.device"})
-         [e eps]   (merges/match-sql intervals "e.device" {:day "e.day"} {:col "w.device"})
-         [k kps]   (merges/match-sql intervals "k.device" {:day "k.day"} {:col "f.device"})
-         [cj ck]   (qtype-sql/daily-join qt "c" "p")
-         [ej ek]   (qtype-sql/daily-join qt "e" "pe")
-         [kj kk]   (qtype-sql/daily-join qt "k" "pk")]
-     (if (pos? (compare day-from day-to))
-       []
-       (jdbc/execute! ds (into [(str "WITH win AS (
-                                        SELECT device, domain_id, MIN(day) AS first_day
-                                        FROM (SELECT " dev " AS device, c.domain_id, c.day FROM daily_domain_count c" cj "
-                                              WHERE c.day >= ? AND c.day <= ? AND " own ck ")
-                                        GROUP BY device, domain_id),
-                                      firsts AS (
-                                        SELECT w.*,
-                                               (SELECT l.id FROM lookup l INDEXED BY lookup_domain_at
-                                                WHERE l.domain_id = w.domain_id AND l.at >= ? AND " l (qtype-sql/raw-cond qt "l.qtype") "
-                                                ORDER BY l.at LIMIT 1) AS first_id
-                                        FROM win w
-                                        WHERE NOT EXISTS (
-                                          SELECT 1 FROM daily_domain_count e INDEXED BY daily_domain_count_device_domain" ej "
-                                          WHERE " e " AND e.domain_id = w.domain_id AND e.day < ?" ek "))
-                                      SELECT f.device, f.domain_id, d.name AS domain, dc.company, f.first_day,
-                                             l.at AS first_at, l.verdict AS first_verdict,
-                                             SUM(" (qtype-sql/daily-col qt "k" "pk" "allowed") ") AS day_allowed,
-                                             SUM(" (qtype-sql/daily-col qt "k" "pk" "blocked") ") AS day_blocked
-                                      FROM firsts f
-                                      JOIN domain d ON d.id = f.domain_id
-                                      JOIN daily_domain_count k
-                                        ON k.day = f.first_day AND k.domain_id = f.domain_id AND " k kj "
-                                      LEFT JOIN domain_company dc ON dc.domain_id = f.domain_id
-                                      LEFT JOIN lookup l ON l.id = f.first_id
-                                      WHERE 1" kk "
-                                      GROUP BY f.device, f.domain_id")]
-                               (concat dps [day-from day-to] ops [since] lps eps [day-from] kps))
-                      sql/as-maps)))))
+  [{:keys [ds intervals qt]} {:keys [day-from day-to since device]}]
+  (let [day-from  (let [d (:since-day qt)] (if (and d (neg? (compare day-from d))) d day-from))
+        day       {:day "c.day"}
+        [dev dps] (merges/device-sql intervals "c.device" day)
+        [own ops] (if device (merges/match-sql intervals "c.device" day {:value device}) ["1" []])
+        [l lps]   (merges/match-sql intervals "l.device" {:t "l.at" :len 0} {:col "w.device"})
+        [e eps]   (merges/match-sql intervals "e.device" {:day "e.day"} {:col "w.device"})
+        [k kps]   (merges/match-sql intervals "k.device" {:day "k.day"} {:col "f.device"})
+        [cj ck]   (qtype-sql/daily-join qt "c" "p")
+        [ej ek]   (qtype-sql/daily-join qt "e" "pe")
+        [kj kk]   (qtype-sql/daily-join qt "k" "pk")]
+    (if (pos? (compare day-from day-to))
+      []
+      (jdbc/execute! ds (into [(str "WITH win AS (
+                                       SELECT device, domain_id, MIN(day) AS first_day
+                                       FROM (SELECT " dev " AS device, c.domain_id, c.day FROM daily_domain_count c" cj "
+                                             WHERE c.day >= ? AND c.day <= ? AND " own ck ")
+                                       GROUP BY device, domain_id),
+                                     firsts AS (
+                                       SELECT w.*,
+                                              (SELECT l.id FROM lookup l INDEXED BY lookup_domain_at
+                                               WHERE l.domain_id = w.domain_id AND l.at >= ? AND " l (qtype-sql/raw-cond qt "l.qtype") "
+                                               ORDER BY l.at LIMIT 1) AS first_id
+                                       FROM win w
+                                       WHERE NOT EXISTS (
+                                         SELECT 1 FROM daily_domain_count e INDEXED BY daily_domain_count_device_domain" ej "
+                                         WHERE " e " AND e.domain_id = w.domain_id AND e.day < ?" ek "))
+                                     SELECT f.device, f.domain_id, d.name AS domain, dc.company, f.first_day,
+                                            l.at AS first_at, l.verdict AS first_verdict,
+                                            SUM(" (qtype-sql/daily-col qt "k" "pk" "allowed") ") AS day_allowed,
+                                            SUM(" (qtype-sql/daily-col qt "k" "pk" "blocked") ") AS day_blocked
+                                     FROM firsts f
+                                     JOIN domain d ON d.id = f.domain_id
+                                     JOIN daily_domain_count k
+                                       ON k.day = f.first_day AND k.domain_id = f.domain_id AND " k kj "
+                                     LEFT JOIN domain_company dc ON dc.domain_id = f.domain_id
+                                     LEFT JOIN lookup l ON l.id = f.first_id
+                                     WHERE 1" kk "
+                                     GROUP BY f.device, f.domain_id")]
+                              (concat dps [day-from day-to] ops [since] lps eps [day-from] kps))
+                     sql/as-maps))))
 
 ;; ---------------------------------------------------------------------------
 ;; Each device's last minute, and its hours: silent devices
@@ -310,20 +300,19 @@
   "{device epoch-seconds}: the start of the latest minute with a lookup from
   each of `devices`, from the counts (kept forever). Devices with none are
   left out. A merged device's MACs are one device (`intervals`)."
-  ([ds devices] (last-lookup-at ds devices []))
-  ([ds devices intervals]
-   (if (empty? devices)
-     {}
-     (let [macs      (vec (merges/macs-of intervals devices))
-           [dev dps] (merges/device-sql intervals "device" {:t "minute * 60" :len 60})]
-       (->> (jdbc/execute! ds (into [(str "SELECT device, MAX(minute) AS minute
-                                           FROM (SELECT " dev " AS device, minute FROM minute_count
-                                                 WHERE device IN (" (sql/placeholders (count macs)) "))
-                                           GROUP BY device")]
-                                    (concat dps macs))
-                           sql/as-maps)
-            (filter #((set devices) (:device %)))
-            (into {} (map (fn [{:keys [device minute]}] [device (* 60 minute)]))))))))
+  [{:keys [ds intervals]} devices]
+  (if (empty? devices)
+    {}
+    (let [macs      (vec (merges/macs-of intervals devices))
+          [dev dps] (merges/device-sql intervals "device" {:t "minute * 60" :len 60})]
+      (->> (jdbc/execute! ds (into [(str "SELECT device, MAX(minute) AS minute
+                                          FROM (SELECT " dev " AS device, minute FROM minute_count
+                                                WHERE device IN (" (sql/placeholders (count macs)) "))
+                                          GROUP BY device")]
+                                   (concat dps macs))
+                          sql/as-maps)
+           (filter #((set devices) (:device %)))
+           (into {} (map (fn [{:keys [device minute]}] [device (* 60 minute)])))))))
 
 (defn hour-totals
   "{device [[hour n] ...]}: the lookups of each of `devices` per hour (epoch
@@ -333,48 +322,45 @@
   is never a list of row maps. A merged device's MACs are one device
   (`intervals`): their hours add up. Under filter `qt` (:names), each hour's
   PTR lookups are taken away, and hours before its `:since` left out."
-  ([ds devices from-hour to-hour min-n] (hour-totals ds devices from-hour to-hour min-n []))
-  ([ds devices from-hour to-hour min-n intervals] (hour-totals ds devices from-hour to-hour min-n intervals nil))
-  ([ds devices from-hour to-hour min-n intervals qt]
-   (let [from-hour (qtype-sql/since-unit from-hour 3600 qt)
-         [join n]  (if (= :names (:kind qt))
-                     [" LEFT JOIN hour_ptr_count p ON p.device = h.device AND p.hour = h.hour"
-                      "h.allowed + h.blocked + h.other - coalesce(p.allowed + p.blocked + p.other, 0)"]
-                     ["" "h.allowed + h.blocked + h.other"])]
-     (reduce (fn [acc device]
-               (let [[m mps] (merges/match-sql intervals "h.device" {:t "h.hour * 3600" :len 3600} {:value device})
-                     sql     (if (= "h.device = ?" m)
-                               [(str "SELECT h.hour AS hour, " n " AS n FROM hour_count h" join "
-                                      WHERE h.device = ? AND h.hour >= ? AND h.hour < ?
-                                        AND " n " >= ?
-                                      ORDER BY h.hour")
-                                device from-hour to-hour min-n]
-                               (into [(str "SELECT h.hour AS hour, SUM(" n ") AS n FROM hour_count h" join "
-                                            WHERE " m " AND h.hour >= ? AND h.hour < ?
-                                            GROUP BY h.hour HAVING SUM(" n ") >= ?
-                                            ORDER BY h.hour")]
-                                     (concat mps [from-hour to-hour min-n])))
-                     hours   (reduce (fn [v row] (conj v [(:hour row) (:n row)])) [] (jdbc/plan ds sql))]
-                 (cond-> acc (seq hours) (assoc device hours))))
-             {}
-             (distinct devices)))))
+  [{:keys [ds intervals qt]} devices from-hour to-hour min-n]
+  (let [from-hour (qtype-sql/since-unit from-hour 3600 qt)
+        [join n]  (if (= :names (:kind qt))
+                    [" LEFT JOIN hour_ptr_count p ON p.device = h.device AND p.hour = h.hour"
+                     "h.allowed + h.blocked + h.other - coalesce(p.allowed + p.blocked + p.other, 0)"]
+                    ["" "h.allowed + h.blocked + h.other"])]
+    (reduce (fn [acc device]
+              (let [[m mps] (merges/match-sql intervals "h.device" {:t "h.hour * 3600" :len 3600} {:value device})
+                    sql     (if (= "h.device = ?" m)
+                              [(str "SELECT h.hour AS hour, " n " AS n FROM hour_count h" join "
+                                     WHERE h.device = ? AND h.hour >= ? AND h.hour < ?
+                                       AND " n " >= ?
+                                     ORDER BY h.hour")
+                               device from-hour to-hour min-n]
+                              (into [(str "SELECT h.hour AS hour, SUM(" n ") AS n FROM hour_count h" join "
+                                           WHERE " m " AND h.hour >= ? AND h.hour < ?
+                                           GROUP BY h.hour HAVING SUM(" n ") >= ?
+                                           ORDER BY h.hour")]
+                                    (concat mps [from-hour to-hour min-n])))
+                    hours   (reduce (fn [v row] (conj v [(:hour row) (:n row)])) [] (jdbc/plan ds sql))]
+                (cond-> acc (seq hours) (assoc device hours))))
+            {}
+            (distinct devices))))
 
 (defn first-hours
   "{device hour}: the first hour (epoch seconds / 3600) with a lookup from
   each of `devices`, from the hourly rollup (kept forever); devices with
   none are left out. A merged device's MACs are one device (`intervals`)."
-  ([ds devices] (first-hours ds devices []))
-  ([ds devices intervals]
-   (if (empty? devices)
-     {}
-     (let [[m mps] (merges/match-sql intervals "h.device" {:t "h.hour * 3600" :len 3600} {:col "d.device"})]
-       (->> (partition-all sql/chunk-size (distinct devices))
-            (mapcat (fn [chunk]
-                      (jdbc/execute! ds (into [(str "WITH d (device) AS (VALUES "
-                                                    (sql/value-rows (count chunk) 1) ")
-                                                     SELECT d.device,
-                                                            (SELECT MIN(h.hour) FROM hour_count h WHERE " m ") AS hour
-                                                     FROM d")]
-                                              (concat chunk mps))
-                                     sql/as-maps)))
-            (into {} (keep (fn [{:keys [device hour]}] (when hour [device hour])))))))))
+  [{:keys [ds intervals]} devices]
+  (if (empty? devices)
+    {}
+    (let [[m mps] (merges/match-sql intervals "h.device" {:t "h.hour * 3600" :len 3600} {:col "d.device"})]
+      (->> (partition-all sql/chunk-size (distinct devices))
+           (mapcat (fn [chunk]
+                     (jdbc/execute! ds (into [(str "WITH d (device) AS (VALUES "
+                                                   (sql/value-rows (count chunk) 1) ")
+                                                    SELECT d.device,
+                                                           (SELECT MIN(h.hour) FROM hour_count h WHERE " m ") AS hour
+                                                    FROM d")]
+                                             (concat chunk mps))
+                                    sql/as-maps)))
+           (into {} (keep (fn [{:keys [device hour]}] (when hour [device hour]))))))))

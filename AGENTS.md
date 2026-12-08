@@ -12,6 +12,7 @@ Guidance for coding agents working in this repository.
 | `src/whiterose/config.clj`, `secret.clj` | Aero config, `#env`, `#secret`, checks |
 | `src/whiterose/ingest.clj` | one ingest run: snapshot, attribution, fetch, backfill, prune |
 | `src/whiterose/pihole/`, `deco/` | read-only clients (Deco: RSA/AES protocol in `deco/crypto.clj`) |
+| `src/whiterose/read_context.clj` | the read context every view read takes: database, zone, now, merges in force, `?qtype=` filter, when records begin |
 | `src/whiterose/store/` | SQLite access, one namespace per table group; `store/sql.clj` the row maps and `?` lists they share |
 | `src/whiterose/store/lookups.clj` | the lookup log: inserts, re-attribution, the counts kept with it, pruning, raw-log reads |
 | `src/whiterose/store/counts.clj` | the views' reads: bars, totals, busiest minutes from the count tables or a target's raw log; domain lists, first sightings, hours |
@@ -54,8 +55,14 @@ Guidance for coding agents working in this repository.
   (`valid_from` / `valid_to`). Do not update facts in place.
 - **Merged MACs** (`device_merge`) apply when reading, never by rewriting
   rows: a read that groups or filters by device names it through
-  `whiterose.store.merges/device-sql` or `match-sql`, with the intervals
-  `render-view` loads once per request.
+  `whiterose.store.merges/device-sql` or `match-sql`, with the `:intervals`
+  of the read context.
+- **One read context per request.** `render-view` builds it once
+  (`whiterose.read-context/build`) and every view read takes it first, as
+  `rc`, in place of `ds`, the zone, the merges and the query-type filter.
+  A new cross-cutting filter is a key of it, not a new argument. Pure
+  functions keep plain arguments; ingest and migrations, which are not
+  views, keep theirs.
 - **Schema changes** are new files in `resources/migrations/` listed in
   `whiterose.db.migrations/migrations`.
 - **The page works without JavaScript.** Controls are links or GET forms;

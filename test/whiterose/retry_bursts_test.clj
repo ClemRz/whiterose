@@ -2,7 +2,7 @@
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [whiterose.retry-bursts :as rb]
             [whiterose.store.lookups :as lookups]
-            [whiterose.test-db :refer [*ds* with-db]])
+            [whiterose.test-db :refer [*ds* rc with-db]])
   (:import (java.time ZoneId)))
 
 (use-fixtures :each with-db)
@@ -56,7 +56,7 @@
                                     (backoff 100 "tv" 600 4)
                                     (asks 200 "tv" (range 600 660 1))))  ; 60 more: 8 of 76
   (is (= {"phone" [{:from 600 :to 660 :retried 8 :n 16}]}
-         (rb/for-view *ds* {:from 0 :to 3600} ["phone" "tv"]))
+         (rb/for-view (rc) {:from 0 :to 3600} ["phone" "tv"]))
       "the TV's retries are too small a share of its minute")
-  (is (= {} (rb/for-view *ds* {:from 0 :to 3600} ["tv"])) "only the cards asked for")
-  (is (= {} (rb/for-view *ds* {:from 660 :to 3600} ["phone"])) "only the window's minutes"))
+  (is (= {} (rb/for-view (rc) {:from 0 :to 3600} ["tv"])) "only the cards asked for")
+  (is (= {} (rb/for-view (rc) {:from 660 :to 3600} ["phone"])) "only the window's minutes"))

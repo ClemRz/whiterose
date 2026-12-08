@@ -4,7 +4,7 @@
             [next.jdbc.result-set :as rs]
             [whiterose.store.lookups :as lookups]
             [whiterose.store.retries :as retries]
-            [whiterose.test-db :refer [*ds* with-db]])
+            [whiterose.test-db :refer [*ds* rc with-db]])
   (:import (java.time ZoneId)))
 
 (use-fixtures :each with-db)
@@ -59,13 +59,13 @@
                                      (asks 10 "once.example" [110])
                                      (map #(assoc % :qtype "PTR") (asks 20 "9.68.168.192.in-addr.arpa" [130 131 133]))
                                      (map #(assoc % :device "b2:00:00:00:00:01") (asks 30 "backoff.example" [200 201 203]))))
-  (is (= {dev [[1 2 5] [2 1 3]] "b2:00:00:00:00:01" [[3 1 3]]} (retries/retry-minutes *ds* 0 10)))
-  (is (= {dev [[2 1 3]]} (retries/retry-minutes *ds* 2 3)) "[from, to)")
+  (is (= {dev [[1 2 5] [2 1 3]] "b2:00:00:00:00:01" [[3 1 3]]} (retries/retry-minutes (rc) 0 10)))
+  (is (= {dev [[2 1 3]]} (retries/retry-minutes (rc) 2 3)) "[from, to)")
   (is (= {dev [[1 2 5]] "b2:00:00:00:00:01" [[3 1 3]]}
-         (retries/retry-minutes *ds* 0 10 [] {:kind :names}))
+         (retries/retry-minutes (rc :qt {:kind :names}) 0 10))
       "names only: PTR lookups and their retries taken away, a minute left with none left out")
   (is (= {dev [[1 2 5] [2 1 3] [3 1 3]]}
-         (retries/retry-minutes *ds* 0 10 [{:mac "b2:00:00:00:00:01" :device dev :from 0 :to nil}] nil))
+         (retries/retry-minutes (rc :intervals [{:mac "b2:00:00:00:00:01" :device dev :from 0 :to nil}]) 0 10))
       "a merged MAC's minutes are its device's"))
 
 (deftest a-long-recount-reads-the-log-a-day-at-a-time

@@ -3,7 +3,7 @@
             [whiterose.lan-lookups :as lan]
             [whiterose.store.leases :as leases]
             [whiterose.store.lookups :as lookups]
-            [whiterose.test-db :refer [*ds* with-db]])
+            [whiterose.test-db :refer [*ds* rc with-db]])
   (:import (java.time ZoneId)))
 
 (use-fixtures :each with-db)
@@ -48,20 +48,20 @@
                     (ptr 8 900 iphone "192.168.68.123" 102)])         ; outside the window
   (is (= [{:from mac-book :ip "192.168.68.123" :to iphone :approximate? false :count 2 :first 100.0 :last 160.0}
           {:from mac-book :ip "192.168.68.129" :to nil :approximate? false :count 1 :first 100.0 :last 100.0}]
-         (lan/edges *ds* 0 500))))
+         (lan/edges (rc) 0 500))))
 
 (deftest before-the-ip-history-the-nearest-own-lookup-names-the-target
   (let [raspi "e4:5f:01:ba:67:41"]
     (lookups/insert! *ds* (ZoneId/of "UTC")
                      [(ptr 1 1000 mac-book "192.168.68.102" 129)
                       (assoc (ptr 2 5000 raspi "192.168.68.129" 0) :domain "example.com")])
-    (is (= {:to raspi :approximate? true} (select-keys (first (lan/edges *ds* 0 2000)) [:to :approximate?])))))
+    (is (= {:to raspi :approximate? true} (select-keys (first (lan/edges (rc) 0 2000)) [:to :approximate?])))))
 
 (deftest or-the-nearest-ip-history
   (leases/observe! *ds* {:ip "192.168.68.129" :mac "e4:5f:01:ba:67:41" :source :deco :at 5000})
   (lookups/insert! *ds* (ZoneId/of "UTC") [(ptr 1 1000 mac-book "192.168.68.102" 129)])
   (is (= {:to "e4:5f:01:ba:67:41" :approximate? true}
-         (select-keys (first (lan/edges *ds* 0 2000)) [:to :approximate?]))))
+         (select-keys (first (lan/edges (rc) 0 2000)) [:to :approximate?]))))
 
 (deftest merged-addresses-are-one-device-on-both-ends
   (let [old-iphone "56:6c:6d:07:fb:fa"
@@ -74,5 +74,5 @@
                       (ptr 2 100 iphone "192.168.68.123" 102)
                       (ptr 3 110 iphone "192.168.68.123" 122)])  ; the old address of the same phone
     (is (= #{{:from mac-book :to old-iphone} {:from old-iphone :to mac-book}}
-           (set (map #(select-keys % [:from :to]) (lan/edges *ds* 0 500 ivs))))
+           (set (map #(select-keys % [:from :to]) (lan/edges (rc :intervals ivs) 0 500))))
         "the asker and the device looked up are the merged device; its own other address is left out")))

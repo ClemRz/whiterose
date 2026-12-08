@@ -19,3 +19,10 @@
   [t]
   (binding [*ds* (fresh-ds)]
     (t)))
+
+(defn rc
+  "A read context (`whiterose.read-context`) on `*ds*`: UTC, no merges, no
+  query-type filter and no records, but for the keys given (`:intervals`,
+  `:qt`, `:records`, `:zone`, `:now`)."
+  [& {:as keys}]
+  (merge {:ds *ds* :zone (ZoneId/of "UTC") :now 0 :intervals [] :qt nil :records {}} keys))

@@ -97,23 +97,22 @@
   their minutes add up (their lookups only where they retried). Under
   filter `qt` (:names), PTR lookups and their retries are taken away, and
   minutes before its `:since` left out."
-  ([ds from-minute to-minute] (retry-minutes ds from-minute to-minute [] nil))
-  ([ds from-minute to-minute intervals qt]
-   (let [from-minute (qtype-sql/since-unit from-minute 60 qt)
-         names?      (= :names (:kind qt))
-         [d dps]     (merges/device-sql intervals "r.device" {:t "r.minute * 60" :len 60})
-         sql         (str "SELECT " d " AS device, r.minute AS minute,
-                                  SUM(r.retried" (when names? " - r.retried_ptr") ") AS retried,
-                                  SUM(c.allowed + c.blocked + c.other"
-                          (when names? " - coalesce(p.allowed + p.blocked + p.other, 0)") ") AS n
-                           FROM minute_retry_count r
-                           JOIN minute_count c ON c.device = r.device AND c.minute = r.minute"
-                          (when names? " LEFT JOIN minute_ptr_count p ON p.device = r.device AND p.minute = r.minute") "
-                           WHERE r.minute >= ? AND r.minute < ?
-                           GROUP BY 1, 2
-                           ORDER BY 1, 2")]
-     (reduce (fn [acc {:keys [device minute retried n]}]
-               (cond-> acc
-                 (pos? retried) (update device (fnil conj []) [minute retried n])))
-             {}
-             (jdbc/plan ds (into [sql] (concat dps [from-minute to-minute])))))))
+  [{:keys [ds intervals qt]} from-minute to-minute]
+  (let [from-minute (qtype-sql/since-unit from-minute 60 qt)
+        names?      (= :names (:kind qt))
+        [d dps]     (merges/device-sql intervals "r.device" {:t "r.minute * 60" :len 60})
+        sql         (str "SELECT " d " AS device, r.minute AS minute,
+                                 SUM(r.retried" (when names? " - r.retried_ptr") ") AS retried,
+                                 SUM(c.allowed + c.blocked + c.other"
+                         (when names? " - coalesce(p.allowed + p.blocked + p.other, 0)") ") AS n
+                          FROM minute_retry_count r
+                          JOIN minute_count c ON c.device = r.device AND c.minute = r.minute"
+                         (when names? " LEFT JOIN minute_ptr_count p ON p.device = r.device AND p.minute = r.minute") "
+                          WHERE r.minute >= ? AND r.minute < ?
+                          GROUP BY 1, 2
+                          ORDER BY 1, 2")]
+    (reduce (fn [acc {:keys [device minute retried n]}]
+              (cond-> acc
+                (pos? retried) (update device (fnil conj []) [minute retried n])))
+            {}
+            (jdbc/plan ds (into [sql] (concat dps [from-minute to-minute]))))))

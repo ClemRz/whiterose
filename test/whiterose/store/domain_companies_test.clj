@@ -5,7 +5,7 @@
             [whiterose.store.domain-companies :as dc]
             [whiterose.store.lookups :as lookups]
             [whiterose.store.trackerdb :as trackerdb]
-            [whiterose.test-db :refer [*ds* with-db]])
+            [whiterose.test-db :refer [*ds* rc with-db]])
   (:import (java.time ZoneId)))
 
 (use-fixtures :each with-db)
@@ -64,6 +64,6 @@
                                :qtype "A" :status "FORWARDED" :verdict :allowed}])
   (dc/refresh! *ds*)
   (is (= #{["phone" "google"]}
-         (dc/reached-before *ds* [["phone" "google"] ["phone" "meta"] ["tv" "google"]] "1970-01-02")))
-  (is (= #{} (dc/reached-before *ds* [["phone" "google"]] "1970-01-01")))
-  (is (= #{} (dc/reached-before *ds* [] "1970-01-02"))))
+         (dc/reached-before (rc) [["phone" "google"] ["phone" "meta"] ["tv" "google"]] "1970-01-02")))
+  (is (= #{} (dc/reached-before (rc) [["phone" "google"]] "1970-01-01")))
+  (is (= #{} (dc/reached-before (rc) [] "1970-01-02"))))

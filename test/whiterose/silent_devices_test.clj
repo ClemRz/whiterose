@@ -4,7 +4,7 @@
             [whiterose.store.devices :as devices]
             [whiterose.store.leases :as leases]
             [whiterose.store.lookups :as lookups]
-            [whiterose.test-db :refer [*ds* with-db]])
+            [whiterose.test-db :refer [*ds* rc with-db]])
   (:import (java.time ZoneId)))
 
 (use-fixtures :each with-db)
@@ -51,7 +51,7 @@
     (leases/observe! *ds* {:ip "192.168.68.102" :mac laptop :source :deco :at 5000})
     (lookups/insert! *ds* zone [{:id 1 :at 120.0 :client-ip "192.168.68.112" :device echo
                                  :domain "a.example" :qtype "A" :status "FORWARDED" :verdict :allowed}])
-    (let [found (silent-devices/for-view *ds* {:from 6000 :to 6060 :base [0 86400]} [laptop] #{})]
+    (let [found (silent-devices/for-view (rc) {:from 6000 :to 6060 :base [0 86400]} [laptop] #{})]
       (is (= [echo] (map :key found)) "online in the base window, though not in the zoomed one")
       (is (= {:name "Echo Dot" :last-seen 5000.0 :last-lookup 120}
              (select-keys (first found) [:name :last-seen :last-lookup]))))))

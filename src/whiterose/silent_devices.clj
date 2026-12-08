@@ -57,14 +57,14 @@
   "The silent devices of view `v` over its whole base window (the day, or the
   last 24 h), so zooming does not change them: `silent` of the devices
   online in it, `active` being the device keys with lookups in it. A merged
-  device's MACs are one device (`intervals`)."
-  ([ds v active pihole-ips] (for-view ds v active pihole-ips []))
-  ([ds {:keys [from to base]} active pihole-ips intervals]
-   (let [[bf bt] (or base [from to])
-         online  (by-device intervals (leases/online ds bf bt) bt)
-         macs    (mapv :mac online)]
-     (->> (silent online active pihole-ips (devices/labels ds macs nil) (counts/last-lookup-at ds macs intervals))
-          (mapv #(assoc % :merged (device-merges/periods intervals (:key %))))))))
+  device's MACs are one device (the merges in force of read context `rc`,
+  `whiterose.read-context`)."
+  [{:keys [ds intervals] :as rc} {:keys [from to base]} active pihole-ips]
+  (let [[bf bt] (or base [from to])
+        online  (by-device intervals (leases/online ds bf bt) bt)
+        macs    (mapv :mac online)]
+    (->> (silent online active pihole-ips (devices/labels ds macs nil) (counts/last-lookup-at rc macs))
+         (mapv #(assoc % :merged (device-merges/periods intervals (:key %)))))))
 
 (s/def ::mac string?)
 (s/def ::ips (s/coll-of string?))

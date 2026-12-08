@@ -10,10 +10,10 @@
   (`minute_ptr_count`, `hour_ptr_count`, `daily_domain_ptr_count`), and the
   retries of the minutes touched recounted (`whiterose.store.retries`).
 
-  Reads that group by device take the merges in force (`intervals`,
-  `whiterose.store.merges/intervals`; none when left out) and name the
-  device a row is through `whiterose.store.merges/device-sql`, so merged
-  MACs read as one device."
+  Reads that group by device take the read context `rc`
+  (`whiterose.read-context`) and name the device a row is, by its merges
+  in force (`:intervals`), through `whiterose.store.merges/device-sql`, so
+  merged MACs read as one device."
   (:require [next.jdbc :as jdbc]
             [whiterose.store.merges :as merges]
             [whiterose.store.retries :as retries]
@@ -219,14 +219,13 @@
 
 (defn devices-ips
   "{device #{client-ip}} for the lookups in [from, to) still in the raw log."
-  ([ds from to] (devices-ips ds from to []))
-  ([ds from to intervals]
-   (let [[dev dps] (merges/device-sql intervals "device" {:t "at" :len 0})]
-     (->> (jdbc/execute! ds (into [(str "SELECT DISTINCT " dev " AS device, client_ip FROM lookup
-                                         WHERE at >= ? AND at < ?")]
-                                  (concat dps [from to]))
-                         sql/as-maps)
-          (reduce (fn [acc {:keys [device client_ip]}] (update acc device (fnil conj (sorted-set)) client_ip)) {})))))
+  [{:keys [ds intervals]} from to]
+  (let [[dev dps] (merges/device-sql intervals "device" {:t "at" :len 0})]
+    (->> (jdbc/execute! ds (into [(str "SELECT DISTINCT " dev " AS device, client_ip FROM lookup
+                                        WHERE at >= ? AND at < ?")]
+                                 (concat dps [from to]))
+                        sql/as-maps)
+         (reduce (fn [acc {:keys [device client_ip]}] (update acc device (fnil conj (sorted-set)) client_ip)) {}))))
 
 (defn oldest-at
   "The time of the oldest lookup still in the raw log, or nil."
@@ -237,16 +236,15 @@
   "The IPv4 reverse lookups (`*.in-addr.arpa`) in [from, to), except
   Pi-hole's own: [{:device :client_ip :at :domain}], oldest first, the
   device as merged (`intervals`)."
-  ([ds from to] (reverse-lookups ds from to []))
-  ([ds from to intervals]
-   (let [[dev dps] (merges/device-sql intervals "l.device" {:t "l.at" :len 0})]
-     (jdbc/execute! ds (into [(str "SELECT " dev " AS device, l.client_ip, l.at, d.name AS domain
-                                    FROM lookup l JOIN domain d ON d.id = l.domain_id
-                                    WHERE l.domain_id IN (SELECT id FROM domain WHERE name LIKE '%.in-addr.arpa')
-                                      AND l.at >= ? AND l.at < ? AND l.device <> '00:00:00:00:00:00'
-                                    ORDER BY l.at")]
-                             (concat dps [from to]))
-                    sql/as-maps))))
+  [{:keys [ds intervals]} from to]
+  (let [[dev dps] (merges/device-sql intervals "l.device" {:t "l.at" :len 0})]
+    (jdbc/execute! ds (into [(str "SELECT " dev " AS device, l.client_ip, l.at, d.name AS domain
+                                   FROM lookup l JOIN domain d ON d.id = l.domain_id
+                                   WHERE l.domain_id IN (SELECT id FROM domain WHERE name LIKE '%.in-addr.arpa')
+                                     AND l.at >= ? AND l.at < ? AND l.device <> '00:00:00:00:00:00'
+                                   ORDER BY l.at")]
+                            (concat dps [from to]))
+                   sql/as-maps)))
 
 (defn device-near
   "The device whose own lookups came from `ip` closest to time `at`, within

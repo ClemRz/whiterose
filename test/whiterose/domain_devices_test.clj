@@ -4,7 +4,7 @@
             [whiterose.store.domain-companies :as domain-companies]
             [whiterose.store.lookups :as lookups]
             [whiterose.store.trackerdb :as trackerdb]
-            [whiterose.test-db :refer [*ds* with-db]]
+            [whiterose.test-db :refer [*ds* rc with-db]]
             [whiterose.view-range :as vr])
   (:import (java.time LocalDate ZoneId)))
 
@@ -76,11 +76,11 @@
 
 (deftest no-pivot-no-work
   (seed!)
-  (is (nil? (dd/for-view *ds* zone (view {"day" "2026-12-01"}) records))))
+  (is (nil? (dd/for-view (rc :zone zone :records records) (view {"day" "2026-12-01"})))))
 
 (deftest a-domain-lists-the-devices-that-looked-it-up-and-since-when
   (seed!)
-  (let [p (dd/for-view *ds* zone (view {"day" "2026-12-01" "domain" "graph.facebook.net"}) records)]
+  (let [p (dd/for-view (rc :zone zone :records records) (view {"day" "2026-12-01" "domain" "graph.facebook.net"}))]
     (is (= {:domain "graph.facebook.net"} (:target p)))
     (is (= ["graph.facebook.net" true] [(:name p) (:known? p)]))
     (is (= {phone 2} (get-in p [:counts :base-totals])) "the TV never looked it up")
@@ -99,31 +99,31 @@
 
 (deftest a-week-counts-the-target-by-hour
   (seed!)
-  (let [p (dd/for-view *ds* zone (view {"range" "week" "day" "2026-12-01" "domain" "graph.facebook.net"}) records)]
+  (let [p (dd/for-view (rc :zone zone :records records) (view {"range" "week" "day" "2026-12-01" "domain" "graph.facebook.net"}))]
     (is (= #{[phone 34 1 0 0] [phone 36 0 1 0]}
            (set (map (juxt :device :bar :allowed :blocked :other) (get-in p [:counts :rows]))))
         "Tuesday 10:00 and 12:00 of the week from Monday Nov 30")
     (is (= {phone 2} (get-in p [:counts :base-totals]))))
   (testing "a month lists the pruned day's device from the daily counts"
-    (let [p (dd/for-view *ds* zone (view {"range" "month" "day" "2026-11-05" "domain" "graph.facebook.net"}) records)]
+    (let [p (dd/for-view (rc :zone zone :records records) (view {"range" "month" "day" "2026-11-05" "domain" "graph.facebook.net"}))]
       (is (= {phone 1} (:daily p)))
       (is (= [] (get-in p [:counts :rows])) "its minutes are gone"))))
 
 (deftest a-company-spans-its-domains
   (seed!)
-  (let [p (dd/for-view *ds* zone (view {"day" "2026-12-01" "company" "meta"}) records)]
+  (let [p (dd/for-view (rc :zone zone :records records) (view {"day" "2026-12-01" "company" "meta"}))]
     (is (= ["Meta" true] [(:name p) (:known? p)]))
     (is (= {phone 2 tv 1} (get-in p [:counts :base-totals])) "graph.facebook.net and facebook.net, not doubleclick")
     (is (= (+ dec1 (* 11 h) 0.0) (get-in p [:reach tv :first :at])))
     (is (get-in p [:reach tv :first :exact?])))
   (testing "a company TrackerDB does not list"
-    (let [p (dd/for-view *ds* zone (view {"day" "2026-12-01" "company" "nobody"}) records)]
+    (let [p (dd/for-view (rc :zone zone :records records) (view {"day" "2026-12-01" "company" "nobody"}))]
       (is (= ["nobody" false] [(:name p) (:known? p)]))
       (is (= {} (get-in p [:counts :base-totals]))))))
 
 (deftest a-pruned-day-lists-its-devices-from-the-daily-counts
   (seed!)
-  (let [p (dd/for-view *ds* zone (view {"day" "2026-11-20" "domain" "graph.facebook.net"}) records)]
+  (let [p (dd/for-view (rc :zone zone :records records) (view {"day" "2026-11-20" "domain" "graph.facebook.net"}))]
     (is (= {phone 1} (:daily p)))
     (is (= {phone 1} (get-in p [:counts :base-totals])) "listed")
     (is (= [] (get-in p [:counts :rows])) "no minute left to draw")
@@ -131,5 +131,5 @@
 
 (deftest a-domain-never-seen-lists-no-device
   (seed!)
-  (let [p (dd/for-view *ds* zone (view {"day" "2026-12-01" "domain" "never.example"}) records)]
+  (let [p (dd/for-view (rc :zone zone :records records) (view {"day" "2026-12-01" "domain" "never.example"}))]
     (is (= {} (get-in p [:counts :base-totals]) (:reach p)))))

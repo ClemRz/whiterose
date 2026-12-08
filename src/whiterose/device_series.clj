@@ -134,7 +134,7 @@
   tallest bar, `:minutes` the `histogram-stats` (nil when idle in the
   window), `:merged` the MACs merged into it and when
   (`whiterose.device-merges/periods`): a merged device's MACs are one card,
-  by the merges in force (`intervals`).
+  by the merges in force of read context `rc` (`whiterose.read-context`).
 
   The set and order come from the whole base window (the day, the last
   24 h, the week or the month), busiest first, so zooming changes the bars,
@@ -146,37 +146,34 @@
   its minutes. `counts` ({:rows :histogram :base-totals}: the window's bar
   counts and minute histogram, and the base window's {device total})
   replace every lookup's counts, as the pivot's do
-  (`whiterose.domain-devices`). Without them, the counts are read under
-  the query-type filter `qt` (`whiterose.query-types`; nil, every lookup):
-  a device left with no lookup has no card."
-  ([ds v] (series ds v [] nil nil))
-  ([ds v intervals] (series ds v intervals nil nil))
-  ([ds v intervals counts] (series ds v intervals counts nil))
-  ([ds {:keys [from to base bars] :as v} intervals counts qt]
-   (let [[bf bt] (or base [from to])
-         {:keys [rows histogram base-totals]}
-         (or counts {:rows        (counts/bar-counts ds :tables v intervals qt)
-                     :histogram   (counts/minute-histogram ds :tables from to intervals qt)
-                     :base-totals (counts/device-totals ds :tables bf bt intervals qt)})
-         bars-of (bucket-rows rows v)
-         minutes (histogram-stats histogram)
-         order   (device-order base-totals (keys bars-of))
-         stored  (devices/labels ds (filterv mac/normalize order) nil)
-         labels  (device-labels order stored)
-         ips     (lookups/devices-ips ds from to intervals)
-         idle    (zipmap verdicts (repeat (vec (repeat bars 0))))]
-     (mapv (fn [key]
-             (let [by-verdict (get bars-of key idle)]
-               (merge (get labels key)
-                      {:key    key
-                       :mac    (when (and (mac/normalize key) (not= key mac/null-mac)) key)
-                       :vendor (:vendor (get stored key))
-                       :ips    (vec (get ips key))
-                       :merged (device-merges/periods intervals key)
-                       :bars   by-verdict
-                       :minutes (get minutes key)}
-                      (totals by-verdict))))
-           order))))
+  (`whiterose.domain-devices`). When nil, the counts are read under
+  the query-type filter of `rc` (`whiterose.query-types`; nil, every
+  lookup): a device left with no lookup has no card."
+  [{:keys [ds intervals] :as rc} {:keys [from to base bars] :as v} counts]
+  (let [[bf bt] (or base [from to])
+        {:keys [rows histogram base-totals]}
+        (or counts {:rows        (counts/bar-counts rc :tables v)
+                    :histogram   (counts/minute-histogram rc :tables from to)
+                    :base-totals (counts/device-totals rc :tables bf bt)})
+        bars-of (bucket-rows rows v)
+        minutes (histogram-stats histogram)
+        order   (device-order base-totals (keys bars-of))
+        stored  (devices/labels ds (filterv mac/normalize order) nil)
+        labels  (device-labels order stored)
+        ips     (lookups/devices-ips rc from to)
+        idle    (zipmap verdicts (repeat (vec (repeat bars 0))))]
+    (mapv (fn [key]
+            (let [by-verdict (get bars-of key idle)]
+              (merge (get labels key)
+                     {:key    key
+                      :mac    (when (and (mac/normalize key) (not= key mac/null-mac)) key)
+                      :vendor (:vendor (get stored key))
+                      :ips    (vec (get ips key))
+                      :merged (device-merges/periods intervals key)
+                      :bars   by-verdict
+                      :minutes (get minutes key)}
+                     (totals by-verdict))))
+          order)))
 
 (s/fdef device-label
   :args (s/cat :key string? :info (s/nilable map?))
