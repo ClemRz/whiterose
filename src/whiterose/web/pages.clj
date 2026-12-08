@@ -684,13 +684,14 @@
           (presence-text zone presence (:stale-since sources))
           {:class "presence-hint"})))
 
-(defn- new-device-pill
-  "The card's mark when the device itself first joined the network in the
-  window. Nil otherwise."
+(defn- new-device-mark
+  "The NEW after a device's name when the device itself first joined the
+  network in the window. Nil otherwise."
   [{{:keys [device]} :new} zone id]
   (when device
-    (hint (hint-id id "new-device") [:span.pill.new "NEW DEVICE"]
-          (str "First seen on the network " (fmt-time zone device)))))
+    (hint (hint-id id "new-device") [:span.new "NEW"]
+          (str "First seen on the network " (fmt-time zone device))
+          {:class "new-device-hint"})))
 
 (defn- new-domains
   "What the device looked up or reached for the first time in the window,
@@ -859,6 +860,7 @@
       [:div.title
        (device-name device id :h2.name)
        (presence-dot device ctx id)
+       (new-device-mark device zone id)
        (hint (hint-id id "domains")
              [:a.btn.toggle {:href          (str "/" (if open? (:close (vr/links v)) (vr/open-query v key)))
                              :data-nav      ""
@@ -870,9 +872,8 @@
       (sub-line device id)
       (merged-line device zone id)
       (reach-line device zone id)
-      (when (or (seq deco) (seq looked-up) (:device (:new device)) (seq unusual) (seq retries) (= :learning (:state (:hours device))))
+      (when (or (seq deco) (seq looked-up) (seq unusual) (seq retries) (= :learning (:state (:hours device))))
         [:div.pills
-         (new-device-pill device zone id)
          (unusual-pill device v zone dated? id)
          (retry-pill device v zone dated? id)
          (looked-up-pill device v zone dated? id)
@@ -963,12 +964,12 @@
      [:div.lead
       [:div.title
        (device-name device id :h3.name)
-       (presence-dot device ctx id)]
+       (presence-dot device ctx id)
+       (new-device-mark device zone id)]
       (sub-line device id)
       (merged-line device zone id)
-      (when (or (seq tags) (:device (:new device)))
+      (when (seq tags)
         [:div.pills
-         (new-device-pill device zone id)
          (map-indexed (fn [i t] (pill v t {:now now :zone zone :hint-id (hint-id id "tag" i)})) tags)])]
      [:p.seen
       [:span "Last seen online " [:span.when (nbsp (fmt-time zone last-seen))]]

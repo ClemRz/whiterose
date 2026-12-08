@@ -329,6 +329,7 @@ h2.name, h3.name {
    name on screen but after it for screen readers, which reach the name first. */
 .title > .presence-hint { order: -1; flex: none; margin-right: -2px; }
 .title > .name-hint { flex: 0 1 auto; min-width: 0; }
+.title > .new-device-hint { flex: none; display: inline-flex; }
 .presence {
   flex: none; width: 6px; height: 6px;
   border-radius: 50%; border: 1px solid var(--ink-2); background: var(--ink-2);
@@ -361,7 +362,6 @@ h2.name, h3.name {
 /* A baseline still being learned: muted words, no frame, so it never reads as a mark. */
 .learning { display: inline-flex; align-items: center; height: 20px; color: var(--ink-3); font-size: 12px; white-space: nowrap; }
 /* First sightings: ink, not pen (the pen is for picks, unusual hours and their flags). */
-.pill.new, .pill.new:hover { padding: 0 2px; border-color: transparent; background: transparent; }
 wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
 
 /* ------------------------------------------------------- the domains panel */
