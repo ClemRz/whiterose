@@ -103,8 +103,16 @@ details[open] > summary .caret { transform: rotate(180deg); }
 
 .top {
   display: flex; align-items: center; gap: 8px 20px; flex-wrap: wrap;
-  min-height: 56px; padding: 8px 0; border-bottom: 1px solid var(--ink);
+  position: relative; min-height: 56px; padding: 8px 0; border-bottom: 1px solid var(--ink);
 }
+/* The live view's countdown to its next refresh (navigate.js sets the
+   duration): a hairline resting on the header's rule, filling left to right. */
+.refresh {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 1px;
+  background: var(--rule-strong); transform: scaleX(0); transform-origin: left; pointer-events: none;
+}
+.refresh.running { animation: refresh-fill linear forwards; }
+@keyframes refresh-fill { to { transform: scaleX(1); } }
 .brand { display: flex; align-items: baseline; gap: 14px; min-width: 0; }
 h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.025em; line-height: 1; }
 /* The repository link: the GitHub mark, filled rather than stroked. */

@@ -29,6 +29,7 @@ export function navigate(q, mode = 'push') {
   else if (mode === 'replace') history.replaceState(null, '', url);
   markBusy();
   document.body.dispatchEvent(new CustomEvent(NAVIGATE_EVENT, {detail: {q: q || ''}}));
+  scheduleRefresh();
 }
 
 /** The current view's query string. */
@@ -110,12 +111,44 @@ function isLive() {
   return !!document.getElementById('view') && !['day', 'base', 'from', 'range'].some(k => params.has(k));
 }
 
+// The live view refetches itself every REFRESH_MS while it is on screen. The
+// count restarts with every navigation, so a refresh never lands just after
+// one; a refresh due while the tab is hidden waits until it is shown again.
+// #refresh, a hairline along the header's rule, fills over the count.
+const REFRESH_MS = 60000;
+let refreshTimer = 0;
+let refreshDue = false;
+
+function scheduleRefresh() {
+  clearTimeout(refreshTimer);
+  refreshDue = false;
+  const live = isLive();
+  const bar = document.getElementById('refresh');
+  if (bar) {
+    bar.hidden = !live;
+    bar.style.animationDuration = REFRESH_MS + 'ms';
+    // Restart the fill: drop the animation, flush styles, put it back.
+    bar.classList.remove('running');
+    void bar.offsetWidth;
+    if (live) bar.classList.add('running');
+  }
+  if (live) refreshTimer = setTimeout(refreshLive, REFRESH_MS);
+}
+
+function refreshLive() {
+  if (!isLive()) return;
+  if (document.hidden) refreshDue = true;
+  else navigate(currentQuery(), 'none');
+}
+
 export function install() {
   document.addEventListener('click', onClick);
   document.addEventListener('change', onDateChange);
   document.addEventListener('submit', onSubmit);
   document.addEventListener('keydown', onKey);
   window.addEventListener('popstate', () => navigate(currentQuery(), 'none'));
-  // Keep the rolling view current while it is on screen.
-  setInterval(() => { if (isLive() && !document.hidden) navigate(currentQuery(), 'none'); }, 60000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && refreshDue) navigate(currentQuery(), 'none');
+  });
+  scheduleRefresh();
 }

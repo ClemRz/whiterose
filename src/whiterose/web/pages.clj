@@ -1070,7 +1070,9 @@
               [:button {:type "button" :data-scale "own" :aria-pressed "true"} [:span.wide "Scale per device"] [:span.narrow "Own scale"]]
               [:button {:type "button" :data-scale "shared" :aria-pressed "false"} "Shared scale"]]
              (hint "hint-fetch-now" [:button#fetch-now.btn {:type "button"} "Fetch now"]
-                   "Fetch new lookups from Pi-hole now, without waiting for the next run")]]
+                   "Fetch new lookups from Pi-hole now, without waiting for the next run")]
+            ;; The live view's countdown to its next refresh (navigate.js shows it).
+            [:div#refresh.refresh.needs-js {:aria-hidden "true" :hidden true}]]
            view-hiccup]
           [:div#tip {:role "tooltip"}]]])))
 
