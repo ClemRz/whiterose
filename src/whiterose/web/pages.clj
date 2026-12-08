@@ -14,6 +14,7 @@
   (:require [clojure.string :as str]
             [hiccup2.core :as h]
             [jsonista.core :as json]
+            [whiterose.card-order :as card-order]
             [whiterose.device-picks :as device-picks]
             [whiterose.device-series :as device-series]
             [whiterose.device-tags :as device-tags]
@@ -586,10 +587,26 @@
    (when-let [text (and hidden (hidden-text v hidden zone))]
      [:span.hidden text])])
 
+(defn- sort-switch
+  "The cards' order (`whiterose.card-order/presets`): links in a segmented
+  group, the current one pressed."
+  [v]
+  [:div.sorts
+   [:span.label "Sort"]
+   [:div.seg {:role "group" :aria-label "Sort devices"}
+    (for [{:keys [id label title]} card-order/presets]
+      (hint (hint-id "sort" (or (some-> id name) "busiest"))
+            [:a {:class        "btn"
+                 :href         (str "/" (vr/sort-query v id))
+                 :data-nav     ""
+                 :aria-current (when (= id (:sort v)) "true")}
+             label]
+            title))]])
+
 (defn- tag-bar
   "The text filter, the query types, then every tag of the view's devices
   to filter on (the window's flags first), a way to clear the tag filter,
-  and the limits."
+  the cards' order and the limits."
   [v {:keys [facets hidden zone]}]
   [:div.tagbar
    (text-filter v)
@@ -598,6 +615,7 @@
     (map-indexed (fn [i f] (pill v f {:n (:count f) :hint-id (hint-id "tag" i)})) facets)
     (when (seq (:tags v))
       [:a.btn.clear {:href (str "/" (vr/untagged-query v)) :data-nav ""} "Clear tags"])]
+   (sort-switch v)
    (limits)])
 
 (defn- private-mac-note

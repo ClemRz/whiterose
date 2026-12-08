@@ -6,6 +6,7 @@
             [starfederation.datastar.clojure.api :as d*]
             [starfederation.datastar.clojure.api.sse :as sse]
             [starfederation.datastar.clojure.protocols :as d*-protocols]
+            [whiterose.card-order :as card-order]
             [whiterose.device-merges :as device-merges]
             [whiterose.device-picks :as device-picks]
             [whiterose.device-series :as device-series]
@@ -255,7 +256,7 @@
                       with-flags
                       present))
         hides   (hidden ds v qt pivot merged)
-        all     (with-you (with-hidden all hides) you)
+        all     (card-order/arrange (:sort v) (with-you (with-hidden all hides) you))
         found   (filterv #(device-series/matches-query? (:q v) %) all)
         ;; Silent means no lookup at all reached Pi-hole, hidden ones included.
         active  (cond-> (map :key all)

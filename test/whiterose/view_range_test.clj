@@ -488,3 +488,23 @@
   (testing "anything but -PTR counts every lookup"
     (is (nil? (:qtype (vr/view {"qtype" "A"} zone now))))
     (is (= "" (:self (vr/links (vr/view {"qtype" "bogus"} zone now)))))))
+
+(deftest the-cards-order-is-in-the-url-and-follows-every-link
+  (let [mac "86:91:de:5a:d0:f5"
+        f   (+ dec-1 36000)
+        t   (+ dec-1 39600)
+        v   (vr/view {"day" "2026-12-01" "from" (str f) "to" (str t) "open" mac "sort" "address"} zone now)
+        l   (vr/links v)]
+    (is (= :address (:sort v)))
+    (is (= (str "?day=2026-11-30&open=" mac "&sort=address") (:prev-day l)) "day links keep it")
+    (is (= (str "?range=week&open=" mac "&sort=address") (get-in l [:ranges :week])))
+    (is (= (str "?day=2026-12-01&open=" mac "&sort=address") (:reset l)) "zoom links keep it")
+    (is (= (str "?open=" mac "&sort=address&") (vr/pan-prefix v)) "a drag keeps it")
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&sort=address&") (vr/pivot-prefix v)) "a pivot keeps it")
+    (is (= [["open" mac] ["sort" "address"]] (vr/query-pairs (vr/day-form-params v))) "the day picker keeps it")
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac "&sort=name") (vr/sort-query v :name)))
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac) (vr/sort-query v nil))
+        "busiest first leaves the parameter out"))
+  (testing "anything else is busiest first"
+    (is (nil? (:sort (vr/view {"sort" "busiest"} zone now))))
+    (is (= "" (:self (vr/links (vr/view {"sort" "bogus"} zone now)))))))

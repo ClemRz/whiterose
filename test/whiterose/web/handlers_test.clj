@@ -603,6 +603,36 @@
         (is (str/includes? b "hint-device-86-91-de-5a-d0-f5-you"))
         (is (= 1 (yous b)))))))
 
+(deftest the-cards-sort-busiest-first-by-name-or-by-address
+  (let [now   (quot (System/currentTimeMillis) 1000)
+        macs  {"Zebra TV" "aa:00:00:00:00:01" "apple tv" "aa:00:00:00:00:02" "Mantel clock" "aa:00:00:00:00:03"}
+        ;; name, address, lookups
+        devs  [["Zebra TV" "192.168.68.20" 3] ["apple tv" "192.168.68.100" 1] ["Mantel clock" "192.168.68.9" 2]]
+        id    (atom 0)]
+    (doseq [[nm ip n] devs
+            :let [m (macs nm)]]
+      (devices/seen! *ds* {:mac m :at now})
+      (devices/named! *ds* {:mac m :name nm :source :deco :at now})
+      (lookups/insert! *ds* zone (vec (for [i (range n)]
+                                        {:id (swap! id inc) :at (- now 120.0 i) :client-ip ip :device m
+                                         :domain "a.example" :qtype "A" :status "FORWARDED" :verdict :allowed}))))
+    (state/put! *ds* :fetched-from (- now 86400))
+    (state/put! *ds* :fetched-until now)
+    (let [body  #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))
+          order (fn [b] (->> (re-seq #"<section class=\"row\"[^>]*>.*?<h2 class=\"name\" title=\"([^\"]+)\"" b)
+                             (mapv second)))]
+      (is (= ["Zebra TV" "Mantel clock" "apple tv"] (order (body {}))) "busiest first")
+      (is (= ["apple tv" "Mantel clock" "Zebra TV"] (order (body {"sort" "name"}))) "A to Z, case ignored")
+      (is (= ["Mantel clock" "Zebra TV" "apple tv"] (order (body {"sort" "address"}))) ".9, .20, .100")
+      (testing "the switch: links that keep the view, the current one pressed"
+        (let [b (body {"sort" "name" "q" "t"})]
+          (is (re-find #"<div class=\"sorts\"><span class=\"label\">Sort</span><div aria-label=\"Sort devices\" class=\"seg\" role=\"group\">" b))
+          (is (re-find #"<a aria-current=\"true\" [^>]*href=\"/\?q=t&amp;sort=name\">Name</a>" b))
+          (is (str/includes? b "href=\"/?q=t\"") "Busiest")
+          (is (str/includes? b "href=\"/?q=t&amp;sort=address\""))
+          (is (re-find #"</nav><div class=\"sorts\">" b) "right of the tags")
+          (hints-resolve b))))))
+
 (deftest a-domain-pivots-to-the-devices-that-look-it-up
   (seed!)
   (let [now  (quot (System/currentTimeMillis) 1000)

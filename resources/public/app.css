@@ -272,6 +272,10 @@ input[type="search"] { width: 240px; max-width: 100%; }
 /* All lookups / Names only, then what Names only hides, in secondary ink. */
 .qtypes { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; flex: none; min-width: 0; }
 .qtypes .hidden { color: var(--ink-2); font-size: 12px; max-width: 75ch; }
+/* Busiest / Name / Address: pushed to the right of the tags, before the limits. */
+.sorts { display: inline-flex; align-items: baseline; gap: 6px; flex: none; margin-left: auto; }
+.sorts .label { color: var(--ink-2); font-size: 12px; }
+.sorts + .limits { margin-left: 0; }
 
 /* A pivot: the devices that reach one domain or company. */
 .pivot {
@@ -547,6 +551,7 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
   .limits { margin-left: 0; order: -1; flex: none; max-width: 9.5em; }
   .limits summary { line-height: 1.2; text-wrap: balance; }
   .tagbar .filter { order: -2; }
+  .sorts { margin-left: 0; }
   .limits ul { left: auto; right: 0; }
   .axis-row { grid-template-columns: minmax(0, 1fr); }
   .axis-lead { display: none; }
