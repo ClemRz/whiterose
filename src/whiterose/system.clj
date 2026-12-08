@@ -5,8 +5,8 @@
             [whiterose.config :as config]
             [whiterose.db.connection :as connection]
             [whiterose.db.migrations :as migrations]
-            [whiterose.ingest-schedule :as schedule]
-            [whiterose.pihole.client :as pihole]
+            [whiterose.ingest.schedule :as schedule]
+            [whiterose.source.pihole.client :as pihole]
             [whiterose.web.server :as server])
   (:import (java.time ZoneId)))
 

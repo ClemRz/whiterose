@@ -11,7 +11,7 @@
   every browser out. `/healthz`, the sign-in page and what it loads stay open."
   (:require [clojure.string :as str]
             [starfederation.datastar.clojure.api :as d*]
-            [whiterose.secret :as secret]
+            [whiterose.config.secret :as secret]
             [whiterose.time :as time]
             [whiterose.web.pages :as pages]
             [whiterose.web.response :as response])

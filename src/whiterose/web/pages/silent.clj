@@ -1,7 +1,7 @@
 (ns whiterose.web.pages.silent
   "The silent devices below the cards: seen online in the window, with no
-  lookup in it (`whiterose.silent-devices`)."
-  (:require [whiterose.device-series :as device-series]
+  lookup in it (`whiterose.signal.silent-devices`)."
+  (:require [whiterose.device.series :as device-series]
             [whiterose.time :as time]
             [whiterose.web.pages.card :as card]
             [whiterose.web.ui :as ui :refer [hint]]))

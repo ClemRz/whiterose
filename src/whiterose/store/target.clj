@@ -1,12 +1,12 @@
 (ns whiterose.store.target
-  "The reads of the pivot (`whiterose.domain-devices`) that only a target
+  "The reads of the pivot (`whiterose.domain.pivot`) that only a target
   has: a domain, {:domain name}, or a TrackerDB company's domains,
   {:company id}. Its bars, minutes and totals are the main view's reads
   with the target as their source (`whiterose.store.counts`).
 
-  Each takes the read context `rc` (`whiterose.read-context`): a merged
+  Each takes the read context `rc` (`whiterose.view.read-context`): a merged
   device's MACs are one device (`:intervals`), and filter `:qt`
-  (`whiterose.query-types`, nil for every lookup) applies as in the main
+  (`whiterose.view.query-types`, nil for every lookup) applies as in the main
   view (`whiterose.store.qtype-sql`)."
   (:require [clojure.spec.alpha :as s]
             [clojure.string :as str]

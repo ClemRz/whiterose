@@ -1,7 +1,7 @@
 (ns whiterose.web.pages.status
   "The header's freshness line: whether the last run reached Pi-hole and
   the Deco, how far the fetch goes, and whether runs have stopped."
-  (:require [whiterose.source-status :as source-status]
+  (:require [whiterose.source.status :as source-status]
             [whiterose.time :as time]
             [whiterose.web.ui :as ui :refer [hint]]))
 
@@ -30,7 +30,7 @@
    :not-configured ["off" "not configured"]})
 
 (defn- source-light
-  "One source's status light (`whiterose.source-status/light`): its icon and
+  "One source's status light (`whiterose.source.status/light`): its icon and
   a dot (filled when reached, a ring when not, dashed when off), named by
   the source and its state, the words in its hint. Nil before the first run
   tried it."

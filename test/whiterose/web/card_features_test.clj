@@ -1,6 +1,6 @@
 (ns whiterose.web.card-features-test
   (:require [clojure.test :refer [deftest is]]
-            [whiterose.device-tags :as tags]
+            [whiterose.device.tags :as tags]
             [whiterose.web.card-features :as cf]))
 
 (defn- flag-of [id] (:flag (first (filter #(= id (:id %)) cf/features))))

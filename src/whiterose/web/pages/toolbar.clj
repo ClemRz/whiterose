@@ -3,9 +3,9 @@
   the previous and next one, Last 24 h, the zoom, and the bar colors'
   legend."
   (:require [clojure.string :as str]
-            [whiterose.axis :as axis]
-            [whiterose.period :as period]
-            [whiterose.view-range :as vr]
+            [whiterose.time.period :as period]
+            [whiterose.view.axis :as axis]
+            [whiterose.view.range :as vr]
             [whiterose.web.ui :as ui :refer [hint]]))
 
 (def ^:private arrow-left (ui/icon "M10 3 5 8l5 5"))

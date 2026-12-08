@@ -20,9 +20,9 @@
             [clojure.tools.logging :as log]
             [next.jdbc :as jdbc]
             [whiterose.config :as config]
+            [whiterose.device.mac :as mac]
             [whiterose.ingest :as ingest]
-            [whiterose.ingest-schedule :as schedule]
-            [whiterose.mac :as mac]
+            [whiterose.ingest.schedule :as schedule]
             [whiterose.store.merges :as merges]
             [whiterose.system :as system]
             [whiterose.time :as time])

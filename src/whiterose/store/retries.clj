@@ -1,6 +1,6 @@
 (ns whiterose.store.retries
   "Retries: lookups asked again after a longer wait, counted per device and
-  minute in `minute_retry_count` (`whiterose.retry-bursts` reads them).
+  minute in `minute_retry_count` (`whiterose.signal.retry-bursts` reads them).
 
   The count of a minute is always made afresh from the raw log
   (`recount-retries!`), so the order lookups arrive in, or a lookup moved to

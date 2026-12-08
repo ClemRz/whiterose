@@ -1,15 +1,15 @@
 (ns whiterose.store.lookups-qtype-test
-  "The PTR counts and the query-type filter (`whiterose.query-types`) in
+  "The PTR counts and the query-type filter (`whiterose.view.query-types`) in
   every read that takes it."
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [next.jdbc :as jdbc]
             [next.jdbc.result-set :as rs]
-            [whiterose.query-types :as query-types]
             [whiterose.store.counts :as counts]
             [whiterose.store.lookups :as lookups]
             [whiterose.store.merges :as merges]
             [whiterose.store.target :as target]
-            [whiterose.test-db :refer [*ds* rc with-db]])
+            [whiterose.test-db :refer [*ds* rc with-db]]
+            [whiterose.view.query-types :as query-types])
   (:import (java.time ZoneId)))
 
 (use-fixtures :each with-db)

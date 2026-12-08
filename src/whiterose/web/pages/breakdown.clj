@@ -2,11 +2,11 @@
   "A device's open domains panel: the selected bar, what it did for the
   first time, its blocked and allowed domains, and the home devices it
   looked up or was looked up by."
-  (:require [whiterose.domain-info :as domain-info]
-            [whiterose.lan-lookups :as lan-lookups]
-            [whiterose.period :as period]
+  (:require [whiterose.domain.info :as domain-info]
+            [whiterose.signal.lan-lookups :as lan-lookups]
             [whiterose.time :as time]
-            [whiterose.view-range :as vr]
+            [whiterose.time.period :as period]
+            [whiterose.view.range :as vr]
             [whiterose.web.ui :as ui :refer [fmt-num hint plural]])
   (:import (java.time LocalDate ZonedDateTime)
            (java.time.format DateTimeFormatter)))

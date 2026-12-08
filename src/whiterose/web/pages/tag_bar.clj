@@ -1,10 +1,10 @@
 (ns whiterose.web.pages.tag-bar
   "The bar above the cards: the text filter, the query types, the tags to
   filter on, the cards' order, and what whiterose can't see."
-  (:require [whiterose.card-order :as card-order]
-            [whiterose.query-types :as query-types]
-            [whiterose.time :as time]
-            [whiterose.view-range :as vr]
+  (:require [whiterose.time :as time]
+            [whiterose.view.card-order :as card-order]
+            [whiterose.view.query-types :as query-types]
+            [whiterose.view.range :as vr]
             [whiterose.web.ui :as ui]))
 
 (defn- limits
@@ -60,7 +60,7 @@
      [:span.hidden text])])
 
 (defn- sort-switch
-  "The cards' order (`whiterose.card-order/presets`): links in a segmented
+  "The cards' order (`whiterose.view.card-order/presets`): links in a segmented
   group, the current one pressed."
   [v]
   [:div.sorts

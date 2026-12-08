@@ -4,9 +4,9 @@
   segmented switches, tag pills, numbers and spans in words."
   (:require [clojure.spec.alpha :as s]
             [clojure.string :as str]
-            [whiterose.device-tags :as device-tags]
+            [whiterose.device.tags :as device-tags]
             [whiterose.time :as time]
-            [whiterose.view-range :as vr]))
+            [whiterose.view.range :as vr]))
 
 (defn fmt-num
   "\"12,345\"."
@@ -30,7 +30,7 @@
   (str prefix (str/replace key #"[^0-9A-Za-z]" "-")))
 
 (defn hidden-inputs
-  "Hidden inputs carrying `params` (see `whiterose.view-range/query-pairs`)
+  "Hidden inputs carrying `params` (see `whiterose.view.range/query-pairs`)
   through a GET form."
   [params]
   (for [[k value] (vr/query-pairs params)]

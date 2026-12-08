@@ -7,18 +7,18 @@
   hourly rollup `hour_count`), or a target, {:domain name} or {:company
   id} (`whiterose.store.target`), that target's lookups only, from the raw
   log (indexed by domain). Either way the rows have the same shape, so the
-  pivot (`whiterose.domain-devices`) draws its traces as the main view does.
+  pivot (`whiterose.domain.pivot`) draws its traces as the main view does.
 
   Reads that group or filter by device take the read context `rc`
-  (`whiterose.read-context`): its merges in force (`:intervals`) name the
+  (`whiterose.view.read-context`): its merges in force (`:intervals`) name the
   device a row is through `whiterose.store.merges/device-sql`, so merged
   MACs read as one device. Reads of what a view counts also apply its
-  query-type filter (`:qt`, `whiterose.query-types`; nil, every lookup):
+  query-type filter (`:qt`, `whiterose.view.query-types`; nil, every lookup):
   the PTR counts are subtracted, or read alone
   (`whiterose.store.qtype-sql`)."
   (:require [clojure.string :as str]
             [next.jdbc :as jdbc]
-            [whiterose.domain-summary :as domain-summary]
+            [whiterose.domain.summary :as domain-summary]
             [whiterose.store.merges :as merges]
             [whiterose.store.qtype-sql :as qtype-sql]
             [whiterose.store.sql :as sql]
@@ -174,7 +174,7 @@
   "Rows {:device :n :minutes :first_minute}: for each device and each number
   `n` > 0 of lookups from `source` a minute in [from, to) had, how many
   minutes had it and the first of them. What a device's busiest and usual
-  minutes are read from (`whiterose.device-series/histogram-stats`), at a
+  minutes are read from (`whiterose.device.series/histogram-stats`), at a
   few rows per device whatever the window (see `minute-rows`). With merges,
   the minutes of a merged device's MACs add up first."
   [{:keys [ds intervals qt]} source from to]
@@ -203,10 +203,10 @@
 ;; ---------------------------------------------------------------------------
 
 (defn domain-counts
-  "The domains `device` looked up (`whiterose.domain-summary/summarize`,
+  "The domains `device` looked up (`whiterose.domain.summary/summarize`,
   lists cut to `limit`) in the windows `spans` ([[from to] ...]) from the
   raw log plus on `days` (ISO dates) from the daily counts, kept forever
-  (`whiterose.period/split-days`). Under filter `qt` (:names), PTR
+  (`whiterose.time.period/split-days`). Under filter `qt` (:names), PTR
   lookups are left out, and so are the days before its `:since-day`."
   [{:keys [ds intervals qt]} device {:keys [spans days]} limit]
   (let [days        (qtype-sql/since-days days qt)
@@ -293,7 +293,7 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Each device's last minute, and its hours: silent devices
-;; (`whiterose.silent-devices`) and unusual hours (`whiterose.unusual-hours`)
+;; (`whiterose.signal.silent-devices`) and unusual hours (`whiterose.signal.unusual-hours`)
 ;; ---------------------------------------------------------------------------
 
 (defn last-lookup-at

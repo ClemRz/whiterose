@@ -2,16 +2,16 @@
   "The ingest against stand-ins for Pi-hole and the Deco."
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [next.jdbc :as jdbc]
-            [whiterose.deco.client :as deco]
             [whiterose.ingest :as ingest]
-            [whiterose.pihole.client :as pihole]
+            [whiterose.source.deco.client :as deco]
+            [whiterose.source.pihole.client :as pihole]
+            [whiterose.source.trackerdb :as trackerdb]
             [whiterose.store.device-attrs :as attrs]
             [whiterose.store.devices :as devices]
             [whiterose.store.ingest-state :as state]
             [whiterose.store.lookups :as lookups]
             [whiterose.store.trackerdb :as trackerdb-store]
-            [whiterose.test-db :refer [*ds* with-db]]
-            [whiterose.trackerdb :as trackerdb])
+            [whiterose.test-db :refer [*ds* with-db]])
   (:import (java.io File)
            (java.time ZoneId)))
 

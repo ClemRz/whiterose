@@ -1,12 +1,12 @@
 // A trace's marks, as the server writes them in its data-* attributes
-// (whiterose.trace-marks): entries joined by ";", fields by "|", the label
+// (whiterose.view.trace-marks): entries joined by ";", fields by "|", the label
 // last (it may hold "|" itself). Entries with a bad time or no label are
 // left out.
 //
 //   data-picks                            "unixSeconds|kind|label;..."
 //   data-unusual, data-quiet, data-retries  "from|to|label;..."
 
-/** data-picks: "unixSeconds|kind|label;..." (whiterose.trace-marks) → [{t, kind, label}], sorted by time. */
+/** data-picks: "unixSeconds|kind|label;..." (whiterose.view.trace-marks) → [{t, kind, label}], sorted by time. */
 export function parsePicks(raw) {
   if (!raw) return [];
   return raw.split(';').map(entry => {
@@ -15,7 +15,7 @@ export function parsePicks(raw) {
   }).filter(p => Number.isFinite(p.t) && p.label).sort((a, b) => a.t - b.t);
 }
 
-/** data-unusual, data-quiet, data-retries: "from|to|label;..." (whiterose.trace-marks)
+/** data-unusual, data-quiet, data-retries: "from|to|label;..." (whiterose.view.trace-marks)
  *  → [{t0, t1, label}], sorted by time. */
 export function parseSpans(raw) {
   if (!raw) return [];

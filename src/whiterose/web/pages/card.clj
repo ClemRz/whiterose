@@ -9,13 +9,13 @@
   feature list (`whiterose.web.card-features`) names and the card draws in
   its order (`parts`)."
   (:require [clojure.string :as str]
-            [whiterose.device-picks :as device-picks]
-            [whiterose.device-series :as device-series]
-            [whiterose.mac :as mac]
-            [whiterose.retry-bursts :as retry-bursts]
+            [whiterose.device.mac :as mac]
+            [whiterose.device.series :as device-series]
+            [whiterose.signal.picks :as device-picks]
+            [whiterose.signal.retry-bursts :as retry-bursts]
+            [whiterose.signal.unusual-hours :as unusual-hours]
             [whiterose.time :as time]
-            [whiterose.unusual-hours :as unusual-hours]
-            [whiterose.view-range :as vr]
+            [whiterose.view.range :as vr]
             [whiterose.web.pages.breakdown :as breakdown]
             [whiterose.web.ui :as ui :refer [fmt-num hint plural]]))
 
@@ -66,7 +66,7 @@
       :else           "always")))
 
 (defn merged-line
-  "The other MACs a device's lookups came from (`whiterose.device-merges/periods`),
+  "The other MACs a device's lookups came from (`whiterose.device.merges/periods`),
   each with when: merged by hand, so its history is one card. Nil without."
   [{:keys [merged]} zone id]
   (when (seq merged)
@@ -81,7 +81,7 @@
   {:online "Online" :offline "Offline" :unknown "Online status unknown"})
 
 (defn- presence-text
-  "What a device's presence dot says (`whiterose.presence/state`), in words:
+  "What a device's presence dot says (`whiterose.device.presence/state`), in words:
   its hint."
   [zone {:keys [state last-seen why]} stale-since]
   (let [seen (if last-seen
@@ -139,7 +139,7 @@
 
 (defn reach-line
   "In a pivot, when the device first and last looked its target up, over all
-  of whiterose's records (`whiterose.domain-devices`). Nil outside a pivot."
+  of whiterose's records (`whiterose.domain.pivot`). Nil outside a pivot."
   [{:keys [reach]} {:keys [zone id]}]
   (when-let [{first-at :first last-at :last :keys [since-records?]} reach]
     [:p.reach
@@ -168,7 +168,7 @@
   probably not reaching it): a circling arrow and the retried lookups, a
   link zooming, in context, from its earliest burst to its latest (gaps
   between them included), with its domains open for that span
-  (`whiterose.view-range/focus-query`)."
+  (`whiterose.view.range/focus-query`)."
   [{:keys [key retries]} {{:keys [from to] :as v} :v :keys [zone dated? id]}]
   (when (seq retries)
     (let [f    (max from (:from (first retries)))
@@ -187,7 +187,7 @@
   "The card's mark when the device looked up other home devices in the
   window: a magnifier and how many, a link zooming, in context, from its
   first such lookup to its last (whole minutes), with its domains open for
-  that span (`whiterose.view-range/focus-query`)."
+  that span (`whiterose.view.range/focus-query`)."
   [{:keys [key looked-up]} {{:keys [from to] :as v} :v :keys [zone dated? id]}]
   (when (seq looked-up)
     (let [n    (device-picks/home-devices looked-up)
@@ -306,7 +306,7 @@
 (def ^:private close-icon (ui/icon "m4 4 8 8M12 4l-8 8"))
 
 (defn device-row
-  "The card of `device` (`whiterose.device-series/series`, with what the
+  "The card of `device` (`whiterose.device.series/series`, with what the
   card features added) in view `v`: what each of `ctx`'s `:features`
   draws, in their order, after its name (`:mark`), under its addresses
   (`:line`), in its pills (`:pill`, then `:note`), in its trace's words

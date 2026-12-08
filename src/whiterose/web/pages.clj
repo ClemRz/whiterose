@@ -3,9 +3,9 @@
 
   The page reads as a drum record: one shared time axis, then one row per
   device, its name, addresses and tags in a fixed left column and its trace across
-  the rest, with red-pen picks (`whiterose.device-picks`) on the moments
+  the rest, with red-pen picks (`whiterose.signal.picks`) on the moments
   worth a look and a red-pen underline under the hours a device is usually
-  quiet in and was busy (`whiterose.unusual-hours`).
+  quiet in and was busy (`whiterose.signal.unusual-hours`).
 
   The page works without JavaScript (every control is a link or a GET form);
   with it, `js/navigate.js` turns those into Datastar requests that patch
@@ -18,10 +18,10 @@
   (:require [clojure.string :as str]
             [hiccup2.core :as h]
             [jsonista.core :as json]
-            [whiterose.axis :as axis]
-            [whiterose.period :as period]
             [whiterose.time :as time]
-            [whiterose.view-range :as vr]
+            [whiterose.time.period :as period]
+            [whiterose.view.axis :as axis]
+            [whiterose.view.range :as vr]
             [whiterose.web.pages.card :as card]
             [whiterose.web.pages.layout :as layout]
             [whiterose.web.pages.pivot :as pivot]
@@ -113,8 +113,8 @@
 
 (defn view-region
   "The `#view` region for view `v` and its `devices` (from
-  `whiterose.device-series/series`, with tags and home-network lookups),
-  then the `:silent` devices of `ctx` (`whiterose.silent-devices`)."
+  `whiterose.device.series/series`, with tags and home-network lookups),
+  then the `:silent` devices of `ctx` (`whiterose.signal.silent-devices`)."
   [{:keys [from to bucket latest base] :as v} devices {:keys [zone] :as ctx}]
   (let [{:keys [fetched-from fetched-until]} (:coverage ctx)
         pivot (:pivot ctx)

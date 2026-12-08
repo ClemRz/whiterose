@@ -11,7 +11,7 @@
   retries of the minutes touched recounted (`whiterose.store.retries`).
 
   Reads that group by device take the read context `rc`
-  (`whiterose.read-context`) and name the device a row is, by its merges
+  (`whiterose.view.read-context`) and name the device a row is, by its merges
   in force (`:intervals`), through `whiterose.store.merges/device-sql`, so
   merged MACs read as one device."
   (:require [next.jdbc :as jdbc]

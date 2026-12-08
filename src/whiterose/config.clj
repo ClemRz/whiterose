@@ -8,15 +8,15 @@
   - `#env` reads through `*getenv*`, so tests can supply a fixed environment.
   - `#secret NAME` reads the variable NAME, or else the file named by NAME_FILE
     (for systemd credentials or container secrets), and wraps the value in a
-    `whiterose.secret/Secret` that never prints."
+    `whiterose.config.secret/Secret` that never prints."
   (:require [aero.core :as aero]
             [clojure.java.io :as io]
             [clojure.spec.alpha :as s]
             [clojure.string :as str]
             [integrant.core :as ig]
-            [whiterose.device-names :as device-names]
-            [whiterose.mac :as mac]
-            [whiterose.secret :as secret])
+            [whiterose.config.secret :as secret]
+            [whiterose.device.mac :as mac]
+            [whiterose.ingest.device-names :as device-names])
   (:import (java.time ZoneId DateTimeException)))
 
 (defmethod aero/reader 'ig/ref [_ _ value]

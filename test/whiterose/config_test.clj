@@ -2,7 +2,7 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [whiterose.config :as config]
-            [whiterose.secret :as secret])
+            [whiterose.config.secret :as secret])
   (:import (java.io File)))
 
 (defn- with-env [env f]

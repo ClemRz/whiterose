@@ -12,7 +12,7 @@
     the lists it runs on (only read when one of them runs);
   - `:enrich` (fn [req read devices]): `devices` with what it adds to each,
     `read` being its `:read` (nil without);
-  - `:flag`, a filter tag (`whiterose.device-tags`, its `:icon` drawn
+  - `:flag`, a filter tag (`whiterose.device.tags`, its `:icon` drawn
     before its label), and `:flag?` (fn [device]), optional: a device gets
     the flag when `:flag?` holds;
   - `:mark`, `:line`, `:pill`, `:note`, `:trace-text` and `:trace-attrs`
@@ -21,9 +21,9 @@
     trace's words and as the trace's `data-*` attributes; nil when the
     device has nothing of it (see `whiterose.web.pages.card/device-row`).
 
-  `req` is the request: {:rc the read context (`whiterose.read-context`),
+  `req` is the request: {:rc the read context (`whiterose.view.read-context`),
   :v the view, :pivot its pivot (nil outside one), :tag-config, :presence
-  (what presence needs, `whiterose.presence/context`), :viewer-ip, :reads
+  (what presence needs, `whiterose.device.presence/context`), :viewer-ip, :reads
   (each feature's `:read`, delayed: `request`), :current-macs (the MACs
   each merged device of the list is now, `run`)}.
 
@@ -31,17 +31,17 @@
   feature is one namespace for what it computes, its CSS, its test, and
   one entry here."
   (:require [clojure.spec.alpha :as s]
-            [whiterose.device-merges :as device-merges]
-            [whiterose.device-tags :as device-tags]
-            [whiterose.first-seen :as first-seen]
-            [whiterose.lan-lookups :as lan-lookups]
-            [whiterose.presence :as presence]
-            [whiterose.query-types :as query-types]
-            [whiterose.retry-bursts :as retry-bursts]
+            [whiterose.device.merges :as device-merges]
+            [whiterose.device.presence :as presence]
+            [whiterose.device.tags :as device-tags]
+            [whiterose.signal.first-seen :as first-seen]
+            [whiterose.signal.lan-lookups :as lan-lookups]
+            [whiterose.signal.retry-bursts :as retry-bursts]
+            [whiterose.signal.unusual-hours :as unusual-hours]
             [whiterose.store.counts :as counts]
             [whiterose.store.device-attrs :as device-attrs]
             [whiterose.store.leases :as leases]
-            [whiterose.unusual-hours :as unusual-hours]
+            [whiterose.view.query-types :as query-types]
             [whiterose.web.pages.card :as card]
             [whiterose.web.ui :as ui]))
 
@@ -51,7 +51,7 @@
 
 (defn- with-presence
   "`devices` with `:presence`, whether each is online now
-  (`whiterose.presence/state`); nil for a card that is not a device's MAC. A
+  (`whiterose.device.presence/state`); nil for a card that is not a device's MAC. A
   merged device was last seen when the latest of the MACs it is now was."
   [{:keys [current-macs presence] {:keys [ds]} :rc} _ devices]
   (let [seen (leases/last-seen ds (vec (into #{} cat (vals current-macs))))]
@@ -78,7 +78,7 @@
 
 (defn- with-firsts
   "`devices` with `:new` {:domains n :companies n :device first-seen}: what
-  each one did for the first time in the window (`whiterose.first-seen`)."
+  each one did for the first time in the window (`whiterose.signal.first-seen`)."
   [_ {:keys [counts] new-devices :devices} devices]
   (mapv (fn [{:keys [key] :as d}]
           (assoc d :new (cond-> (merge {:domains 0 :companies 0} (get counts key))
@@ -88,7 +88,7 @@
 (defn- with-unusual-hours
   "`devices` with `:hours`, the baseline of their usual hours, and
   `:unusual`, the window's spans at hours each one is usually quiet
-  (`whiterose.unusual-hours`)."
+  (`whiterose.signal.unusual-hours`)."
   [{:keys [rc v]} _ devices]
   (let [by-device (unusual-hours/for-view rc v (mapv :key devices))]
     (mapv (fn [{:keys [key] :as d}]
@@ -98,14 +98,14 @@
 
 (defn- with-retry-bursts
   "`devices` with `:retries`, the window's bursts of asking again
-  (`whiterose.retry-bursts`)."
+  (`whiterose.signal.retry-bursts`)."
   [{:keys [rc v]} _ devices]
   (let [by-device (retry-bursts/for-view rc v (mapv :key devices))]
     (mapv #(assoc % :retries (get by-device (:key %) [])) devices)))
 
 (defn- with-lan-lookups
   "`devices` with `:looked-up` (home devices each one looked up in the window)
-  and `:looked-up-by` (`whiterose.lan-lookups`)."
+  and `:looked-up-by` (`whiterose.signal.lan-lookups`)."
   [{:keys [rc] {:keys [from to]} :v} _ devices]
   (let [es  (lan-lookups/labeled-edges rc from to (map :key devices))
         out (group-by :from es)
@@ -113,7 +113,7 @@
     (mapv #(assoc % :looked-up (get out (:key %) []) :looked-up-by (get in (:key %) [])) devices)))
 
 (defn- with-tags
-  "`devices` with their `:tags` (`whiterose.device-tags/tags`): a merged
+  "`devices` with their `:tags` (`whiterose.device.tags/tags`): a merged
   device's are the newest of the MACs it is now."
   [{:keys [current-macs tag-config] {:keys [ds]} :rc} _ devices]
   (let [attrs (device-attrs/current ds (vec (into #{} cat (vals current-macs))))]
@@ -225,7 +225,7 @@
 
 (defn- current-macs
   "{mac [mac ...]}: the MACs each of `devices` is now, a merged device's
-  all of them (`whiterose.device-merges/current-macs`), shared by the
+  all of them (`whiterose.device.merges/current-macs`), shared by the
   features that read by MAC (tags, presence)."
   [{{:keys [intervals now]} :rc} devices]
   (into {} (keep (fn [{:keys [mac]}] (when mac [mac (device-merges/current-macs intervals mac now)])))
@@ -255,8 +255,8 @@
 
 (s/fdef flags
   :args (s/cat :features (s/coll-of map?) :device map?)
-  :ret  (s/coll-of :whiterose.device-tags/tag :kind vector?))
+  :ret  (s/coll-of :whiterose.device.tags/tag :kind vector?))
 
 (s/fdef flag-tags
   :args (s/cat :features (s/coll-of map?))
-  :ret  (s/coll-of :whiterose.device-tags/tag :kind vector?))
+  :ret  (s/coll-of :whiterose.device.tags/tag :kind vector?))

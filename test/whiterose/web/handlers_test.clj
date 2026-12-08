@@ -2,9 +2,8 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing use-fixtures]]
             [next.jdbc :as jdbc]
-            [whiterose.ingest-schedule :as schedule]
-            [whiterose.query-types :as query-types]
-            [whiterose.secret :as secret]
+            [whiterose.config.secret :as secret]
+            [whiterose.ingest.schedule :as schedule]
             [whiterose.store.device-attrs :as attrs]
             [whiterose.store.devices :as devices]
             [whiterose.store.domain-companies :as domain-companies]
@@ -14,6 +13,7 @@
             [whiterose.store.merges :as merges]
             [whiterose.store.trackerdb :as trackerdb]
             [whiterose.test-db :refer [*ds* with-db]]
+            [whiterose.view.query-types :as query-types]
             [whiterose.web.auth :as auth]
             [whiterose.web.handlers :as handlers])
   (:import (java.io ByteArrayInputStream)

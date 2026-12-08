@@ -1,5 +1,5 @@
 (ns whiterose.store.qtype-sql
-  "The query-type filter (`whiterose.query-types`) in SQL: the pieces a read
+  "The query-type filter (`whiterose.view.query-types`) in SQL: the pieces a read
   builds its query from so that it counts what filter `qt` counts.
 
   `qt` is nil (every lookup) or {:kind :since :since-day}: `:kind` :names
@@ -10,7 +10,7 @@
   Nothing before `:since` (`since-unit`) or `:since-day` (`since-days`) can
   be told apart, so a filtered read counts none of it. Pure."
   (:require [clojure.spec.alpha :as s]
-            [whiterose.query-types :as query-types]))
+            [whiterose.view.query-types :as query-types]))
 
 (def ^:private ptr-table
   {"minute_count" "minute_ptr_count" "hour_count" "hour_ptr_count"})

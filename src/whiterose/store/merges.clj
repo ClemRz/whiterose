@@ -1,5 +1,5 @@
 (ns whiterose.store.merges
-  "Device merges (`device_merge`, `whiterose.device-merges`) and the one place
+  "Device merges (`device_merge`, `whiterose.device.merges`) and the one place
   reads apply them.
 
   Lookups and counts keep the MAC that made them. A read that groups or
@@ -15,7 +15,7 @@
   (:require [clojure.spec.alpha :as s]
             [clojure.string :as str]
             [next.jdbc :as jdbc]
-            [whiterose.device-merges :as device-merges]
+            [whiterose.device.merges :as device-merges]
             [whiterose.store.sql :as sql]
             [whiterose.time :as time]))
 
@@ -30,7 +30,7 @@
                {:id id :mac mac :into into_mac :from valid_from :to valid_to :recorded-at recorded_at}))))
 
 (defn intervals
-  "The merges in force, chains followed (`whiterose.device-merges/resolve-chains`),
+  "The merges in force, chains followed (`whiterose.device.merges/resolve-chains`),
   each with the local days (ISO dates, `zone`) it touches, `:to-day` nil
   while open: what reads take as `intervals`."
   [ds zone]
@@ -135,14 +135,14 @@
 (s/def ::col string?)
 
 (s/fdef device-sql
-  :args (s/cat :intervals :whiterose.device-merges/intervals :col string? :time ::time)
+  :args (s/cat :intervals :whiterose.device.merges/intervals :col string? :time ::time)
   :ret  ::sql)
 
 (s/fdef match-sql
-  :args (s/cat :intervals :whiterose.device-merges/intervals :col string? :time ::time
+  :args (s/cat :intervals :whiterose.device.merges/intervals :col string? :time ::time
                :target (s/or :value (s/keys :req-un [::value]) :col (s/keys :req-un [::col])))
   :ret  ::sql)
 
 (s/fdef macs-of
-  :args (s/cat :intervals :whiterose.device-merges/intervals :devices (s/coll-of string?))
+  :args (s/cat :intervals :whiterose.device.merges/intervals :devices (s/coll-of string?))
   :ret  set?)

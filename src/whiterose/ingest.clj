@@ -23,19 +23,19 @@
             [clojure.string :as str]
             [clojure.tools.logging :as log]
             [next.jdbc :as jdbc]
-            [whiterose.deco.client :as deco]
-            [whiterose.device-names :as device-names]
-            [whiterose.mac :as mac]
-            [whiterose.pihole.client :as pihole]
-            [whiterose.pihole.lookup :as lookup]
-            [whiterose.source-status :as source-status]
+            [whiterose.device.mac :as mac]
+            [whiterose.ingest.device-names :as device-names]
+            [whiterose.source.deco.client :as deco]
+            [whiterose.source.pihole.client :as pihole]
+            [whiterose.source.pihole.lookup :as lookup]
+            [whiterose.source.status :as source-status]
+            [whiterose.source.trackerdb :as trackerdb]
             [whiterose.store.device-attrs :as attrs]
             [whiterose.store.devices :as devices]
             [whiterose.store.domain-companies :as domain-companies]
             [whiterose.store.ingest-state :as state]
             [whiterose.store.leases :as leases]
-            [whiterose.store.lookups :as lookups]
-            [whiterose.trackerdb :as trackerdb]))
+            [whiterose.store.lookups :as lookups]))
 
 (def pihole-memory-seconds
   "Pi-hole keeps about a day of queries in memory; older ranges are read from
@@ -87,7 +87,7 @@
 ;; ---------------------------------------------------------------------------
 
 (defn- deco-clients
-  "The Deco's online clients (`whiterose.deco.client/snapshot`), or [] when
+  "The Deco's online clients (`whiterose.source.deco.client/snapshot`), or [] when
   the Deco is not configured or fails (the run goes on with Pi-hole's view).
   Records the outcome for the page's status light."
   [ds deco-config now]
@@ -117,7 +117,7 @@
 
 (defn snapshot!
   "Record the devices, names and leases seen now, and the names in the file
-  `device-names-file` (`whiterose.device-names`), read now so an edit applies
+  `device-names-file` (`whiterose.ingest.device-names`), read now so an edit applies
   without a restart; while it has a problem, the names it set are left as
   they are. Returns {:sightings
   :recheck}: Pi-hole's sightings as {ip [[last-seen mac] ...]} for
@@ -410,7 +410,7 @@
              (lookups/prune! ds (- now (* raw-retention-days day-seconds))))})
 
 (defn trackerdb-step
-  "Refresh the TrackerDB when due (`whiterose.trackerdb/refresh-if-due!`).
+  "Refresh the TrackerDB when due (`whiterose.source.trackerdb/refresh-if-due!`).
   Adds `:trackerdb`, the number of domains imported, only when it did."
   [{:keys [ds now trackerdb-url]}]
   (if-let [n (trackerdb/refresh-if-due! ds trackerdb-url now)]
@@ -461,7 +461,7 @@
   month and maps the new domains to their TrackerDB company. Lookups Pi-hole
   has not resolved yet are left for a later run (`pending-hold-seconds`;
   past days hold none). Records whether it reached Pi-hole and the Deco
-  (`whiterose.source-status`). Returns a summary map: `:at` and the
+  (`whiterose.source.status`). Returns a summary map: `:at` and the
   `summary-keys` the steps added."
   [ctx now & {:keys [backfill-days]}]
   (-> (run-steps (assoc ctx :now now :backfill-days backfill-days) steps)

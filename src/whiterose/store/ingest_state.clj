@@ -1,6 +1,6 @@
 (ns whiterose.store.ingest-state
   "Ingest progress, kept in the database so a restart resumes where it was,
-  and whether the last run reached each source (`whiterose.source-status`)."
+  and whether the last run reached each source (`whiterose.source.status`)."
   (:require [next.jdbc :as jdbc]
             [whiterose.store.sql :as sql]))
 

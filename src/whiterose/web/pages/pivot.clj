@@ -2,7 +2,7 @@
   "The bar above a pivot's cards: the devices that reach its domain or
   company, and what their traces count."
   (:require [whiterose.time :as time]
-            [whiterose.view-range :as vr]
+            [whiterose.view.range :as vr]
             [whiterose.web.ui :as ui]))
 
 (defn pivot-verb

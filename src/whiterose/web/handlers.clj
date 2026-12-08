@@ -3,34 +3,34 @@
   (:require [clojure.tools.logging :as log]
             [next.jdbc :as jdbc]
             [starfederation.datastar.clojure.api :as d*]
-            [whiterose.card-order :as card-order]
-            [whiterose.device-picks :as device-picks]
-            [whiterose.device-series :as device-series]
-            [whiterose.device-tags :as device-tags]
-            [whiterose.domain-devices :as domain-devices]
-            [whiterose.domain-info :as domain-info]
-            [whiterose.first-seen :as first-seen]
-            [whiterose.lan-lookups :as lan-lookups]
-            [whiterose.period :as period]
-            [whiterose.presence :as presence]
-            [whiterose.read-context :as read-context]
-            [whiterose.silent-devices :as silent-devices]
-            [whiterose.source-status :as source-status]
+            [whiterose.device.presence :as presence]
+            [whiterose.device.series :as device-series]
+            [whiterose.device.tags :as device-tags]
+            [whiterose.domain.info :as domain-info]
+            [whiterose.domain.pivot :as domain-devices]
+            [whiterose.ingest.schedule :as schedule]
+            [whiterose.signal.first-seen :as first-seen]
+            [whiterose.signal.lan-lookups :as lan-lookups]
+            [whiterose.signal.picks :as device-picks]
+            [whiterose.signal.silent-devices :as silent-devices]
+            [whiterose.source.status :as source-status]
             [whiterose.store.counts :as counts]
-            [whiterose.ingest-schedule :as schedule]
             [whiterose.store.ingest-state :as ingest-state]
             [whiterose.store.lookups :as lookups]
             [whiterose.time :as time]
-            [whiterose.view-range :as vr]
+            [whiterose.time.period :as period]
+            [whiterose.view.card-order :as card-order]
+            [whiterose.view.range :as vr]
+            [whiterose.view.read-context :as read-context]
             [whiterose.web.card-features :as card-features]
             [whiterose.web.pages :as pages]
             [whiterose.web.response :as response]))
 
 (defn- sources
   "The status lights of Pi-hole and the Deco at `now`
-  (`whiterose.source-status`): {:lights {source light} :stale-since
+  (`whiterose.source.status`): {:lights {source light} :stale-since
   :presence}, `:presence` being what device presence needs
-  (`whiterose.presence/context`)."
+  (`whiterose.device.presence/context`)."
   [ds ingest now]
   (let [records (into {} (keep (fn [src] (some->> (ingest-state/source-record ds src) (vector src))))
                       source-status/sources)
@@ -59,7 +59,7 @@
   window's whole days list their domains from the daily counts, kept
   forever; only the hours around them come from the raw log, so `:lost?`
   when some of those are older than it. Read in read context `rc`
-  (`whiterose.read-context`): a merged device's MACs are one device. Under
+  (`whiterose.view.read-context`): a merged device's MACs are one device. Under
   its query-type filter, the domains and first sightings leave out PTR
   lookups, and `:untyped?` when the window has days before they are told
   apart (left out); home-network lookups are PTR lookups and are listed
@@ -90,10 +90,10 @@
   `?company=`) lists only the devices that reach its target, their traces
   counting its lookups only, with no home-network lookups, first sightings,
   unusual hours, retry bursts or silent devices: those are about all of a device's
-  lookups. The read context (`whiterose.read-context`) is built once,
+  lookups. The read context (`whiterose.view.read-context`) is built once,
   here: every read below takes it, so the merges in force make a merged
   device's MACs one card throughout, and the query-type filter
-  (`?qtype=-PTR`, `whiterose.query-types`) leaves out what it hides from
+  (`?qtype=-PTR`, `whiterose.view.query-types`) leaves out what it hides from
   every count below, except the home-network lookups (PTR lookups by
   nature) and the silent devices (any lookup reached Pi-hole). The cards,
   and the silent devices, get what the card features add
@@ -174,7 +174,7 @@
 
 (defn domain-info
   "GET /domain-info?d=DOMAIN : what the domain is for, as JSON (see
-  `whiterose.domain-info/info`). 400 for a malformed name."
+  `whiterose.domain.info/info`). 400 for a malformed name."
   [{:keys [ds]}]
   (fn [{:keys [query-params]}]
     (let [d (get query-params :d (get query-params "d"))]
