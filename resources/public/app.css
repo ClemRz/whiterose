@@ -370,6 +370,16 @@ h2.name, h3.name {
 .learning { display: inline-flex; align-items: center; height: 20px; color: var(--ink-3); font-size: 12px; white-space: nowrap; }
 /* First sightings: ink, not pen (the pen is for picks, unusual hours and their flags). */
 wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
+/* The share bar: the window's blocked, allowed and other shares, pinned to the bottom edge
+   of the lead, in its bottom padding (so never over the pills); the segments are an SVG's
+   rects, sized by attribute. Its hint's wrapper fills that padding, so the pointer has
+   more than the bar's 3px to land on; the hint says the shares in percent. */
+.lead { position: relative; }
+.lead > .share-hint { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; align-items: flex-end; }
+.share { display: block; width: 100%; height: 3px; }
+.share .blocked { fill: var(--blocked); }
+.share .allowed { fill: var(--allowed); }
+.share .other { fill: var(--other); }
 
 /* ------------------------------------------------------- the domains panel */
 
@@ -556,7 +566,7 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
   .axis-row { grid-template-columns: minmax(0, 1fr); }
   .axis-lead { display: none; }
   .row { grid-template-columns: minmax(0, 1fr); padding-bottom: 6px; }
-  .lead { padding-bottom: 4px; }
+  .lead { padding-bottom: 8px; }
   .sub { flex-wrap: wrap; }
   .sub .addresses { white-space: normal; overflow-wrap: anywhere; }
   .pills { flex-wrap: wrap; }

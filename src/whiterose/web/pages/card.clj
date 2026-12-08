@@ -8,7 +8,8 @@
   card's `env` (the page's context with :v, :id and :dated?), which the
   feature list (`whiterose.web.card-features`) names and the card draws in
   its order (`parts`)."
-  (:require [clojure.string :as str]
+  (:require [clojure.spec.alpha :as s]
+            [clojure.string :as str]
             [whiterose.device.mac :as mac]
             [whiterose.device.series :as device-series]
             [whiterose.signal.picks :as device-picks]
@@ -303,6 +304,86 @@
             "No nickname in the Deco: named after its vendor or its address"
             {:class "name-hint"}))))
 
+(def share-floor
+  "Under this share (a fraction of the lookups) a segment of the share bar
+  also gets a one-pixel mark, so it shows however narrow the row: 0.5% of a
+  200px row is already a pixel."
+  0.005)
+
+(defn share-segments
+  "The share bar's segments for `device`'s window totals: [{:verdict :x
+  :width :floor?}], blocked, allowed then other from the left, the zero
+  ones left out; `:x` and `:width` are fractions of the bar, and `:floor?`
+  whether the segment is so thin it also gets a one-pixel mark. Empty when
+  the device had no lookup in the window. Pure."
+  [{:keys [total] :as device}]
+  (if (pos? (or total 0))
+    (:segments
+     (reduce (fn [{:keys [x] :as acc} verdict]
+               (let [n (get device verdict 0)
+                     w (/ (double n) total)]
+                 (cond-> (assoc acc :x (+ x w))
+                   (pos? n) (update :segments conj {:verdict verdict :x x :width w
+                                                    :floor?  (< w share-floor)}))))
+             {:x 0.0 :segments []}
+             device-series/verdicts))
+    []))
+
+(defn- pct
+  "A fraction as an SVG length in percent, whatever the JVM's locale."
+  [f]
+  (String/format java.util.Locale/ROOT "%.3f%%" (to-array [(* 100.0 f)])))
+
+(defn- share-pct
+  "A share in whole percent (\"3%\"); a share that rounds to 0% but is not
+  zero is \"<1%\", as the bar still draws it."
+  [n total]
+  (let [p (Math/round (* 100.0 (/ (double n) total)))]
+    (if (zero? p) "<1%" (str p "%"))))
+
+(defn share-text
+  "What the share bar's hint says: each verdict's share of `device`'s
+  lookups in the window, in whole percent, blocked, allowed then other, a
+  verdict with no lookup left out. Nil without lookups. Pure."
+  [{:keys [total] :as device}]
+  (when (pos? (or total 0))
+    (->> device-series/verdicts
+         (filter #(pos? (get device % 0)))
+         (map #(str (str/capitalize (name %)) " " (share-pct (get device %) total)))
+         (str/join " · "))))
+
+(defn share-bar
+  "The thin bar along the bottom of a card's lead (name, addresses, pills),
+  not under its trace: the window's blocked, allowed and other shares side
+  by side (`share-segments`), so the proportion reads at a glance, and in
+  percent in its hint (`share-text`); `id` is the card's. An SVG, its
+  widths attributes (the CSP allows no inline styles); a segment under
+  `share-floor` also gets a one-pixel mark, drawn last so a neighbour never
+  covers it. Nil without lookups."
+  [device id]
+  (when-let [segments (not-empty (share-segments device))]
+    (hint (ui/hint-id id "share")
+          (into [:svg.share {:role "img" :aria-label "Lookups by verdict" :focusable "false"}]
+                (concat
+                 (for [{:keys [verdict x width]} segments]
+                   [:rect {:class (name verdict) :x (pct x) :y 0 :width (pct width) :height "100%"}])
+                 (for [{:keys [verdict x floor?]} segments :when floor?]
+                   [:rect {:class (name verdict) :x (pct x) :y 0 :width 1 :height "100%"}])))
+          (share-text device)
+          {:class "share-hint"})))
+
+(s/fdef share-text
+  :args (s/cat :device map?)
+  :ret  (s/nilable string?))
+
+(s/def ::verdict #{:blocked :allowed :other})
+(s/def ::x (s/double-in :min 0.0 :max 1.0 :NaN? false))
+(s/def ::width (s/double-in :min 0.0 :max 1.0 :NaN? false))
+(s/def ::floor? boolean?)
+(s/fdef share-segments
+  :args (s/cat :device map?)
+  :ret  (s/coll-of (s/keys :req-un [::verdict ::x ::width ::floor?]) :kind vector?))
+
 (def ^:private close-icon (ui/icon "m4 4 8 8M12 4l-8 8"))
 
 (defn device-row
@@ -347,7 +428,8 @@
       (merged-line device zone id)
       (draw :line)
       (when (or (seq pills) (seq notes))
-        [:div.pills pills notes])]
+        [:div.pills pills notes])
+      (share-bar device id)]
      [:wr-chart (apply merge
                        (cond-> {:data-device  key
                                 :data-blocked (str/join "," (:blocked bars))
