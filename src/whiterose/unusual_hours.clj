@@ -176,6 +176,43 @@
                        (conj acc span))))
                  []))))
 
+(defn quiet-hours
+  "The usually quiet spans of the day of `baseline`, as `quiet-span`
+  ([from to], wrapping midnight when `from` >= `to`), ordered by `from`;
+  none while learning (or for no baseline). Pure."
+  [{:keys [state quiet]}]
+  (if (not= :ready state)
+    []
+    (->> (range 24)
+         (filter #(nth quiet %))
+         (map #(quiet-span quiet %))
+         distinct
+         (sort-by first)
+         vec)))
+
+(defn quiet-windows
+  "The hours of the window [from, to) that `baseline` has usually quiet, in
+  `zone`: [{:from :to :quiet}], epoch seconds clipped to the window,
+  consecutive hours of one quiet span merged. Hours are the rollup's, each
+  counting for the local hour it starts in, as in `spans`. None while
+  learning (or for no baseline). Pure."
+  [baseline ^ZoneId zone from to]
+  (if (not= :ready (:state baseline))
+    []
+    (->> (range (quot (long from) 3600) (long (Math/ceil (/ to 3600.0))))
+         (keep (fn [h]
+                 (let [hod (.getHour (local zone (* 3600 h)))]
+                   (when (nth (:quiet baseline) hod)
+                     {:from  (max (long from) (* 3600 h))
+                      :to    (min (long to) (* 3600 (inc h)))
+                      :quiet (quiet-span (:quiet baseline) hod)}))))
+         (reduce (fn [acc {:keys [from] :as w}]
+                   (let [prev (peek acc)]
+                     (if (and prev (= from (:to prev)) (= (:quiet w) (:quiet prev)))
+                       (conj (pop acc) (assoc prev :to (:to w)))
+                       (conj acc w))))
+                 []))))
+
 (def ^:private hm (DateTimeFormatter/ofPattern "HH:mm"))
 (def ^:private dated-hm (DateTimeFormatter/ofPattern "MMM d HH:mm"))
 
@@ -195,13 +232,25 @@
                (or same? (not dated?))                (.format ^DateTimeFormatter hm zt)
                :else                                  (.format ^DateTimeFormatter dated-hm zt)))))
 
+(defn quiet-label
+  "\"usually quiet 01:00–06:00\" for a `quiet-span`. Pure."
+  [[qf qt]]
+  (str "usually quiet " (hod-text qf) "–" (hod-text qt)))
+
+(defn quiet-text
+  "A device's usually quiet hours of the day in words: \"usually quiet
+  01:00–06:00, 13:00–14:00\"; nil while learning. Pure."
+  [baseline]
+  (when-let [qs (seq (quiet-hours baseline))]
+    (str "usually quiet " (str/join ", " (map (fn [[qf qt]] (str (hod-text qf) "–" (hod-text qt))) qs)))))
+
 (defn label
   "What an unusual `span` says: \"unusual 03:00–05:00 · 1,234 lookups ·
   usually quiet 01:00–06:00\", its time dated as `span-time`. Pure."
-  [zone {:keys [n] [qf qt] :quiet :as span} dated?]
+  [zone {:keys [n quiet] :as span} dated?]
   (str "unusual " (span-time zone span dated?)
        " · " (format "%,d" (long n)) (if (= 1 n) " lookup" " lookups")
-       " · usually quiet " (hod-text qf) "–" (hod-text qt)))
+       " · " (quiet-label quiet)))
 
 (defn encode
   "The `data-unusual` attribute for `spans`: \"from|to|label\" entries joined
@@ -210,6 +259,12 @@
   (str/join ";" (map (fn [{:keys [from to] :as span}]
                        (str from "|" to "|" (str/replace (label zone span dated?) #"[;|]" " ")))
                      spans)))
+
+(defn encode-quiet
+  "The `data-quiet` attribute for `windows` (`quiet-windows`):
+  \"from|to|usually quiet 01:00–06:00\" entries joined by \";\". Pure."
+  [windows]
+  (str/join ";" (map (fn [{:keys [from to quiet]}] (str from "|" to "|" (quiet-label quiet))) windows)))
 
 (defn- ceil-hour [t] (long (Math/ceil (/ t 3600.0))))
 
@@ -309,3 +364,18 @@
 (s/fdef encode
   :args (s/cat :zone ::zone :spans (s/coll-of ::span) :dated? boolean?)
   :ret  string?)
+
+(s/def ::window (s/and (s/keys :req-un [::from ::to]) #(< (:from %) (:to %)) #(s/valid? ::quiet-span (:quiet %))))
+
+(s/fdef quiet-hours
+  :args (s/cat :baseline (s/nilable ::baseline))
+  :ret  (s/coll-of ::quiet-span :kind vector?))
+
+(s/fdef quiet-windows
+  :args (s/and (s/cat :baseline (s/nilable ::baseline) :zone ::zone :from nat-int? :to nat-int?)
+               #(<= (:from %) (:to %)))
+  :ret  (s/coll-of ::window :kind vector?))
+
+(s/fdef quiet-text
+  :args (s/cat :baseline (s/nilable ::baseline))
+  :ret  (s/nilable string?))

@@ -683,8 +683,10 @@
     (testing "a day: the hour on the trace, its reason, the card's mark and the facet"
       (let [b (body {"day" (str ld)})]
         (is (str/includes? b (str "data-unusual=\"" span "unusual 03:00–04:00 · 150 lookups · usually quiet 00:00–18:00\"")))
-        (is (str/includes? b "Living room TV: 150 lookups, peak 60/min; unusual 03:00–04:00 · 150 lookups · usually quiet 00:00–18:00\"")
+        (is (str/includes? b "Living room TV: 150 lookups, peak 60/min; usually quiet 00:00–18:00; unusual 03:00–04:00 · 150 lookups · usually quiet 00:00–18:00\"")
             "in the trace's figures")
+        (is (str/includes? b (str "data-quiet=\"" start "|" (+ start (* 18 3600)) "|usually quiet 00:00–18:00\""))
+            "its usually quiet hours shaded")
         (is (re-find (re-pattern (str "<a aria-describedby=\"(hint-device-[^\"]+-unusual)\" class=\"pill unusual\" data-nav=\"\" href=\"/\\?day=" ld "&amp;open=" tv
                                       "&amp;sel=" (+ start (* 3 3600)) "-" (+ start (* 4 3600)) "\">Unusual hours</a>"
                                       "<span class=\"hint-tip\" id=\"\\1\" role=\"tooltip\">Busy at hours it is usually quiet, in this window \\(03:00–04:00\\)"))
@@ -699,14 +701,19 @@
         (is (re-find (re-pattern (str "data-unusual=\"" span "unusual [A-Z][a-z]{2} \\d+ 03:00–04:00 · 150 lookups"))
                      (body {"range" r "day" (str ld)}))
             r)))
+    (testing "a week shades its quiet hours; a month's day bars do not"
+      (is (str/includes? (body {"range" "week" "day" (str ld)}) "data-quiet=\""))
+      (is (not (str/includes? (body {"range" "month" "day" (str ld)}) "data-quiet="))))
     (testing "zoomed to the evening: nothing unusual in it"
       (let [b (body {"day" (str ld) "from" (str (+ start (* 18 3600))) "to" (str (+ start (* 22 3600)))})]
         (is (not (str/includes? b "data-unusual")))
+        (is (not (str/includes? b "data-quiet")) "nor usually quiet")
         (is (not (str/includes? b "pill unusual")))))
     (testing "a pivot counts one target's lookups: no unusual hours, no learning"
       (let [b (body {"day" (str ld) "domain" "late.example"})]
         (is (str/includes? b "Living room TV"))
         (is (not (str/includes? b "data-unusual")))
+        (is (not (str/includes? b "data-quiet")))
         (is (not (str/includes? b "Unusual hours")))
         (is (not (str/includes? b ">Learning</span>")))))))
 
@@ -716,6 +723,7 @@
     (is (str/includes? b (str "<span aria-describedby=\"hint-device-86-91-de-5a-d0-f5-learning\" class=\"learning\" tabindex=\"0\">Learning</span>"
                               "<span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-learning\" role=\"tooltip\">Not enough history yet to know when this device is usually quiet (0 of 7 days). Unusual hours will be marked after that.</span>")))
     (is (not (str/includes? b "data-unusual")))
+    (is (not (str/includes? b "data-quiet")) "no quiet hours to shade")
     (is (not (str/includes? b "flag%3Aunusual-hours")) "no facet")))
 
 (deftest merged-addresses-read-as-one-device

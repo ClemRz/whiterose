@@ -300,7 +300,7 @@
     [:li "\"Looked up\" means a device asked for another home device's name: intent, not traffic."]
     [:li "When no IP history covers a moment, the device behind an address is a best guess, marked \"(probably)\"."]
     [:li "Periods not fetched from Pi-hole are hatched on the traces, never drawn as zero."]
-    [:li "Red marks are picks, not verdicts: the first lookup of another home device, a minute far busier than the device's usual one, a short burst far above the page's usual peak, and hours a device was busy when it is usually quiet (learned from its previous four weeks; until it has a week of history, it is still learning)."]
+    [:li "Red marks are picks, not verdicts: the first lookup of another home device, a minute far busier than the device's usual one, a short burst far above the page's usual peak, and hours a device was busy when it is usually quiet (learned from its previous four weeks; until it has a week of history, it is still learning). Its usually quiet hours are shaded behind its bars, except under a month's day bars."]
     [:li "\"New\" means first seen since whiterose's records began: what appears in their first 24 hours is not marked, as it was most likely there before."]]])
 
 (defn- first-time
@@ -789,12 +789,16 @@
         dated?  (> (- (:to v) (:from v)) vr/max-base-seconds)
         picks   (device-picks/picks device zone peak-median dated?)
         unusual (:unusual device)
+        ;; Usually quiet hours shaded behind the bars, while a bar is less
+        ;; than a day: under a month's day bars they would be stripes.
+        quiet   (when-not (:edges v) (unusual-hours/quiet-windows (:hours device) zone (:from v) (:to v)))
         ;; The trace's figures: its accessible label, and its text without JavaScript.
         figures (str (plural total "lookup") (when share (str ", " share))
                      ;; A peak pick says the peak itself, with its time.
                      (when-not (some #(= :peak (:kind %)) picks)
                        (str ", peak " (fmt-num (:peak minutes 0)) "/min"))
                      (when (seq picks) (str "; " (str/join "; " (map :label picks))))
+                     (when (seq quiet) (str "; " (unusual-hours/quiet-text (:hours device))))
                      (unusual-text unusual zone dated?)
                      (when-let [d (:daily device)]
                        (when (pos? d) (str "; " (plural d "more lookup") " on days kept as daily counts only")))
@@ -840,7 +844,8 @@
                          :tabindex     "0"
                          :aria-label   (str name ": " figures)}
                   (seq picks)   (assoc :data-picks (device-picks/encode picks))
-                  (seq unusual) (assoc :data-unusual (unusual-hours/encode zone unusual dated?)))
+                  (seq unusual) (assoc :data-unusual (unusual-hours/encode zone unusual dated?))
+                  (seq quiet)   (assoc :data-quiet (unusual-hours/encode-quiet quiet)))
       [:span.trace-text figures]]
      (when open?
        [:div.panel {:id panel}

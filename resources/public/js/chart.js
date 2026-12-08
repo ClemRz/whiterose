@@ -4,7 +4,9 @@
 // baseline, so the blocked share reads against a common base from bar to bar),
 // with red-pen picks marking events and a red-pen underline under the hours
 // the device was busy when it is usually quiet (drawn at their true times,
-// whatever the bar width, below the baseline so it never hides a bar). <wr-axis> draws the one time axis shared
+// whatever the bar width, below the baseline so it never hides a bar), and a
+// faint wash behind the bars over the hours it is usually quiet
+// (data-quiet="from|to|label;...", sent only while bars are under a day). <wr-axis> draws the one time axis shared
 // by every row; the rows keep only its grid hairlines and their y maximum.
 //
 // The time axis comes from the enclosing #view: data-from, data-to,
@@ -120,6 +122,7 @@ const TOKENS = {
   other: ['--other', '#868a8f'],
   nodata: ['--nodata', '#c9ccc6'],
   pen: ['--pen', '#c0262d'],
+  quiet: ['--quiet', 'rgba(22, 26, 31, .05)'],
   focus: ['--focus', '#2b5fa8'],
 };
 function readPalette() {
@@ -397,7 +400,7 @@ axisSheet.replaceSync([
 
 class WrChart extends HTMLElement {
   // role and tabindex are watched because morphing #view resets them to the server's markup.
-  static observedAttributes = ['data-blocked', 'data-allowed', 'data-other', 'data-peak', 'data-picks', 'data-unusual', 'role', 'tabindex'];
+  static observedAttributes = ['data-blocked', 'data-allowed', 'data-other', 'data-peak', 'data-picks', 'data-unusual', 'data-quiet', 'role', 'tabindex'];
 
   constructor() {
     super();
@@ -414,6 +417,7 @@ class WrChart extends HTMLElement {
     this.peak = 0;
     this.picks = [];
     this.unusual = [];
+    this.quiet = [];
     this.cols = null;
     this.colPeak = 0;
     this.geom = null;
@@ -449,6 +453,7 @@ class WrChart extends HTMLElement {
     this.peak = Number(this.getAttribute('data-peak') || 0);
     this.picks = parsePicks(this.getAttribute('data-picks'));
     this.unusual = parseSpans(this.getAttribute('data-unusual'));
+    this.quiet = parseSpans(this.getAttribute('data-quiet'));
   }
 
   /** Plot geometry and the drawn units (bars, or columns of k bars) for `view`. */
@@ -534,6 +539,13 @@ class WrChart extends HTMLElement {
   /** Unusual-hours spans that overlap [t0, t1). */
   unusualIn(t0, t1) { return this.unusual.filter(u => u.t0 < t1 && u.t1 > t0); }
 
+  /** "usually quiet …" for the quiet hours [t0, t1) overlaps, unless an unusual
+   *  span there already says it; '' otherwise. */
+  quietIn(t0, t1) {
+    if (this.unusualIn(t0, t1).length) return '';
+    return [...new Set(this.quiet.filter(q => q.t0 < t1 && q.t1 > t0).map(q => q.label))].join(', ');
+  }
+
   tipHtml(u0, u1, hint) {
     const {view} = this.geom;
     const {t0, t1} = this.spanOf(u0, u1);
@@ -550,6 +562,7 @@ class WrChart extends HTMLElement {
     return `<span class="tip-when">${fmtWhen(view.zone, t0, t1 - t0)}</span>`
       + `<br><b>${fmtNum(s.total)}</b> lookup${s.total === 1 ? '' : 's'}${rows}`
       + (this.busiestText(s) ? `<br>${this.busiestText(s)}` : '') + picks + unusual
+      + (this.quietIn(t0, t1) ? `<br><span class="tip-hint">${esc(this.quietIn(t0, t1))}</span>` : '')
       + `<br><span class="tip-hint">${hint}</span>`;
   }
 
@@ -568,6 +581,17 @@ class WrChart extends HTMLElement {
     const max = niceMax(shared.sharedScale ? globalPeak : this.colPeak);
     const base = PAD.t + ph;
     const W = this.canvas.width, H = this.canvas.height;
+
+    // Usually quiet hours: a faint wash over the plot, under everything else.
+    if (this.quiet.length) {
+      g.fillStyle = pal.quiet;
+      const top = Math.round(PAD.t * dpr), bottom = Math.round(base * dpr);
+      for (const q of this.quiet) {
+        if (q.t1 <= view.from || q.t0 >= view.to) continue;
+        const a = Math.round(x(Math.max(q.t0, view.from)) * dpr), b = Math.round(x(Math.min(q.t1, view.to)) * dpr);
+        if (b > a) g.fillRect(a, top, b - a, bottom - top);
+      }
+    }
 
     // Not-yet-fetched periods are hatched, so they never read as zero.
     const gaps = [];
@@ -936,7 +960,8 @@ class WrChart extends HTMLElement {
     showTip({clientX: rect.left + this.unitCenter(u), below: rect.bottom},
             this.tipHtml(a, b, ranged ? 'Enter to zoom in · Shift+↓ for its domains' : 'Enter or Shift+↓ for its domains · Shift+←/→ select a range'));
     const picks = this.picksIn(t0, t1).map(p => `. Pick: ${p.label}`).join('');
-    const unusual = this.unusualIn(t0, t1).map(u => `. ${u.label}`).join('');
+    const unusual = this.unusualIn(t0, t1).map(u => `. ${u.label}`).join('')
+      + (this.quietIn(t0, t1) ? `. ${this.quietIn(t0, t1)}` : '');
     const busiest = this.busiestText(s);
     this.live.textContent = `${fmtHM(view.zone, t0, t1 - t0, longView(view))} · ${plural(s.total, 'lookup')}, ${fmtNum(s.blocked)} blocked`
       + (busiest ? ` · ${busiest}` : '') + picks + unusual + (ranged ? '. Enter to zoom in.' : '');

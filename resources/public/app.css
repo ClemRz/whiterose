@@ -41,6 +41,7 @@
   --other: #868a8f;
   --nodata: #c9ccc6;       /* opaque, pale: the not-fetched hatch stroke */
   --pen: #c0262d;          /* the red pen: picks, unusual hours and their flags only */
+  --quiet: rgba(22, 26, 31, .05); /* the wash behind a device's usually quiet hours */
   --focus: #2b5fa8;
   --select: rgba(43, 95, 168, .14);
   --lead: 320px;           /* the fixed left column shared by the axis and every row */
@@ -59,7 +60,7 @@
     --ground: #101317; --surface: #171b21; --ink: #e8eaec; --ink-2: #b4b9bf; --ink-3: #8b9097;
     --rule: #262b32; --rule-strong: #6b7179;
     --allowed: #6c9be0; --blocked: #e0923c; --other: #7d8288; --nodata: #353b42;
-    --pen: #f05a5f; --focus: #8fb4ec; --select: rgba(108, 155, 224, .22);
+    --pen: #f05a5f; --focus: #8fb4ec; --select: rgba(108, 155, 224, .22); --quiet: rgba(232, 234, 236, .06);
   }
 }
 :root[data-theme="dark"] {
@@ -67,7 +68,7 @@
   --ground: #101317; --surface: #171b21; --ink: #e8eaec; --ink-2: #b4b9bf; --ink-3: #8b9097;
   --rule: #262b32; --rule-strong: #6b7179;
   --allowed: #6c9be0; --blocked: #e0923c; --other: #7d8288; --nodata: #353b42;
-  --pen: #f05a5f; --focus: #8fb4ec; --select: rgba(108, 155, 224, .22);
+  --pen: #f05a5f; --focus: #8fb4ec; --select: rgba(108, 155, 224, .22); --quiet: rgba(232, 234, 236, .06);
 }
 
 /* -------------------------------------------------------------------- base */

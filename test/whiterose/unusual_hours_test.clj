@@ -89,6 +89,36 @@
     (is (= "Dec 2 23:00–Dec 3 01:00" (unusual/span-time utc over true))))
   (is (= "" (unusual/encode utc [] true))))
 
+(deftest usually-quiet-hours-are-listed-and-cut-to-the-window
+  (let [b (unusual/baseline 14 laptop)]
+    (is (= [[1 6]] (unusual/quiet-hours b)) "03:00's two days are not usual")
+    (is (= "usually quiet 01:00–06:00" (unusual/quiet-text b)))
+    (is (= [[1 6] [22 24]] (unusual/quiet-hours (unusual/baseline 14 (dissoc laptop 22 23)))))
+    (is (= "usually quiet 01:00–06:00, 22:00–24:00" (unusual/quiet-text (unusual/baseline 14 (dissoc laptop 22 23)))))
+    (is (= [[22 2]] (unusual/quiet-hours
+                      (unusual/baseline 14 (into {} (for [h (range 24) :when (not (#{22 23 0 1} h))]
+                                                      [h (vec (repeat 14 9))])))))
+        "a span across midnight is listed once")
+    (testing "the window's quiet hours, merged and clipped"
+      (is (= [{:from (epoch "2026-12-02T01:00:00Z") :to (epoch "2026-12-02T06:00:00Z") :quiet [1 6]}]
+             (unusual/quiet-windows b utc dec2 (+ dec2 86400))))
+      (is (= [{:from (epoch "2026-12-02T02:30:00Z") :to (epoch "2026-12-02T04:15:00Z") :quiet [1 6]}]
+             (unusual/quiet-windows b utc (epoch "2026-12-02T02:30:00Z") (epoch "2026-12-02T04:15:00Z")))
+          "a zoom cuts them to its edges")
+      (is (= [] (unusual/quiet-windows b utc (epoch "2026-12-02T08:00:00Z") (epoch "2026-12-02T20:00:00Z"))))
+      (is (= 2 (count (unusual/quiet-windows b utc dec2 (+ dec2 (* 2 86400))))) "one per day"))
+    (testing "local hours: Paris is an hour ahead of UTC in December"
+      (is (= [{:from (epoch "2026-12-02T00:00:00Z") :to (epoch "2026-12-02T05:00:00Z") :quiet [1 6]}]
+             (unusual/quiet-windows b paris dec2 (+ dec2 86400)))))
+    (is (= (str (epoch "2026-12-02T01:00:00Z") "|" (epoch "2026-12-02T06:00:00Z") "|usually quiet 01:00–06:00")
+           (unusual/encode-quiet (unusual/quiet-windows b utc dec2 (+ dec2 86400)))))
+    (is (= "" (unusual/encode-quiet []))))
+  (testing "none while learning, or with no baseline"
+    (is (= [] (unusual/quiet-hours {:state :learning :days 3})))
+    (is (nil? (unusual/quiet-text nil)))
+    (is (= [] (unusual/quiet-windows nil utc dec2 (+ dec2 86400))))
+    (is (= [] (unusual/quiet-windows {:state :learning :days 3} utc dec2 (+ dec2 86400))))))
+
 (deftest history-is-the-four-weeks-before-the-window-from-whole-days
   (is (= [(date "2026-11-04") (date "2026-12-02")]
          (unusual/history utc (+ dec2 3600) (epoch "2026-01-01T00:00:00Z") (epoch "2026-01-01T00:00:00Z")))
