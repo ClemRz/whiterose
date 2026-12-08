@@ -571,6 +571,38 @@
       (run! "not-configured")
       (is (str/includes? (body) "Online status unknown: Pi-hole did not see it in the last run and the Deco is not configured")))))
 
+(deftest the-device-viewing-the-page-is-marked-you
+  (seed!)
+  (seed-silent!)
+  (let [now     (quot (System/currentTimeMillis) 1000)
+        rotated "aa:bb:cc:00:11:99"
+        body    #(:body ((handlers/page (deps)) {:query-params {} :csp-nonce "n" :remote-addr %}))
+        yous    #(count (re-seq #"class=\"you\"" %))]
+    (leases/observe! *ds* {:ip "192.168.68.102" :mac mac :source :deco :at now})
+    (testing "the card of the device holding the request's address"
+      (let [b (body "192.168.68.102")]
+        (is (re-find #"<span class=\"hint you-hint\"><span aria-describedby=\"hint-device-86-91-de-5a-d0-f5-you\" class=\"you\" tabindex=\"0\">YOU</span><span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-you\" role=\"tooltip\">The device viewing this page: it holds 192.168.68.102, the address this page was requested from</span></span>" b))
+        (is (= 1 (yous b)) "on that card only")
+        (hints-resolve b)))
+    (testing "a silent device's row"
+      (let [b (body "192.168.68.112")]
+        (is (re-find #"aria-describedby=\"hint-silent-[^\"]+-you\" class=\"you\"" b))
+        (is (= 1 (yous b)))))
+    (testing "the patch stream marks it too"
+      (is (str/includes? (:body ((handlers/view (deps)) {:query-params {} :remote-addr "192.168.68.102"}))
+                         "hint-device-86-91-de-5a-d0-f5-you")))
+    (testing "no open lease, no mark"
+      (is (zero? (yous (body "127.0.0.1"))))
+      (is (zero? (yous (body nil))))
+      (is (zero? (yous (body "192.168.68.250"))) "an address no run saw"))
+    (testing "a MAC merged into a device marks that device's card"
+      (devices/seen! *ds* {:mac rotated :at now})
+      (merges/record! *ds* {:mac rotated :into mac :from (- now 3600.0) :now now})
+      (leases/observe! *ds* {:ip "192.168.68.140" :mac rotated :source :deco :at now})
+      (let [b (body "192.168.68.140")]
+        (is (str/includes? b "hint-device-86-91-de-5a-d0-f5-you"))
+        (is (= 1 (yous b)))))))
+
 (deftest a-domain-pivots-to-the-devices-that-look-it-up
   (seed!)
   (let [now  (quot (System/currentTimeMillis) 1000)

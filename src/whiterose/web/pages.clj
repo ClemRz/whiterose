@@ -693,6 +693,15 @@
           (str "First seen on the network " (fmt-time zone device))
           {:class "new-device-hint"})))
 
+(defn- you-mark
+  "The YOU after a device's name when it is the device viewing the page
+  (`:you`, the address the page was requested from). Nil otherwise."
+  [{:keys [you]} id]
+  (when you
+    (hint (hint-id id "you") [:span.you "YOU"]
+          (str "The device viewing this page: it holds " you ", the address this page was requested from")
+          {:class "you-hint"})))
+
 (defn- new-domains
   "What the device looked up or reached for the first time in the window,
   in words (\"1 domain looked up, 2 companies reached\"). Nil without."
@@ -860,6 +869,7 @@
       [:div.title
        (device-name device id :h2.name)
        (presence-dot device ctx id)
+       (you-mark device id)
        (new-device-mark device zone id)
        (hint (hint-id id "domains")
              [:a.btn.toggle {:href          (str "/" (if open? (:close (vr/links v)) (vr/open-query v key)))
@@ -965,6 +975,7 @@
       [:div.title
        (device-name device id :h3.name)
        (presence-dot device ctx id)
+       (you-mark device id)
        (new-device-mark device zone id)]
       (sub-line device id)
       (merged-line device zone id)

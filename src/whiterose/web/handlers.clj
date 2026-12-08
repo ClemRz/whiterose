@@ -178,6 +178,22 @@
   [devices {:keys [reach daily]}]
   (mapv #(assoc % :reach (get reach (:key %)) :daily (get daily (:key %))) devices))
 
+(defn- viewer
+  "The device viewing the page, {:key :ip}: the device whose MAC holds an
+  open lease on `ip`, the address the request came from, named through the
+  merges in force `now`. Nil when no open lease answers for `ip` (a request
+  from loopback, through a proxy, or from an address the last runs did not
+  see)."
+  [ds intervals ip now]
+  (when-let [m (some->> ip (leases/open-lease ds) :mac)]
+    {:key (device-merges/device-at intervals m now) :ip ip}))
+
+(defn- with-you
+  "`devices` with `:you`, the viewer's address, on the viewer's device
+  (`viewer`)."
+  [devices {:keys [key ip]}]
+  (mapv #(cond-> % (and key (= key (:key %))) (assoc :you ip)) devices))
+
 (defn- hidden
   "What query-type filter `qt` hides in view `v`'s window, nil without one:
   {:by-device {device n} :lookups n :since}, the PTR lookups of each
@@ -209,8 +225,9 @@
   them, so a merged device's MACs are one card throughout. So is the
   query-type filter (`?qtype=-PTR`, `whiterose.query-types`): every count
   below leaves out what it hides, except the home-network lookups (PTR
-  lookups by nature) and the silent devices (any lookup reached Pi-hole)."
-  [{:keys [ds zone] :as deps} query-params]
+  lookups by nature) and the silent devices (any lookup reached Pi-hole).
+  The device that holds `viewer-ip` is marked `:you` (`viewer`)."
+  [{:keys [ds zone] :as deps} query-params viewer-ip]
   (let [now     (now-seconds)
         v       (vr/view query-params zone now)
         ctx     (view-context deps now)
@@ -219,6 +236,7 @@
         merged  (merges/intervals ds zone)
         qt      (query-types/lookup-filter zone (:qtype v)
                                            (query-types/counted-from zone (ingest-state/get-number ds :ptr-counted-from)))
+        you     (viewer ds merged viewer-ip now)
         tagged  #(with-tags ds % (select-keys deps [:group-names :isolated]) merged now)
         present #(with-presence ds % (get-in ctx [:sources :presence]) merged now)
         pivot   (domain-devices/for-view ds zone v records merged qt)
@@ -237,7 +255,7 @@
                       with-flags
                       present))
         hides   (hidden ds v qt pivot merged)
-        all     (with-hidden all hides)
+        all     (with-you (with-hidden all hides) you)
         found   (filterv #(device-series/matches-query? (:q v) %) all)
         ;; Silent means no lookup at all reached Pi-hole, hidden ones included.
         active  (cond-> (map :key all)
@@ -248,7 +266,8 @@
                       tagged
                       (#(filterv (partial device-series/matches-query? (:q v)) %))
                       (with-firsts firsts)
-                      present))
+                      present
+                      (with-you you)))
         tagged? #(device-tags/matches? (:tags v) (:tags %))]
     {:view   (pages/view-region v
                                 (filterv tagged? found)
@@ -266,7 +285,7 @@
   "GET / : the full page for the view in the query string."
   [deps]
   (fn [request]
-    (let [{:keys [view status]} (render-view deps (:query-params request))]
+    (let [{:keys [view status]} (render-view deps (:query-params request) (:remote-addr request))]
       {:status  200
        :headers {"Content-Type" "text/html; charset=utf-8" "Cache-Control" "no-store"}
        :body    (pages/page view {:nonce (:csp-nonce request) :status status
@@ -300,7 +319,7 @@
   (fn [request]
     (sse-response
      (fn [gen]
-       (let [{:keys [view status]} (render-view deps (:query-params request))]
+       (let [{:keys [view status]} (render-view deps (:query-params request) (:remote-addr request))]
          (d*/patch-elements! gen (pages/fragment view))
          (d*/patch-elements! gen (pages/fragment status)))))))
 

@@ -330,6 +330,9 @@ h2.name, h3.name {
 .title > .presence-hint { order: -1; flex: none; margin-right: -2px; }
 .title > .name-hint { flex: 0 1 auto; min-width: 0; }
 .title > .new-device-hint { flex: none; display: inline-flex; }
+/* The device viewing the page: the same bold teal as its neighbor NEW. */
+.title > .you-hint { flex: none; display: inline-flex; }
+.you { flex: none; align-self: center; font: 600 10px/1.2 var(--font); color: var(--new); }
 .presence {
   flex: none; width: 6px; height: 6px;
   border-radius: 50%; border: 1px solid var(--ink-2); background: var(--ink-2);
