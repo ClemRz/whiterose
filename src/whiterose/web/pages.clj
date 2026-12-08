@@ -387,7 +387,7 @@
                        (list " "
                              (hint (hint-id "probably" side i) [:span.ip "(probably)"]
                                    "No IP history covers that moment: the device that used this address closest in time")))
-                     [:span.ip (str " " ip)]]
+                     [:span.ip {:data-copy ip} (str " " ip)]]
                 [:span.n (str (when-text zone first last) " · " (fmt-num count) "×")
                  [:span.vh (str " " (if (= 1 count) "lookup" "lookups"))]]]))
            edges)]
@@ -593,24 +593,28 @@
 
 (defn- private-mac-note
   "What the private-address marker of `mac` says: why it may reappear as a
-  new device, and how to merge it into the device it was."
+  new device, and how to merge it into the device it was, the command a
+  click copies (copy.js)."
   [mac]
-  (str "Private address: may reappear as a new device. This MAC address is locally administered "
-       "(a private Wi-Fi address); phones and computers can rotate it. If it is another card's device "
-       "under a new address, merge it into that one: whiterose merge " mac " <its MAC> [FROM]."))
+  (let [command (str "whiterose merge " mac " <its MAC> [FROM]")]
+    (list (str "Private address: may reappear as a new device. This MAC address is locally administered "
+               "(a private Wi-Fi address); phones and computers can rotate it. If it is another card's device "
+               "under a new address, merge it into that one:")
+          [:code.command {:data-copy command} command])))
 
 (defn- sub-line
-  "MAC · vendor · IPs in mono, the vendor left out when it is already the
-  name, then the private-address marker, which hints at a merge; `id` is
-  the card's."
+  "MAC · vendor · IPs in mono (a click copies a MAC or an IP: copy.js), the
+  vendor left out when it is already the name, then the private-address
+  marker, which hints at a merge; `id` is the card's."
   [{:keys [name mac vendor ips]} id]
   [:p.sub
    [:span.addresses
     (interpose " · "
-               (remove nil? [(when mac [:span.mac mac])
+               (remove nil? [(when mac [:span.mac {:data-copy mac} mac])
                              (when (and (not (str/blank? vendor)) (not (str/includes? name vendor)))
                                [:span.vendor vendor])
-                             (when (seq ips) [:span.ips (str/join ", " ips)])]))]
+                             (when (seq ips)
+                               [:span.ips (interpose ", " (for [ip ips] [:span {:data-copy ip} ip]))])]))]
    (when (and mac (mac/randomized? mac))
      (list [:span.sep " · "]
            (hint (hint-id id "private") [:span.private "private"] (private-mac-note mac))))])
@@ -637,7 +641,7 @@
            "Merged into this device by hand (whiterose merge): these addresses' lookups are its own then")
      " "
      (interpose ", " (for [{:keys [mac from to]} merged]
-                       [:span [:span.mac mac] " " [:span.when (merge-period zone from to)]]))]))
+                       [:span [:span.mac {:data-copy mac} mac] " " [:span.when (merge-period zone from to)]]))]))
 
 (def ^:private presence-names
   {:online "Online" :offline "Offline" :unknown "Online status unknown"})

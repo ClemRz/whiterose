@@ -1,10 +1,11 @@
 // Client entry: charts, navigation, the filter, the scale toggle, Fetch now,
-// the domain cards, the hints.
+// the domain cards, the hints, copying addresses.
 
 import {install as installCharts, redrawAll, setSharedScale} from './chart.js';
 import {install as installNavigation, navigate, currentQuery} from './navigate.js';
 import {install as installDomainTip} from './domain-tip.js';
 import {install as installHints} from './hint.js';
+import {install as installCopy} from './copy.js';
 
 const SCALE_KEY = 'whiterose.scale';
 
@@ -77,6 +78,7 @@ installCharts();
 installNavigation();
 installDomainTip();
 installHints();
+installCopy();
 
 document.addEventListener('input', onFilterInput);
 document.querySelectorAll('[data-scale]').forEach(b => b.addEventListener('click', () => {

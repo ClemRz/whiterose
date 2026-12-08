@@ -535,6 +535,47 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
   .trace-text { display: block; color: var(--ink-2); font: 12px/1.4 var(--mono); }
 }
 
+/* Values a click copies (copy.js): addresses, and the merge command in the
+   private marker's hint. Copying needs JavaScript, so without it they look
+   like the text they are. Hovered, an address shows the line-icon copy mark
+   after it, over what follows (on a patch of the background, --copy-ground)
+   so nothing moves; the card's addresses leave it room inside their clip.
+   The command is a box with the mark always in it. The textarea is the
+   fallback's buffer, off screen. */
+.hint-tip .command {
+  display: block; margin-top: 6px; padding: 3px 6px;
+  border: 1px solid var(--rule-strong); border-radius: 2px; background: var(--ground);
+  font: 11px/1.4 var(--mono); overflow-wrap: anywhere;
+}
+@media (scripting: enabled) {
+  :root { --copy-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='square'%3E%3Cpath d='M6 6h7v7H6z'/%3E%3Cpath d='M3.5 10.5V3.5h7'/%3E%3C/svg%3E"); }
+  [data-copy] { position: relative; cursor: pointer; }
+  [data-copy]:hover { text-decoration: underline dotted; text-underline-offset: 3px; }
+  [data-copy]:hover::before, [data-copy]:hover::after, .command[data-copy]::after {
+    content: ""; position: absolute; pointer-events: none;
+  }
+  [data-copy]:hover::before { left: 100%; top: 0; bottom: 0; width: 17px; background: var(--copy-ground, var(--ground)); }
+  [data-copy]:hover::after, .command[data-copy]::after {
+    left: calc(100% + 3px); top: 50%; width: 12px; height: 12px; margin-top: -6px;
+    background: currentColor; -webkit-mask: var(--copy-icon) center / contain no-repeat;
+    mask: var(--copy-icon) center / contain no-repeat;
+  }
+  .panel { --copy-ground: var(--surface); }
+  .sub .addresses { padding-right: 17px; margin-right: -17px; }
+  .hint-tip .command { padding-right: 24px; }
+  .hint-tip .command:hover { background: var(--select); text-decoration: none; }
+  .hint-tip .command:hover::before { content: none; }
+  .hint-tip .command::after { left: auto; right: 6px; top: 5px; margin-top: 0; }
+}
+.copy-buffer { position: fixed; top: 0; left: -9999px; opacity: 0; }
+.copy-toast {
+  position: fixed; left: 50%; bottom: 16px; z-index: 9; transform: translateX(-50%);
+  max-width: calc(100vw - 32px); margin: 0; padding: 6px 12px; border-radius: 3px;
+  background: var(--ink); color: var(--ground); font: 12px/1.4 var(--mono);
+  overflow-wrap: anywhere; pointer-events: none; visibility: hidden; opacity: 0;
+}
+.copy-toast.shown { visibility: visible; opacity: 1; }
+
 /* A view on its way: the record dims only if the patch takes a moment. */
 #view[aria-busy="true"] .record, #view[aria-busy="true"] .empty { opacity: .55; transition: opacity .2s ease-out .3s; }
 

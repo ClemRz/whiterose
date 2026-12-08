@@ -234,7 +234,7 @@
           "the facet carries the magnifier and says what local means"))
     (let [open (body {"open" mac})]
       (is (str/includes? open "Home devices it looked up"))
-      (is (str/includes? open "Unknown device<span class=\"ip\"> 192.168.68.123</span>"))
+      (is (str/includes? open "Unknown device<span class=\"ip\" data-copy=\"192.168.68.123\"> 192.168.68.123</span>"))
       (hints-resolve open))
     (is (re-find #"<a aria-describedby=\"hint-device-86-91-de-5a-d0-f5-lan\" class=\"pill lan\"[^>]*>.*?1 local</a><span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-lan\" role=\"tooltip\">Looked up the names of 1 home device in this window: show only devices that did" (body {}))
         "the flag says what it means")))
@@ -379,6 +379,10 @@
     (is (str/includes? all "may use\n               hard-coded DNS servers") "the likely cause, not as fact")
     (is (re-find #"<h3 class=\"name\" title=\"Echo Dot\"><a class=\"name-link\" href=\"http://192.168.68.112/\" [^>]*>Echo Dot</a></h3>" all))
     (is (str/includes? all "192.168.68.112") "its address, from the lease")
+    (is (str/includes? all "<span class=\"mac\" data-copy=\"74:58:f3:a6:ef:59\">74:58:f3:a6:ef:59</span>")
+        "a click copies its MAC")
+    (is (str/includes? all "<span class=\"ips\"><span data-copy=\"192.168.68.112\">192.168.68.112</span></span>")
+        "a click copies each of its IPs")
     (is (re-find #"Last seen online <span class=\"when\">[A-Z][a-z]{2} \d" all))
     (is (str/includes? all (str "Last lookup <span class=\"hint\"><span aria-describedby=\"hint-silent-74-58-f3-a6-ef-59-never\" class=\"when\" tabindex=\"0\">never</span>"
                                 "<span class=\"hint-tip\" id=\"hint-silent-74-58-f3-a6-ef-59-never\" role=\"tooltip\">No lookup from it in whiterose&apos;s history</span></span>")))
@@ -730,14 +734,15 @@
                                  :domain "a.example" :qtype "A" :status "FORWARDED" :verdict :blocked}])
     (let [before (body {})]
       (is (= 2 (cards before)))
-      (is (str/includes? before (str "whiterose merge " rotated " &lt;its MAC&gt; [FROM]"))
-          "a private address hints at a merge"))
+      (is (str/includes? before (str "<code class=\"command\" data-copy=\"whiterose merge " rotated " &lt;its MAC&gt; [FROM]\">"
+                                     "whiterose merge " rotated " &lt;its MAC&gt; [FROM]</code>"))
+          "a private address hints at a merge, the command a click copies"))
     (merges/record! *ds* {:mac rotated :into mac :from (- now 3600.0) :now now})
     (let [all (body {})]
       (is (= 1 (cards all)) "one card")
       (is (str/includes? all "aria-label=\"MacBook &lt;Pro&gt;: 3 lookups") "its lookups add up")
       (is (re-find (re-pattern (str "<p class=\"merged\"><span class=\"hint\"><span aria-describedby=\"hint-device-86-91-de-5a-d0-f5-merged\" class=\"also\" tabindex=\"0\">Also</span>"
-                                    "<span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-merged\" role=\"tooltip\">Merged into this device by hand \\(whiterose merge\\)[^<]*</span></span> <span><span class=\"mac\">" rotated
+                                    "<span class=\"hint-tip\" id=\"hint-device-86-91-de-5a-d0-f5-merged\" role=\"tooltip\">Merged into this device by hand \\(whiterose merge\\)[^<]*</span></span> <span><span class=\"mac\" data-copy=\"" rotated "\">" rotated
                                     "</span> <span class=\"when\">since [A-Z][a-z]{2}.\\d+.\\d\\d:\\d\\d</span></span></p>"))
                    all)
           "the card lists the merged address and since when")
