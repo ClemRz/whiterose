@@ -8,6 +8,8 @@
 // pivot); the card links there too, and to all of its TrackerDB company. On
 // touch, the first tap on a domain opens its card and a second one follows it.
 
+import {fmtDate} from './chart/format.js';
+
 const SHOW_DELAY = 350, HIDE_DELAY = 250;
 const answers = new Map();             // domain -> Promise of the JSON answer
 let tip = null, current = null, showTimer = 0, hideTimer = 0, pointerType = '';
@@ -36,8 +38,6 @@ function pivotBlock(domain, t) {
             t && t['company-id'] && t.company ? ' · ' : null,
             t && t['company-id'] && t.company ? pivotLink('company', t['company-id'], `that reached ${t.company}`) : null);
 }
-
-const day = t => new Date(t * 1000).toLocaleDateString(undefined, {year: 'numeric', month: 'short', day: 'numeric'});
 
 function lookup(domain) {
   if (!answers.has(domain)) {
@@ -80,7 +80,7 @@ function render(domain, a) {
   if (a && a.source && !a.local) {
     body.push(el('p', {class: 'dt-src'}, 'Data: ',
                  external('https://github.com/ghostery/trackerdb', 'Ghostery TrackerDB'),
-                 ` (CC BY-NC-SA 4.0), ${day(a.source['imported-at'])}`));
+                 ` (CC BY-NC-SA 4.0), ${fmtDate(a.source['imported-at'])}`));
   }
   tip.replaceChildren(el('div', {class: 'dt-head'}, el('code', {}, domain)), ...body.filter(Boolean));
 }

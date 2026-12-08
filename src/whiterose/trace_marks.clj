@@ -3,7 +3,7 @@
   reads them from its data attributes (`data-picks`, `data-unusual`,
   `data-quiet`, `data-retries`): entries joined by `;`, the fields of an
   entry by `|`, its label last (\"from|to|label;...\" for a span,
-  \"at|kind|label;...\" for a pick). `js/chart.js` reads them back with
+  \"at|kind|label;...\" for a pick). `js/chart/marks.js` reads them back with
   `parsePicks` and `parseSpans`.
 
   A field never holds a separator: each `;` or `|` in it is written as a

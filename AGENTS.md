@@ -26,10 +26,10 @@ Guidance for coding agents working in this repository.
 | `src/whiterose/card_order.clj` | the `?sort=` order of the cards: busiest first, by name or by address (pure) |
 | `src/whiterose/query_types.clj` | the `?qtype=-PTR` filter: names only, PTR lookups hidden (pure) |
 | `src/whiterose/device_names.clj` | the names-by-MAC file, re-read on every ingest run (pure parse) |
-| `src/whiterose/trace_marks.clj` | the `data-*` format of a trace's marks, as `chart.js` reads them (pure) |
+| `src/whiterose/trace_marks.clj` | the `data-*` format of a trace's marks, as `js/chart/marks.js` reads them (pure) |
 | `src/whiterose/presence.clj` | whether each device is online now, offline or unknown, from the last run (pure) |
 | `src/whiterose/web/` | Pedestal routes, handlers, Hiccup pages, CSP, password sign-in; `web/response.clj` the HTML, JSON, redirect and SSE responses |
-| `resources/public/js/` | `<wr-chart>` element and navigation (no build step) |
+| `resources/public/js/` | `<wr-chart>` element (`chart.js`, its parts in `chart/`) and navigation (no build step) |
 | `resources/migrations/` | SQL migrations, never edited once released |
 | `deploy/` | systemd unit, installer, Pi env template |
 
