@@ -25,7 +25,8 @@
    {:version 5 :name "first-seen" :resource "migrations/005-first-seen.sql"}
    {:version 6 :name "hour-count" :resource "migrations/006-hour-count.sql"}
    {:version 7 :name "device-merge" :resource "migrations/007-device-merge.sql"}
-   {:version 8 :name "ptr-count" :resource "migrations/008-ptr-count.sql" :then lookups/backfill-ptr-days!}])
+   {:version 8 :name "ptr-count" :resource "migrations/008-ptr-count.sql" :then lookups/backfill-ptr-days!}
+   {:version 9 :name "retry-count" :resource "migrations/009-retry-count.sql" :then lookups/backfill-retries!}])
 
 (defn split-statements
   "The SQL statements in `sql`: split on `;` at line ends, `--` comment lines

@@ -22,6 +22,7 @@
             [whiterose.mac :as mac]
             [whiterose.query-types :as query-types]
             [whiterose.source-status :as source-status]
+            [whiterose.retry-bursts :as retry-bursts]
             [whiterose.unusual-hours :as unusual-hours]
             [whiterose.view-range :as vr])
   (:import (java.time Instant LocalDate ZoneId ZonedDateTime)
@@ -301,6 +302,7 @@
     [:li "When no IP history covers a moment, the device behind an address is a best guess, marked \"(probably)\"."]
     [:li "Periods not fetched from Pi-hole are hatched on the traces, never drawn as zero."]
     [:li "Red marks are picks, not verdicts: the first lookup of another home device, a minute far busier than the device's usual one, a short burst far above the page's usual peak, and hours a device was busy when it is usually quiet (learned from its previous four weeks; until it has a week of history, it is still learning). Its usually quiet hours are shaded behind its bars, except under a month's day bars."]
+    [:li "A dashed red underline marks minutes a device kept asking for the same names, waiting longer each time: what a device does when Pi-hole's answers do not reach it. Pi-hole cannot tell whether they did, so it is a guess."]
     [:li "\"New\" means first seen since whiterose's records began: what appears in their first 24 hours is not marked, as it was most likely there before."]]])
 
 (defn- first-time
@@ -721,6 +723,21 @@
                (when (> (count unusual) 3) ", …")
                "): open its domains for " (unusual-hours/span-time zone span dated?)))))
 
+(defn- retry-pill
+  "The card's mark when the device kept asking again in the window (answers
+  probably not reaching it): a link to its domains in the first burst."
+  [{:keys [key retries]} {:keys [from to] :as v} zone dated? id]
+  (when-let [{f :from t :to :as burst} (first retries)]
+    (hint (hint-id id "retries")
+          [:a.pill.retries {:href     (str "/" (vr/open-query (assoc v :sel [(max f from) (min t to)]) key))
+                            :data-nav ""}
+           "No answer?"]
+          (str "Asked for the same names again and again, waiting longer each time, in this window ("
+               (str/join ", " (map #(unusual-hours/span-time zone % dated?) (take 3 retries)))
+               (when (> (count retries) 3) ", …")
+               "): Pi-hole's answers probably did not reach it. Open its domains for "
+               (unusual-hours/span-time zone burst dated?)))))
+
 (defn- looked-up-pill
   "The card's mark when the device looked up `n` other home devices in the
   window: a magnifier and the count. Like any tag, it adds the looked-up flag
@@ -757,6 +774,14 @@
     (str "; " (str/join "; " (map #(unusual-hours/label zone % dated?) (take 3 unusual)))
          (when (> (count unusual) 3) (str "; and " (plural (- (count unusual) 3) "more unusual span"))))))
 
+(defn- retry-text
+  "The retry bursts in words, for the trace's accessible label and its text
+  without JavaScript: the first three, then how many more."
+  [retries zone dated?]
+  (when (seq retries)
+    (str "; " (str/join "; " (map #(retry-bursts/label zone % dated?) (take 3 retries)))
+         (when (> (count retries) 3) (str "; and " (plural (- (count retries) 3) "more retry burst"))))))
+
 (defn- dom-id [prefix key] (str prefix (str/replace key #"[^0-9A-Za-z]" "-")))
 
 (defn- device-url
@@ -789,6 +814,7 @@
         dated?  (> (- (:to v) (:from v)) vr/max-base-seconds)
         picks   (device-picks/picks device zone peak-median dated?)
         unusual (:unusual device)
+        retries (:retries device)
         ;; Usually quiet hours shaded behind the bars, while a bar is less
         ;; than a day: under a month's day bars they would be stripes.
         quiet   (when-not (:edges v) (unusual-hours/quiet-windows (:hours device) zone (:from v) (:to v)))
@@ -800,6 +826,7 @@
                      (when (seq picks) (str "; " (str/join "; " (map :label picks))))
                      (when (seq quiet) (str "; " (unusual-hours/quiet-text (:hours device))))
                      (unusual-text unusual zone dated?)
+                     (retry-text retries zone dated?)
                      (when-let [d (:daily device)]
                        (when (pos? d) (str "; " (plural d "more lookup") " on days kept as daily counts only")))
                      (when-let [h (:hidden device)]
@@ -827,10 +854,11 @@
       (sub-line device id)
       (merged-line device zone id)
       (reach-line device zone id)
-      (when (or (seq deco) (seq looked-up) (:device (:new device)) (seq unusual) (= :learning (:state (:hours device))))
+      (when (or (seq deco) (seq looked-up) (:device (:new device)) (seq unusual) (seq retries) (= :learning (:state (:hours device))))
         [:div.pills
          (new-device-pill device zone id)
          (unusual-pill device v zone dated? id)
+         (retry-pill device v zone dated? id)
          (when (seq looked-up)
            (looked-up-pill v n-home id))
          (map-indexed (fn [i t] (pill v t {:now now :zone zone :hint-id (hint-id id "tag" i)})) deco)
@@ -845,7 +873,8 @@
                          :aria-label   (str name ": " figures)}
                   (seq picks)   (assoc :data-picks (device-picks/encode picks))
                   (seq unusual) (assoc :data-unusual (unusual-hours/encode zone unusual dated?))
-                  (seq quiet)   (assoc :data-quiet (unusual-hours/encode-quiet quiet)))
+                  (seq quiet)   (assoc :data-quiet (unusual-hours/encode-quiet quiet))
+                  (seq retries) (assoc :data-retries (retry-bursts/encode zone retries dated?)))
       [:span.trace-text figures]]
      (when open?
        [:div.panel {:id panel}

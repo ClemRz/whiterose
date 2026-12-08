@@ -830,3 +830,47 @@
       (is (str/includes? body "told apart from ") "and the filter says so"))
     (let [body (:body ((handlers/page (deps)) {:query-params {} :csp-nonce "n"}))]
       (is (not (str/includes? body (str "data-covered-from=\"" since "\""))) "every lookup: nothing to hatch"))))
+
+(defn- seed-retries!
+  "A phone that asked four names again and again, waiting longer each time,
+  at 03:00 yesterday: [phone yesterday start-of-yesterday]."
+  []
+  (let [now   (quot (System/currentTimeMillis) 1000)
+        phone "aa:bb:cc:00:11:33"
+        ld    (.minusDays (java.time.LocalDate/now zone) 1)
+        start (.toEpochSecond (.atStartOfDay ld zone))
+        t     (+ start (* 3 3600))]
+    (devices/seen! *ds* {:mac phone :vendor nil :at now})
+    (devices/named! *ds* {:mac phone :name "Guest phone" :source :deco :at now})
+    (lookups/insert! *ds* zone (for [k (range 4) [j w] (map-indexed vector [0 1 3 7])]
+                                 {:id (+ 2000 (* 4 k) j) :at (double (+ t w)) :client-ip "192.168.68.125"
+                                  :device phone :domain (str "name" k ".example") :qtype "A"
+                                  :status "FORWARDED" :verdict :allowed}))
+    (state/put! *ds* :fetched-from (- now (* 3 86400)))
+    (state/put! *ds* :fetched-until now)
+    [phone ld t]))
+
+(deftest minutes-a-device-kept-asking-again-are-marked
+  (let [[phone ld t] (seed-retries!)
+        body  #(:body ((handlers/page (deps)) {:query-params % :csp-nonce "n"}))
+        label "no answer? 03:00–03:01 · 8 retried lookups"]
+    (testing "a day: the burst on the trace, in its figures, the card's mark and the facet"
+      (let [b (body {"day" (str ld)})]
+        (is (str/includes? b (str "data-retries=\"" t "|" (+ t 60) "|" label "\"")))
+        (is (str/includes? b (str "Guest phone: 16 lookups, peak 16/min; " label "\"")) "in the trace's figures")
+        (is (re-find (re-pattern (str "<a aria-describedby=\"(hint-device-[^\"]+-retries)\" class=\"pill retries\" data-nav=\"\" href=\"/\\?day=" ld
+                                      "&amp;open=" phone "&amp;sel=" t "-" (+ t 60) "\">No answer\\?</a>"
+                                      "<span class=\"hint-tip\" id=\"\\1\" role=\"tooltip\">Asked for the same names again and again, waiting longer each time, in this window \\(03:00–03:01\\)"))
+                     b)
+            "a link to its domains in that minute")
+        (hints-resolve b)
+        (is (str/includes? b "tag=flag%3Ano-answer\""))
+        (is (str/includes? (body {"day" (str ld) "tag" "flag:no-answer"}) "Guest phone"))))
+    (testing "a week dates it"
+      (is (re-find #"data-retries=\"\d+\|\d+\|no answer\? [A-Z][a-z]{2} \d+ 03:00–03:01 · 8 retried lookups\""
+                   (body {"range" "week" "day" (str ld)}))))
+    (testing "a pivot counts one target's lookups: no bursts"
+      (let [b (body {"day" (str ld) "domain" "name0.example"})]
+        (is (str/includes? b "Guest phone"))
+        (is (not (str/includes? b "data-retries")))
+        (is (not (str/includes? b "No answer?")))))))

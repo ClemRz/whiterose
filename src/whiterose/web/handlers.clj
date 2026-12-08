@@ -17,6 +17,7 @@
             [whiterose.mac :as mac]
             [whiterose.presence :as presence]
             [whiterose.query-types :as query-types]
+            [whiterose.retry-bursts :as retry-bursts]
             [whiterose.silent-devices :as silent-devices]
             [whiterose.source-status :as source-status]
             [whiterose.store.devices :as devices]
@@ -159,6 +160,13 @@
               (assoc d :hours baseline :unusual spans)))
           devices)))
 
+(defn- with-retry-bursts
+  "`devices` with `:retries`, the window's bursts of asking again
+  (`whiterose.retry-bursts`)."
+  [ds devices v intervals qt]
+  (let [by-device (retry-bursts/for-view ds v (mapv :key devices) intervals qt)]
+    (mapv #(assoc % :retries (get by-device (:key %) [])) devices)))
+
 (defn- with-flags
   "`devices` with their window's flag tags (`whiterose.device-tags/flags`)."
   [devices]
@@ -196,7 +204,7 @@
   in the header for the view in `query-params`. A pivot (`?domain=`,
   `?company=`) lists only the devices that reach its target, their traces
   counting its lookups only, with no home-network lookups, first sightings,
-  unusual hours or silent devices: those are about all of a device's
+  unusual hours, retry bursts or silent devices: those are about all of a device's
   lookups. The merges in force are read once, here: every read below takes
   them, so a merged device's MACs are one card throughout. So is the
   query-type filter (`?qtype=-PTR`, `whiterose.query-types`): every count
@@ -225,6 +233,7 @@
                       (#(with-lan-lookups ds % v merged))
                       (with-firsts firsts)
                       (#(with-unusual-hours ds zone % v (get-in ctx [:coverage :fetched-from]) merged qt))
+                      (#(with-retry-bursts ds % v merged qt))
                       with-flags
                       present))
         hides   (hidden ds v qt pivot merged)

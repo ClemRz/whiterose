@@ -40,7 +40,7 @@
   --blocked: #c06a12;
   --other: #868a8f;
   --nodata: #c9ccc6;       /* opaque, pale: the not-fetched hatch stroke */
-  --pen: #c0262d;          /* the red pen: picks, unusual hours and their flags only */
+  --pen: #c0262d;          /* the red pen: picks, unusual hours, retry bursts and their flags only */
   --quiet: rgba(22, 26, 31, .05); /* the wash behind a device's usually quiet hours */
   --focus: #2b5fa8;
   --select: rgba(43, 95, 168, .14);
@@ -214,13 +214,13 @@ input[type="search"] { width: 240px; max-width: 100%; }
 .pill.on { background: var(--ink); border-color: var(--ink); color: var(--ground); }
 .pill.on .kind, .pill.on .n { color: var(--ground); }
 .pill.stale { border-style: dashed; }
-.pill.flag, .pill.lan, .pill.unusual { border-color: var(--pen); color: var(--pen); background: transparent; }
+.pill.flag, .pill.lan, .pill.unusual, .pill.retries { border-color: var(--pen); color: var(--pen); background: transparent; }
 .pill.flag .n { color: var(--pen); }
 .pill.flag.on { background: var(--pen); color: var(--ground); }
 .pill.flag.on .n { color: var(--ground); }
 .pill.lan .kind { color: inherit; }
 .pill.lan.on { background: var(--pen); color: var(--ground); }
-.pill.lan:hover, .pill.flag:hover, .pill.unusual:hover { box-shadow: inset 0 0 0 1px var(--pen); }
+.pill.lan:hover, .pill.flag:hover, .pill.unusual:hover, .pill.retries:hover { box-shadow: inset 0 0 0 1px var(--pen); }
 .btn.clear { height: 22px; padding: 0 8px; font-size: 12px; }
 /* All lookups / Names only, then what Names only hides, in secondary ink. */
 .qtypes { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; flex: none; min-width: 0; }
@@ -314,7 +314,7 @@ h2.name, h3.name {
 .merged .mac, .merged .when { color: var(--ink); font-family: var(--mono); }
 .pills { display: flex; flex-wrap: wrap; gap: 3px 4px; padding: 1px 0; }
 .pills .pill { height: 20px; padding: 0 6px; font-size: 12px; }
-.pill.lan, .pill.unusual { font-weight: 600; }
+.pill.lan, .pill.unusual, .pill.retries { font-weight: 600; }
 /* A baseline still being learned: muted words, no frame, so it never reads as a mark. */
 .learning { display: inline-flex; align-items: center; height: 20px; color: var(--ink-3); font-size: 12px; white-space: nowrap; }
 /* First sightings: ink, not pen (the pen is for picks, unusual hours and their flags). */

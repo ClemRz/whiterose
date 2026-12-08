@@ -1,10 +1,13 @@
 // <wr-chart data-blocked="0,2,.." data-allowed="3,0,.." data-other="0,0,.." data-peak="12"
-//           data-picks="unixSeconds|kind|label;..." data-unusual="from|to|label;...">:
+//           data-picks="unixSeconds|kind|label;..." data-unusual="from|to|label;..."
+//           data-retries="from|to|label;...">:
 // one device's trace, a row of bars stacked by verdict (blocked at the
 // baseline, so the blocked share reads against a common base from bar to bar),
 // with red-pen picks marking events and a red-pen underline under the hours
 // the device was busy when it is usually quiet (drawn at their true times,
-// whatever the bar width, below the baseline so it never hides a bar), and a
+// whatever the bar width, below the baseline so it never hides a bar), a
+// dashed red-pen underline there under the minutes it kept asking again
+// (data-retries="from|to|label;...": answers probably not reaching it), and a
 // faint wash behind the bars over the hours it is usually quiet
 // (data-quiet="from|to|label;...", sent only while bars are under a day). <wr-axis> draws the one time axis shared
 // by every row; the rows keep only its grid hairlines and their y maximum.
@@ -49,10 +52,11 @@ import {navigate, traces} from './navigate.js';
 
 // The plot fills the element's width; the top PAD.t pixels are headroom for
 // picks and the y maximum, the bottom PAD.b the baseline and, under it, the
-// unusual-hours underline (UNDERLINE_PX). <wr-axis> uses the same left/right padding, so its
+// unusual-hours and retry-burst underlines (UNDERLINE_PX). <wr-axis> uses the same left/right padding, so its
 // ticks line up with every row.
 const PAD = {l: 0, r: 0, t: 14, b: 3};
 const UNDERLINE_PX = 2;
+const DASH_PX = [3, 2];    // the retry-burst underline: 3 px of pen, 2 px of gap
 const MIN_DRAG_PX = 4;
 const PAN_WAIT_MS = 10000;  // after a pan, hold the traces where they were dropped this long at most
 const MIN_COL_DEVICE_PX = 2;   // narrower bars share columns at least this wide
@@ -400,7 +404,7 @@ axisSheet.replaceSync([
 
 class WrChart extends HTMLElement {
   // role and tabindex are watched because morphing #view resets them to the server's markup.
-  static observedAttributes = ['data-blocked', 'data-allowed', 'data-other', 'data-peak', 'data-picks', 'data-unusual', 'data-quiet', 'role', 'tabindex'];
+  static observedAttributes = ['data-blocked', 'data-allowed', 'data-other', 'data-peak', 'data-picks', 'data-unusual', 'data-quiet', 'data-retries', 'role', 'tabindex'];
 
   constructor() {
     super();
@@ -418,6 +422,7 @@ class WrChart extends HTMLElement {
     this.picks = [];
     this.unusual = [];
     this.quiet = [];
+    this.retries = [];
     this.cols = null;
     this.colPeak = 0;
     this.geom = null;
@@ -454,6 +459,7 @@ class WrChart extends HTMLElement {
     this.picks = parsePicks(this.getAttribute('data-picks'));
     this.unusual = parseSpans(this.getAttribute('data-unusual'));
     this.quiet = parseSpans(this.getAttribute('data-quiet'));
+    this.retries = parseSpans(this.getAttribute('data-retries'));
   }
 
   /** Plot geometry and the drawn units (bars, or columns of k bars) for `view`. */
@@ -539,6 +545,9 @@ class WrChart extends HTMLElement {
   /** Unusual-hours spans that overlap [t0, t1). */
   unusualIn(t0, t1) { return this.unusual.filter(u => u.t0 < t1 && u.t1 > t0); }
 
+  /** Retry bursts that overlap [t0, t1). */
+  retriesIn(t0, t1) { return this.retries.filter(r => r.t0 < t1 && r.t1 > t0); }
+
   /** "usually quiet …" for the quiet hours [t0, t1) overlaps, unless an unusual
    *  span there already says it; '' otherwise. */
   quietIn(t0, t1) {
@@ -559,9 +568,12 @@ class WrChart extends HTMLElement {
     const spans = this.unusualIn(t0, t1);
     const unusual = spans.slice(0, 3).map(u => `<br><span class="tip-pick">${esc(u.label)}</span>`).join('')
       + (spans.length > 3 ? `<br><span class="tip-pick">and ${spans.length - 3} more unusual</span>` : '');
+    const bursts = this.retriesIn(t0, t1);
+    const retries = bursts.slice(0, 3).map(r => `<br><span class="tip-pick">${esc(r.label)}</span>`).join('')
+      + (bursts.length > 3 ? `<br><span class="tip-pick">and ${bursts.length - 3} more retry bursts</span>` : '');
     return `<span class="tip-when">${fmtWhen(view.zone, t0, t1 - t0)}</span>`
       + `<br><b>${fmtNum(s.total)}</b> lookup${s.total === 1 ? '' : 's'}${rows}`
-      + (this.busiestText(s) ? `<br>${this.busiestText(s)}` : '') + picks + unusual
+      + (this.busiestText(s) ? `<br>${this.busiestText(s)}` : '') + picks + unusual + retries
       + (this.quietIn(t0, t1) ? `<br><span class="tip-hint">${esc(this.quietIn(t0, t1))}</span>` : '')
       + `<br><span class="tip-hint">${hint}</span>`;
   }
@@ -668,6 +680,22 @@ class WrChart extends HTMLElement {
         const a = Math.round(x(Math.max(u.t0, view.from)) * dpr);
         const b = Math.max(a + minW, Math.round(x(Math.min(u.t1, view.to)) * dpr));
         g.fillRect(Math.min(a, W - minW), H - ul, Math.min(b, W) - Math.min(a, W - minW), ul);
+      }
+    }
+
+    // Retry bursts: a dashed pen underline in the same strip, at their true
+    // times (never under one dash); over an unusual hour it clears the solid
+    // line first, so the dashes still read as dashes.
+    if (this.retries.length) {
+      const ul = Math.max(1, Math.round(UNDERLINE_PX * dpr));
+      const on = Math.round(DASH_PX[0] * dpr), off = Math.round(DASH_PX[1] * dpr);
+      g.fillStyle = pal.pen;
+      for (const r of this.retries) {
+        if (r.t1 <= view.from || r.t0 >= view.to) continue;
+        const a = Math.min(Math.round(x(Math.max(r.t0, view.from)) * dpr), W - on);
+        const b = Math.min(W, Math.max(a + on, Math.round(x(Math.min(r.t1, view.to)) * dpr)));
+        g.clearRect(a, H - ul, b - a, ul);
+        for (let d = a; d < b; d += on + off) g.fillRect(d, H - ul, Math.min(on, b - d), ul);
       }
     }
 
@@ -961,7 +989,8 @@ class WrChart extends HTMLElement {
             this.tipHtml(a, b, ranged ? 'Enter to zoom in · Shift+↓ for its domains' : 'Enter or Shift+↓ for its domains · Shift+←/→ select a range'));
     const picks = this.picksIn(t0, t1).map(p => `. Pick: ${p.label}`).join('');
     const unusual = this.unusualIn(t0, t1).map(u => `. ${u.label}`).join('')
-      + (this.quietIn(t0, t1) ? `. ${this.quietIn(t0, t1)}` : '');
+      + (this.quietIn(t0, t1) ? `. ${this.quietIn(t0, t1)}` : '')
+      + this.retriesIn(t0, t1).map(r => `. ${r.label}`).join('');
     const busiest = this.busiestText(s);
     this.live.textContent = `${fmtHM(view.zone, t0, t1 - t0, longView(view))} · ${plural(s.total, 'lookup')}, ${fmtNum(s.blocked)} blocked`
       + (busiest ? ` · ${busiest}` : '') + picks + unusual + (ranged ? '. Enter to zoom in.' : '');

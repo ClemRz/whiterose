@@ -48,6 +48,14 @@
   (is (= [(assoc tags/looked-up-flag :count 0)] (tags/facets [] ["flag:looked-up"]))
       "a selected flag no device has keeps its label"))
 
+(deftest the-no-answer-flag-is-a-tag-of-the-window
+  (is (= [tags/no-answer-flag] (tags/flags {:retries [{:from 0 :to 60 :retried 8 :n 16}]})))
+  (is (= [tags/unusual-hours-flag tags/no-answer-flag]
+         (tags/flags {:unusual [{:from 0 :to 3600 :n 50 :quiet [1 6]}] :retries [{:from 0 :to 60 :retried 8 :n 16}]})))
+  (is (= [] (tags/flags {:retries []})))
+  (is (= [(assoc tags/no-answer-flag :count 0)] (tags/facets [] ["flag:no-answer"]))
+      "a selected flag stays listed with no device"))
+
 (deftest the-unusual-hours-flag-is-a-tag-of-the-window
   (is (= [tags/unusual-hours-flag] (tags/flags {:unusual [{:from 0 :to 3600 :n 50 :quiet [1 6]}]})))
   (is (= [tags/looked-up-flag tags/unusual-hours-flag]

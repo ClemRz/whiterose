@@ -10,7 +10,8 @@
   - flag:     what the device did in the time window, from its lookups
               (`flag:looked-up`: it looked up other home devices;
               `flag:unusual-hours`: it was busy at hours it is usually
-              quiet, `whiterose.unusual-hours`)
+              quiet, `whiterose.unusual-hours`; `flag:no-answer`: it kept
+              asking again, `whiterose.retry-bursts`)
 
   Deco tags are the current (or last known) values, whatever the time
   window; flags are for the window.
@@ -31,17 +32,22 @@
 (def unusual-hours-flag
   {:id "flag:unusual-hours" :kind :flag :label "Unusual hours"})
 
+(def no-answer-flag
+  {:id "flag:no-answer" :kind :flag :label "No answer?"})
+
 (def ^:private known-flags
-  (into {} (map (juxt :id identity)) [looked-up-flag unusual-hours-flag]))
+  (into {} (map (juxt :id identity)) [looked-up-flag unusual-hours-flag no-answer-flag]))
 
 (defn flags
   "The flag tags of `device` for its window: `looked-up-flag` when it looked
   up other home devices (`:looked-up` edges), `unusual-hours-flag` when it
-  was busy at hours it is usually quiet (`:unusual` spans). Pure."
-  [{:keys [looked-up unusual]}]
+  was busy at hours it is usually quiet (`:unusual` spans), `no-answer-flag`
+  when it kept asking again (`:retries` bursts). Pure."
+  [{:keys [looked-up unusual retries]}]
   (cond-> []
     (seq looked-up) (conj looked-up-flag)
-    (seq unusual)   (conj unusual-hours-flag)))
+    (seq unusual)   (conj unusual-hours-flag)
+    (seq retries)   (conj no-answer-flag)))
 
 (defn tags
   "The tags of device `mac` from its current `attrs` ({attr {:value

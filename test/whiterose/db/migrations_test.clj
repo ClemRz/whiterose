@@ -20,7 +20,7 @@
       (is (= [1 2 3 4 5] (migrations/migrate! ds utc))))
     (jdbc/execute! ds ["INSERT INTO minute_count (device, minute, allowed, blocked, other)
                         VALUES ('a', 0, 1, 2, 0), ('a', 59, 3, 0, 1), ('a', 60, 1, 0, 0), ('b', 61, 0, 0, 4)"])
-    (is (= [6 7 8] (migrations/migrate! ds utc)))
+    (is (= [6 7 8 9] (migrations/migrate! ds utc)))
     (is (= [{:device "a" :hour 0 :allowed 4 :blocked 2 :other 1}
             {:device "a" :hour 1 :allowed 1 :blocked 0 :other 0}
             {:device "b" :hour 1 :allowed 0 :blocked 0 :other 4}]
@@ -48,7 +48,7 @@
     (lookup-row! ds 5 1796200030.0 "b" 2 nil "other")
     (jdbc/execute! ds ["INSERT INTO minute_count (device, minute, allowed, blocked, other)
                         VALUES ('a', 29936666, 3, 1, 0), ('a', 29936416, 1, 0, 0), ('b', 29936667, 0, 0, 1)"])
-    (is (= [8] (migrations/migrate! ds merida)))
+    (is (= [8 9] (migrations/migrate! ds merida)))
     (is (= [{:device "a" :minute 29936416 :allowed 1 :blocked 0 :other 0}
             {:device "a" :minute 29936666 :allowed 1 :blocked 1 :other 0}]
            (rows ds "SELECT device, minute, allowed, blocked, other FROM minute_ptr_count ORDER BY minute")))
@@ -84,3 +84,16 @@
     (let [ds (blank-ds)]
       (migrations/migrate! ds utc)
       (is (= [{:value "0"}] (rows ds "SELECT value FROM ingest_state WHERE key = 'ptr-counted-from'"))))))
+
+(deftest retries-are-backfilled-from-the-raw-log
+  (let [ds (blank-ds)]
+    (with-redefs [migrations/migrations (vec (take 8 migrations/migrations))]
+      (migrations/migrate! ds utc))
+    (jdbc/execute! ds ["INSERT INTO domain (id, name) VALUES (1, 'a.example')"])
+    ;; Asked after waits of 1, 2 and 4 s, across midnight UTC (86400), so two days are read.
+    (doseq [[id at] [[1 86397.0] [2 86398.0] [3 86400.0] [4 86404.0]]]
+      (lookup-row! ds id at "a" 1 "A" "allowed"))
+    (is (= [9] (migrations/migrate! ds utc)))
+    (is (= [{:device "a" :minute 1440 :retried 2 :retried_ptr 0}]
+           (rows ds "SELECT device, minute, retried, retried_ptr FROM minute_retry_count"))
+        "a day's retries see the asks of the day before")))
