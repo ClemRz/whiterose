@@ -859,10 +859,11 @@
         (is (str/includes? b (str "data-retries=\"" t "|" (+ t 60) "|" label "\"")))
         (is (str/includes? b (str "Guest phone: 16 lookups, peak 16/min; " label "\"")) "in the trace's figures")
         (is (re-find (re-pattern (str "<a aria-describedby=\"(hint-device-[^\"]+-retries)\" class=\"pill retries\" data-nav=\"\" href=\"/\\?day=" ld
-                                      "&amp;open=" phone "&amp;sel=" t "-" (+ t 60) "\">No answer\\?</a>"
+                                      "&amp;from=" (- t 900) "&amp;to=" (+ t 960) "&amp;open=" phone "&amp;sel=" t "-" (+ t 60) "\">No answer\\?</a>"
                                       "<span class=\"hint-tip\" id=\"\\1\" role=\"tooltip\">Asked for the same names again and again, waiting longer each time, in this window \\(03:00–03:01\\)"))
                      b)
-            "a link to its domains in that minute")
+            "a link zooming to that minute in context, its domains open")
+        (is (str/includes? b "Zoom to 03:00–03:01 and open its domains"))
         (hints-resolve b)
         (is (str/includes? b "tag=flag%3Ano-answer\""))
         (is (str/includes? (body {"day" (str ld) "tag" "flag:no-answer"}) "Guest phone"))))
@@ -874,3 +875,16 @@
         (is (str/includes? b "Guest phone"))
         (is (not (str/includes? b "data-retries")))
         (is (not (str/includes? b "No answer?")))))))
+
+(deftest no-answer-zooms-from-the-earliest-burst-to-the-latest
+  (let [[phone ld t] (seed-retries!)
+        t2 (+ t 1800)]                                       ; a second burst at 03:30
+    (lookups/insert! *ds* zone (for [k (range 4) [j w] (map-indexed vector [0 1 3 7])]
+                                 {:id (+ 3000 (* 4 k) j) :at (double (+ t2 w)) :client-ip "192.168.68.125"
+                                  :device phone :domain (str "later" k ".example") :qtype "A"
+                                  :status "FORWARDED" :verdict :allowed}))
+    (let [b (:body ((handlers/page (deps)) {:query-params {"day" (str ld)} :csp-nonce "n"}))]
+      (is (str/includes? b (str "href=\"/?day=" ld "&amp;from=" (- t 1860) "&amp;to=" (+ t2 1860 60)
+                                "&amp;open=" phone "&amp;sel=" t "-" (+ t2 60) "\">No answer?</a>"))
+          "the gap between them included, with their own length again on each side")
+      (is (str/includes? b "(03:00–03:01, 03:30–03:31): Pi-hole&apos;s answers probably did not reach it. Zoom to 03:00–03:31 and open its domains")))))

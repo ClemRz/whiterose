@@ -725,18 +725,23 @@
 
 (defn- retry-pill
   "The card's mark when the device kept asking again in the window (answers
-  probably not reaching it): a link to its domains in the first burst."
+  probably not reaching it): a link zooming, in context, from its earliest
+  burst to its latest (gaps between them included), with its domains open
+  for that span (`whiterose.view-range/focus-query`)."
   [{:keys [key retries]} {:keys [from to] :as v} zone dated? id]
-  (when-let [{f :from t :to :as burst} (first retries)]
-    (hint (hint-id id "retries")
-          [:a.pill.retries {:href     (str "/" (vr/open-query (assoc v :sel [(max f from) (min t to)]) key))
-                            :data-nav ""}
-           "No answer?"]
-          (str "Asked for the same names again and again, waiting longer each time, in this window ("
-               (str/join ", " (map #(unusual-hours/span-time zone % dated?) (take 3 retries)))
-               (when (> (count retries) 3) ", …")
-               "): Pi-hole's answers probably did not reach it. Open its domains for "
-               (unusual-hours/span-time zone burst dated?)))))
+  (when (seq retries)
+    (let [f    (max from (:from (first retries)))
+          t    (min to (:to (peek retries)))
+          span {:from f :to t}]
+      (hint (hint-id id "retries")
+            [:a.pill.retries {:href     (str "/" (vr/focus-query v key [f t]))
+                              :data-nav ""}
+             "No answer?"]
+            (str "Asked for the same names again and again, waiting longer each time, in this window ("
+                 (str/join ", " (map #(unusual-hours/span-time zone % dated?) (take 3 retries)))
+                 (when (> (count retries) 3) ", …")
+                 "): Pi-hole's answers probably did not reach it. Zoom to "
+                 (unusual-hours/span-time zone span dated?) " and open its domains")))))
 
 (defn- looked-up-pill
   "The card's mark when the device looked up `n` other home devices in the

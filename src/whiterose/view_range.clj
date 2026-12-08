@@ -435,6 +435,28 @@
   [v key]
   (query-string (assoc (here v) :open key)))
 
+(def min-focus-seconds
+  "A focus zoom (`focus-query`) is at least this long (30 minutes), so a
+  few minutes still show what came before and after them."
+  (* 30 minute))
+
+(defn focus-query
+  "The query string of view `v` zoomed to the span [f t] in context, with
+  device `key`'s domains open for that span: the zoom adds the span's own
+  length on each side, at least `min-focus-seconds` in all, in whole
+  minutes; at an end of the base it slides inward to keep its length (no
+  zoom when that is the whole base)."
+  [{[bf bt] :base :as v} key [f t]]
+  (let [span    (- t f)
+        pad     (* minute (long (Math/ceil (/ (max span (/ (- min-focus-seconds span) 2)) (double minute)))))
+        lo      (* minute (quot (long (- f pad)) minute))
+        hi      (+ t pad)
+        [zf zt] (cond (< lo bf) [bf (min bt (+ hi (- bf lo)))]
+                      (> hi bt) [(max bf (- lo (- hi bt))) bt]
+                      :else     [lo hi])]
+    (query-string (cond-> (assoc (base-params v) :open key :sel [(max f bf) (min t bt)])
+                    (< (- zt zf) (- bt bf)) (assoc :from zf :to zt)))))
+
 (defn pick-prefix
   "The start of the query string for a click on a chart bar in view `v`, to
   which the client appends `open=KEY&sel=FROM-TO`."

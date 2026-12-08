@@ -106,6 +106,29 @@
     (let [z (vr/view {"day" "2026-12-01" "from" (str dec-1) "to" (str (+ dec-1 50000))} zone now)]
       (is (= "?day=2026-12-01" (:zoom-out (vr/links z)))))))
 
+(deftest a-focus-zooms-to-a-span-in-context-with-its-domains-open
+  (let [mac "86:91:de:5a:d0:f5"
+        f   (+ dec-1 (* 8 3600) 1200)                   ; 08:20
+        t   (+ f 360)                                    ; 08:26
+        v   (vr/view {"day" "2026-12-01"} zone now)]
+    (is (= (str "?day=2026-12-01&from=" (- f 720) "&to=" (+ t 720) "&open=" mac "&sel=" f "-" t)
+           (vr/focus-query v mac [f t]))
+        "a short span: 30 minutes around it")
+    (is (= (str "?day=2026-12-01&from=" (- f 3600) "&to=" (+ f 7200) "&open=" mac "&sel=" f "-" (+ f 3600))
+           (vr/focus-query v mac [f (+ f 3600)]))
+        "a longer one: its own length on each side")
+    (is (= (str "?day=2026-12-01&from=" dec-1 "&to=" (+ dec-1 1860) "&open=" mac "&sel=" (+ dec-1 60) "-" (+ dec-1 120))
+           (vr/focus-query v mac [(+ dec-1 60) (+ dec-1 120)]))
+        "at the day's start it slides inward, keeping its length")
+    (is (= (str "?day=2026-12-01&open=" mac "&sel=" dec-1 "-" (+ dec-1 50000))
+           (vr/focus-query v mac [dec-1 (+ dec-1 50000)]))
+        "no zoom when the context is the whole day")
+    (let [opened (vr/view (into {} (map #(str/split % #"=" 2))
+                                (str/split (subs (vr/focus-query v mac [f t]) 1) #"&"))
+                          zone now)]
+      (is (= [(- f 720) (+ t 720) [f t] mac] ((juxt :from :to :sel :open) opened))
+          "the link reads back as that zoom and selection"))))
+
 (deftest the-open-device-follows-every-link
   (let [mac "86:91:de:5a:d0:f5"
         f   (+ dec-1 36000)
