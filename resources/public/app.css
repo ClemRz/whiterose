@@ -36,6 +36,7 @@
   --ink-3: #5f646b;        /* muted text, still 4.5:1 on the ground */
   --rule: #d3d6d0;         /* graph hairline */
   --rule-strong: #80858b;  /* control borders, 3:1 */
+  --countdown: var(--rule-strong); /* the live view's refresh hairline, beside the header's ink rule */
   --allowed: #2b5fa8;
   --blocked: #c06a12;
   --other: #868a8f;
@@ -58,7 +59,7 @@
   :root:not([data-theme="light"]) {
     color-scheme: dark;
     --ground: #101317; --surface: #171b21; --ink: #e8eaec; --ink-2: #b4b9bf; --ink-3: #8b9097;
-    --rule: #262b32; --rule-strong: #6b7179;
+    --rule: #262b32; --rule-strong: #6b7179; --countdown: var(--ink-2); /* mid-grey vanishes beside a light rule */
     --allowed: #6c9be0; --blocked: #e0923c; --other: #7d8288; --nodata: #353b42;
     --pen: #f05a5f; --focus: #8fb4ec; --select: rgba(108, 155, 224, .22); --quiet: rgba(232, 234, 236, .06);
   }
@@ -66,7 +67,7 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
   --ground: #101317; --surface: #171b21; --ink: #e8eaec; --ink-2: #b4b9bf; --ink-3: #8b9097;
-  --rule: #262b32; --rule-strong: #6b7179;
+  --rule: #262b32; --rule-strong: #6b7179; --countdown: var(--ink-2); /* mid-grey vanishes beside a light rule */
   --allowed: #6c9be0; --blocked: #e0923c; --other: #7d8288; --nodata: #353b42;
   --pen: #f05a5f; --focus: #8fb4ec; --select: rgba(108, 155, 224, .22); --quiet: rgba(232, 234, 236, .06);
 }
@@ -109,7 +110,7 @@ details[open] > summary .caret { transform: rotate(180deg); }
    duration): a hairline resting on the header's rule, filling left to right. */
 .refresh {
   position: absolute; left: 0; right: 0; bottom: 0; height: 1px;
-  background: var(--rule-strong); transform: scaleX(0); transform-origin: left; pointer-events: none;
+  background: var(--countdown); transform: scaleX(0); transform-origin: left; pointer-events: none;
 }
 .refresh.running { animation: refresh-fill linear forwards; }
 @keyframes refresh-fill { to { transform: scaleX(1); } }
