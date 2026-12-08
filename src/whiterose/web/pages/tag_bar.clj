@@ -34,7 +34,7 @@
                    :autocomplete "off" :data-ignore-morph ""}]
    [:noscript [:button.btn {:type "submit"} "Filter"]]
    (when q
-     (ui/nav-a :a.btn.clear (vr/unfiltered-query v) "Clear filter"))])
+     (ui/nav-a :a.btn.clear (vr/query v dissoc :q) "Clear filter"))])
 
 (defn- hidden-text
   "Since when the query-type filter tells PTR lookups apart, when the range
@@ -52,7 +52,7 @@
    (ui/seg-switch :div.seg "Lookups counted"
                   (for [{:keys [id label title]} query-types/presets]
                     {:hint-id  (ui/hint-id "qtype" (or id "all"))
-                     :query    (vr/qtype-query v id)
+                     :query    (vr/query v assoc :qtype id)
                      :label    label
                      :title    title
                      :current? (= id (:qtype v))}))
@@ -68,7 +68,7 @@
    (ui/seg-switch :div.seg "Sort devices"
                   (for [{:keys [id label title]} card-order/presets]
                     {:hint-id  (ui/hint-id "sort" (or (some-> id name) "busiest"))
-                     :query    (vr/sort-query v id)
+                     :query    (vr/query v assoc :sort id)
                      :label    label
                      :title    title
                      :current? (= id (:sort v))}))])
@@ -84,6 +84,6 @@
    [:nav.tags {:aria-label "Filter by tag"}
     (map-indexed (fn [i f] (ui/pill v f {:n (:count f) :hint-id (ui/hint-id "tag" i)})) facets)
     (when (seq (:tags v))
-      (ui/nav-a :a.btn.clear (vr/untagged-query v) "Clear tags"))]
+      (ui/nav-a :a.btn.clear (vr/query v dissoc :tags) "Clear tags"))]
    (sort-switch v)
    (limits)])

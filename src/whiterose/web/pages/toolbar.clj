@@ -3,6 +3,8 @@
   the previous and next one, Last 24 h, the zoom, and the bar colors'
   legend."
   (:require [clojure.string :as str]
+            [whiterose.axis :as axis]
+            [whiterose.period :as period]
             [whiterose.view-range :as vr]
             [whiterose.web.ui :as ui :refer [hint]]))
 
@@ -43,12 +45,12 @@
   [{:keys [range mode day today zoomed?] :as v} devices {:keys [zone coverage]}]
   (let [links (vr/links v)
         unit  (str/lower-case (range-names range))
-        prev  (vr/previous-period range day)
+        prev  (period/previous-period range day)
         live? (= :last24 mode)]
     [:nav.toolbar {:aria-label "Time range"}
      [:div.when
       (range-switch v links)
-      (ui/nav-link (when-not (vr/before-history? range prev zone (:fetched-from coverage)) (:prev-day links))
+      (ui/nav-link (when-not (period/before-history? range prev zone (:fetched-from coverage)) (:prev-day links))
                    arrow-left {:aria-label (str "Previous " unit)})
       [:form.day {:method "get" :action "/"}
        [:input {:type "date" :name "day" :value (str day) :max (str today)
@@ -63,7 +65,7 @@
         (if (and live? zoomed?)
           (hint "hint-last-24h" last-24h "Zoomed inside the last 24 h: back to all of it")
           last-24h))
-      [:span.range (vr/range-label zone (:from v) (:to v))]
+      [:span.range (axis/range-label zone (:from v) (:to v))]
       (when zoomed?
         (list (hint "hint-zoom-out" (ui/nav-link (:zoom-out links) "Zoom out" {:data-key "-"})
                     (list "Twice the time span, or press " [:kbd "-"]))

@@ -13,6 +13,7 @@
             [whiterose.first-seen :as first-seen]
             [whiterose.lan-lookups :as lan-lookups]
             [whiterose.mac :as mac]
+            [whiterose.period :as period]
             [whiterose.presence :as presence]
             [whiterose.query-types :as query-types]
             [whiterose.retry-bursts :as retry-bursts]
@@ -75,7 +76,7 @@
   (when open
     (let [[f t]    (or sel [from to])
           es       (labeled-edges ds f t view-keys intervals)
-          split    (vr/split-days zone f t)
+          split    (period/split-days zone f t)
           log-from (lookups/oldest-at ds)
           since    (:since-day qt)]
       {:key          open

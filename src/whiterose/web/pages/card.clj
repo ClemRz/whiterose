@@ -152,7 +152,7 @@
   [{:keys [key unusual]} {:keys [from to] :as v} zone dated? id]
   (when-let [{f :from t :to :as span} (first unusual)]
     (hint (ui/hint-id id "unusual")
-          (ui/nav-a :a.pill.unusual (vr/open-query (assoc v :sel [(max f from) (min t to)]) key)
+          (ui/nav-a :a.pill.unusual (vr/query v assoc :open key :sel [(max f from) (min t to)])
                     "Unusual hours")
           (str "Busy at hours it is usually quiet, in this window ("
                (ui/spans-text unusual #(time/span-time zone % dated?) ", " (constantly "…"))
@@ -289,7 +289,7 @@
        (you-mark device id)
        (new-device-mark device zone id)
        (hint (ui/hint-id id "domains")
-             (ui/nav-a :a.btn.toggle (if open? (:close (vr/links v)) (vr/open-query v key))
+             (ui/nav-a :a.btn.toggle (if open? (:close (vr/links v)) (vr/query v assoc :open key))
                        {:aria-expanded (str open?)
                         :aria-controls panel}
                        "Domains" (when firsts [:span.toggle-new "NEW"]) (ui/caret open?))

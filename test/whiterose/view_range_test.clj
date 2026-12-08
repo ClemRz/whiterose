@@ -1,12 +1,14 @@
 (ns whiterose.view-range-test
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [whiterose.axis :as axis]
+            [whiterose.period :as period]
             [whiterose.view-range :as vr])
   (:import (java.time LocalDate ZoneId)))
 
 (def zone (ZoneId/of "America/Merida"))           ; UTC-6, no DST
 (def now 1796235024)                               ; Wed, Dec 2 2026 12:10:24 local
-(def dec-1 (first (vr/day-bounds (LocalDate/parse "2026-12-01") zone)))
+(def dec-1 (first (period/day-bounds (LocalDate/parse "2026-12-01") zone)))
 
 (deftest default-view-is-the-last-24-hours
   (let [v (vr/view {} zone now)]
@@ -20,11 +22,11 @@
   (let [v (vr/view {"day" "2026-12-01"} zone now)]
     (is (= :day (:mode v)))
     (is (= [dec-1 (+ dec-1 86400)] [(:from v) (:to v)]))
-    (is (= "Tue, Dec 1 · 00:00–24:00" (vr/range-label zone (:from v) (:to v))))))
+    (is (= "Tue, Dec 1 · 00:00–24:00" (axis/range-label zone (:from v) (:to v))))))
 
 (deftest days-follow-daylight-saving
   (let [ny (ZoneId/of "America/New_York")
-        [f t] (vr/day-bounds (LocalDate/parse "2026-03-08") ny)]
+        [f t] (period/day-bounds (LocalDate/parse "2026-03-08") ny)]
     (is (= (* 23 3600) (- t f)) "spring forward: a 23-hour day")
     (is (<= (:bars (vr/view {"day" "2026-03-08"} ny now)) 1440))))
 
@@ -57,7 +59,7 @@
         (is (= [b0 b1] [(:from v) (:to v)] (:base v)))
         (is (= :day (:mode v)))
         (is (= (LocalDate/parse "2026-12-01") (:day v)))
-        (is (= "Mon, Nov 30 21:00 – Tue, Dec 1 21:00" (vr/range-label zone (:from v) (:to v))))
+        (is (= "Mon, Nov 30 21:00 – Tue, Dec 1 21:00" (axis/range-label zone (:from v) (:to v))))
         (is (= (str "?base=" base) (:self l)))
         (is (nil? (:zoom-out l)) "nothing to zoom out of")
         (is (nil? (:reset l)) "nor to reset")
@@ -142,7 +144,7 @@
     (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac) (:self l)))
     (is (= (str "?day=2026-12-01&from=" f "&to=" t) (:close l)) "closing keeps the window")
     (is (= (str "?day=2026-12-01&open=" mac "&") (vr/zoom-prefix z)) "drag-zoom keeps it open")
-    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=ip:10.0.0.9") (vr/open-query z "ip:10.0.0.9"))))
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=ip:10.0.0.9") (vr/query z assoc :open "ip:10.0.0.9"))))
   (testing "only device keys are accepted"
     (is (nil? (:open (vr/view {"open" "<script>"} zone now))))
     (is (nil? (:open (vr/view {"open" "86:91:DE:5A:D0:F5"} zone now))) "MACs are stored lower case")
@@ -154,8 +156,9 @@
     (is (= "?day=2026-11-30&tag=deco%3ALiving+Room&tag=network%3Ahome" (:prev-day (vr/links v))))
     (is (= "?day=2026-12-01&tag=network%3Ahome" (vr/tag-query v "deco:Living Room")) "a selected tag toggles off")
     (is (= "?day=2026-12-01&tag=deco%3ALiving+Room&tag=group%3A1&tag=network%3Ahome" (vr/tag-query v "group:1")))
-    (is (= "?day=2026-12-01" (vr/untagged-query v))))
-  (is (= #{"deco:Office"} (:tags (vr/view {"tag" "deco:Office"} zone now))) "a single tag is a string"))
+    (is (= "?day=2026-12-01" (vr/query v dissoc :tags))))
+  (is (= #{"deco:Office"} (:tags (vr/view {"tag" "deco:Office"} zone now))) "a single tag is a string")
+  (is (= #{"flag:looked-up"} (vr/parse-tags "flag:looked-up"))))
 
 (deftest the-text-filter-is-in-the-url-and-follows-every-link
   (let [mac "86:91:de:5a:d0:f5"
@@ -175,8 +178,8 @@
     (is (= (str "?day=2026-12-01&from=" f "&to=" t tail "&") (vr/pick-prefix v)) "a bar click keeps it")
     (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac "&q=Kid%27s+iPhone") (vr/tag-query v "deco:Office"))
         "tag pills keep it")
-    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac "&q=Kid%27s+iPhone") (vr/untagged-query v)))
-    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac "&tag=deco%3AOffice") (vr/unfiltered-query v)))
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac "&q=Kid%27s+iPhone") (vr/query v dissoc :tags)))
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac "&tag=deco%3AOffice") (vr/query v dissoc :q)))
     (testing "the forms carry the rest of the view"
       (is (= [["open" mac] ["tag" "deco:Office"] ["q" "Kid's iPhone"]]
              (vr/query-pairs (vr/day-form-params v)))
@@ -204,7 +207,7 @@
         "zoom links drop it")
     (is (= (str "?day=2026-12-02&open=" mac "&tag=deco%3AOffice") (:next-day l)) "day links drop it")
     (is (= "?day=2026-12-01&tag=deco%3AOffice&" (vr/pick-prefix v)))
-    (is (= (str "?day=2026-12-01&open=ip:10.0.0.9&sel=" sel "&tag=deco%3AOffice") (vr/open-query v "ip:10.0.0.9"))
+    (is (= (str "?day=2026-12-01&open=ip:10.0.0.9&sel=" sel "&tag=deco%3AOffice") (vr/query v assoc :open "ip:10.0.0.9"))
         "another device's domains, same bar"))
   (testing "a bar outside the window, too short, or without an open device is ignored"
     (is (nil? (:sel (vr/view {"day" "2026-12-01" "open" "86:91:de:5a:d0:f5" "sel" "1-61"} zone now))))
@@ -212,27 +215,10 @@
                               "sel" (str dec-1 "-" (+ dec-1 30))} zone now))))
     (is (nil? (:sel (vr/view {"day" "2026-12-01" "sel" (str dec-1 "-" (+ dec-1 60))} zone now))))))
 
-(deftest ticks-align-to-the-local-clock
-  (let [ts (vr/ticks zone dec-1 (+ dec-1 86400))]
-    (is (= "Tue, Dec 1" (:label (first ts))))
-    (is (= "02:00" (:label (second ts))))
-    (is (<= (count ts) 12)))
-  (let [ts (vr/ticks zone (+ dec-1 600) (+ dec-1 2400))]
-    (is (= ["00:10" "00:15" "00:20" "00:25" "00:30" "00:35"] (mapv :label ts)))))
-
 (deftest bucket-seconds
   (is (= 60 (vr/bucket-seconds 86400)))
   (is (= 120 (vr/bucket-seconds 86401)))
   (is (= 420 (vr/bucket-seconds (* 7 86400)))))
-
-(deftest a-day-before-the-history
-  (let [zone (java.time.ZoneId/of "UTC")
-        day  (java.time.LocalDate/parse "2026-11-24")
-        end  (second (vr/day-bounds day zone))]
-    (is (vr/before-history? day zone end) "ends exactly when the history starts")
-    (is (not (vr/before-history? day zone (dec end))))
-    (is (vr/before-history? day zone nil) "nothing fetched")
-    (is (= #{"flag:looked-up"} (vr/parse-tags "flag:looked-up")))))
 
 (deftest a-pivot-is-in-the-url-and-follows-every-link
   (let [mac "86:91:de:5a:d0:f5"
@@ -243,6 +229,7 @@
         l   (vr/links v)
         tail "&domain=graph.facebook.com&tag=deco%3AOffice"]
     (is (= "graph.facebook.com" (:domain v)) "lower case, no trailing dot")
+    (is (= (:self l) (vr/query v)) "unchanged, the view as it is")
     (is (nil? (:company v)))
     (is (= (str "?day=2026-11-30&open=" mac tail) (:prev-day l)) "day links keep it")
     (is (= (str "?open=" mac tail) (:last-24h l)))
@@ -260,7 +247,7 @@
       (is (= (str "?day=2026-12-01&from=" f "&to=" t "&company=meta&tag=deco%3AOffice")
              (vr/pivot-query v {:company "meta"})))
       (is (= (str "?day=2026-12-01&from=" f "&to=" t "&tag=deco%3AOffice&") (vr/pivot-prefix v)))
-      (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac "&tag=deco%3AOffice") (vr/unpivot-query v))
+      (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac "&tag=deco%3AOffice") (vr/query v dissoc :domain :company))
           "back to every device"))
     (is (= "?" (vr/pivot-prefix (vr/view {} zone now))))))
 
@@ -287,7 +274,7 @@
 ;; Weeks and months
 ;; ---------------------------------------------------------------------------
 
-(defn- at [day] (first (vr/day-bounds (LocalDate/parse day) zone)))
+(defn- at [day] (first (period/day-bounds (LocalDate/parse day) zone)))
 
 (deftest the-range-parameter
   (is (= :week (vr/parse-range "week")))
@@ -304,7 +291,7 @@
     (is (= (LocalDate/parse "2026-11-16") (:day v)) "the Monday of the week holding the day")
     (is (= [(at "2026-11-16") (at "2026-11-23")] [(:from v) (:to v)] (:base v)))
     (is (= [3600 168 nil] [(:bucket v) (:bars v) (:edges v)]))
-    (is (= "Mon, Nov 16 – Sun, Nov 22" (vr/range-label zone (:from v) (:to v))))
+    (is (= "Mon, Nov 16 – Sun, Nov 22" (axis/range-label zone (:from v) (:to v))))
     (is (= "?range=week&day=2026-11-16" (:self l)))
     (is (= "?range=week&day=2026-11-09" (:prev-day l)))
     (is (= "?range=week&day=2026-11-23" (:next-day l)))
@@ -330,7 +317,7 @@
   (let [v (vr/view {"range" "month"} zone now)]
     (is (= [:month :current] [(:range v) (:mode v)]))
     (is (= [(at "2026-12-01") (at "2027-01-01")] (:base v)))
-    (is (= "December 2026" (vr/range-label zone (:from v) (:to v))))
+    (is (= "December 2026" (axis/range-label zone (:from v) (:to v))))
     (is (= "?range=month&day=2026-11-01" (:prev-day (vr/links v))))))
 
 (deftest a-month-is-its-days
@@ -343,7 +330,7 @@
     (is (= 31 (count (:edges v))))
     (is (= [(at "2026-11-01") (at "2026-11-02")] (take 2 (:edges v))))
     (is (= (at "2026-12-01") (peek (:edges v))))
-    (is (= "November 2026" (vr/range-label zone (:from v) (:to v))))
+    (is (= "November 2026" (axis/range-label zone (:from v) (:to v))))
     (is (= "?range=month&day=2026-10-01" (:prev-day l)))
     (is (= "?range=month" (:next-day l)) "December is the current month")
     (is (= 86400 (vr/pan-step v))))
@@ -353,7 +340,7 @@
       (is (:zoomed? v))
       (is (nil? (:edges v)))
       (is (= [180 1440] [(:bucket v) (:bars v)]))
-      (is (= "Tue, Nov 10 – Thu, Nov 12" (vr/range-label zone (:from v) (:to v))))
+      (is (= "Tue, Nov 10 – Thu, Nov 12" (axis/range-label zone (:from v) (:to v))))
       (is (= "?range=month&day=2026-11-01" (:reset (vr/links v))))))
   (testing "a zoom into an hour of a week lands on minute bars"
     (let [f (+ (at "2026-11-19") 36000)
@@ -368,7 +355,7 @@
         (is (= 30 (:bars v)))
         (is (= 90000 (- (second e) (first e))) "its bar is 25 hours wide")
         (is (= 86400 (- (nth e 2) (nth e 1))))
-        (is (= (first (vr/day-bounds (LocalDate/parse "2026-12-01") ny)) (peek e)))))
+        (is (= (first (period/day-bounds (LocalDate/parse "2026-12-01") ny)) (peek e)))))
     (testing "Mar 8 2026 springs forward: a 23-hour day"
       (let [e (:edges (vr/view {"range" "month" "day" "2026-03-05"} ny now))]
         (is (= 82800 (- (nth e 8) (nth e 7))))))
@@ -437,36 +424,6 @@
     (is (false? (:moved? (vr/view {"range" "month" "base" (str (at "2026-10-01") "-" (at "2026-10-20"))} zone now))))
     (is (false? (:moved? (vr/view {"range" "month" "base" (str (at "2026-09-01") "-" (at "2026-10-20"))} zone now))))))
 
-(deftest long-windows-tick-on-midnights
-  (let [ts (vr/ticks zone (at "2026-11-16") (at "2026-11-23"))]
-    (is (= ["Mon, Nov 16" "Tue, Nov 17" "Wed, Nov 18" "Thu, Nov 19" "Fri, Nov 20" "Sat, Nov 21" "Sun, Nov 22"]
-           (mapv :label ts))
-        "a week: every day"))
-  (let [ts (vr/ticks zone (at "2026-11-01") (at "2026-12-01"))]
-    (is (= ["Mon, Nov 2" "Mon, Nov 9" "Mon, Nov 16" "Mon, Nov 23" "Mon, Nov 30"] (mapv :label ts))
-        "a month: every Monday"))
-  (let [ny (ZoneId/of "America/New_York")
-        ts (vr/ticks ny (first (vr/day-bounds (LocalDate/parse "2026-10-26") ny))
-                     (first (vr/day-bounds (LocalDate/parse "2026-11-02") ny)))]
-    (is (= (first (vr/day-bounds (LocalDate/parse "2026-11-01") ny)) (:at (last ts)))
-        "on the midnight after a daylight-saving change, not an hour off")))
-
-(deftest the-whole-days-of-a-window
-  (is (= {:days ["2026-11-16" "2026-11-17"] :spans [[(- (at "2026-11-16") 600) (at "2026-11-16")]
-                                                     [(at "2026-11-18") (+ (at "2026-11-18") 60)]]}
-         (vr/split-days zone (- (at "2026-11-16") 600) (+ (at "2026-11-18") 60))))
-  (is (= {:days ["2026-11-16"] :spans []} (vr/split-days zone (at "2026-11-16") (at "2026-11-17"))) "one whole day")
-  (is (= {:days [] :spans [[(at "2026-11-16") (+ (at "2026-11-16") 3600)]]}
-         (vr/split-days zone (at "2026-11-16") (+ (at "2026-11-16") 3600)))
-      "an hour: no whole day"))
-
-(deftest a-period-before-the-history
-  (is (vr/before-history? :week (LocalDate/parse "2026-11-18") zone (at "2026-11-23")))
-  (is (not (vr/before-history? :week (LocalDate/parse "2026-11-18") zone (dec (at "2026-11-23")))))
-  (is (not (vr/before-history? :month (LocalDate/parse "2026-11-18") zone (at "2026-11-23"))))
-  (is (= (LocalDate/parse "2026-10-01") (vr/previous-period :month (LocalDate/parse "2026-11-18"))))
-  (is (= (LocalDate/parse "2026-11-23") (vr/next-period :week (LocalDate/parse "2026-11-18")))))
-
 (deftest the-query-types-are-in-the-url-and-follow-every-link
   (let [mac "86:91:de:5a:d0:f5"
         f   (+ dec-1 36000)
@@ -481,10 +438,10 @@
     (is (= (str "?day=2026-12-01&from=" f "&to=" t "&qtype=-PTR&") (vr/pick-prefix v)) "a bar click keeps it")
     (is (= (str "?open=" mac "&qtype=-PTR&") (vr/pan-prefix v)) "a drag keeps it")
     (is (= (str "?day=2026-12-01&from=" f "&to=" t "&qtype=-PTR&") (vr/pivot-prefix v)) "a pivot keeps it")
-    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac) (vr/qtype-query v nil)) "all lookups again")
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac) (vr/query v dissoc :qtype)) "all lookups again")
     (is (= [["open" mac] ["qtype" "-PTR"]] (vr/query-pairs (vr/day-form-params v))) "the day picker keeps it")
     (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac "&qtype=-PTR")
-           (vr/qtype-query (dissoc v :qtype) :names))))
+           (vr/query (dissoc v :qtype) assoc :qtype :names))))
   (testing "anything but -PTR counts every lookup"
     (is (nil? (:qtype (vr/view {"qtype" "A"} zone now))))
     (is (= "" (:self (vr/links (vr/view {"qtype" "bogus"} zone now)))))))
@@ -502,8 +459,8 @@
     (is (= (str "?open=" mac "&sort=address&") (vr/pan-prefix v)) "a drag keeps it")
     (is (= (str "?day=2026-12-01&from=" f "&to=" t "&sort=address&") (vr/pivot-prefix v)) "a pivot keeps it")
     (is (= [["open" mac] ["sort" "address"]] (vr/query-pairs (vr/day-form-params v))) "the day picker keeps it")
-    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac "&sort=name") (vr/sort-query v :name)))
-    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac) (vr/sort-query v nil))
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac "&sort=name") (vr/query v assoc :sort :name)))
+    (is (= (str "?day=2026-12-01&from=" f "&to=" t "&open=" mac) (vr/query v assoc :sort nil))
         "busiest first leaves the parameter out"))
   (testing "anything else is busiest first"
     (is (nil? (:sort (vr/view {"sort" "busiest"} zone now))))

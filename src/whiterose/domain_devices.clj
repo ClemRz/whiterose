@@ -14,11 +14,11 @@
   was most likely there before, so it reads \"since records began\"."
   (:require [clojure.spec.alpha :as s]
             [whiterose.first-seen :as first-seen]
+            [whiterose.period :as period]
             [whiterose.store.domain-companies :as domain-companies]
             [whiterose.store.counts :as counts]
             [whiterose.store.lookups :as lookups]
-            [whiterose.store.target :as target]
-            [whiterose.view-range :as vr])
+            [whiterose.store.target :as target])
   (:import (java.time LocalDate ZoneId)))
 
 (defn target
@@ -32,8 +32,8 @@
   start before `log-from`, the oldest lookup still in the raw log (nil: the
   raw log is empty): days only the daily counts still hold. Pure."
   [^ZoneId zone from to log-from]
-  (->> (iterate #(.plusDays ^LocalDate % 1) (vr/today zone from))
-       (map (fn [d] [d (vr/day-bounds d zone)]))
+  (->> (iterate #(.plusDays ^LocalDate % 1) (period/today zone from))
+       (map (fn [d] [d (period/day-bounds d zone)]))
        (take-while (fn [[_ [ds _]]] (< ds to)))
        (filter (fn [[_ [ds de]]] (and (<= from ds) (<= de to) (or (nil? log-from) (< ds log-from)))))
        (mapv (comp str first))))
@@ -43,7 +43,7 @@
   being the raw log's time of it, or nil once pruned, when it is the start of
   the day. Pure."
   [^ZoneId zone day at]
-  {:at     (if at (double at) (double (first (vr/day-bounds (LocalDate/parse day) zone))))
+  {:at     (if at (double at) (double (first (period/day-bounds (LocalDate/parse day) zone))))
    :exact? (some? at)})
 
 (defn reach
@@ -62,7 +62,7 @@
                                                         (< (:at f) (+ records-from first-seen/grace-seconds))))}])))
         spans))
 
-(defn- day-span [zone day] (vr/day-bounds (LocalDate/parse day) zone))
+(defn- day-span [zone day] (period/day-bounds (LocalDate/parse day) zone))
 
 (defn- daily-only
   "{device n}: the lookups of `target` on `days` (consecutive ISO dates)

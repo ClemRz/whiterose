@@ -19,7 +19,9 @@ Guidance for coding agents working in this repository.
 | `src/whiterose/store/retries.clj` | retries counted per minute (`minute_retry_count`) and read back |
 | `src/whiterose/store/qtype_sql.clj` | the `?qtype=` filter as SQL pieces every read builds on (pure) |
 | `src/whiterose/time.clj` | epoch seconds in the zone: the clock, local days, the short time formats (pure but the clock) |
-| `src/whiterose/view_range.clj` | URL → time window, links, axis ticks (pure) |
+| `src/whiterose/view_range.clj` | URL → view and links; every query parameter described once in `url-params` (pure) |
+| `src/whiterose/period.clj` | calendar days, weeks and months: bounds, previous and next, whole days of a window (pure) |
+| `src/whiterose/axis.clj` | a chart's time axis ticks and its window's heading (pure) |
 | `src/whiterose/device_series.clj`, `device_tags.clj` | per-device bars by verdict; tags and the tag filter (pure) |
 | `src/whiterose/silent_devices.clj` | devices online in the window with no lookup in it |
 | `src/whiterose/unusual_hours.clj` | per-device usual hours of the day, and busy hours it is usually quiet in |

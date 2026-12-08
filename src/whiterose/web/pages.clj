@@ -18,6 +18,8 @@
   (:require [clojure.string :as str]
             [hiccup2.core :as h]
             [jsonista.core :as json]
+            [whiterose.axis :as axis]
+            [whiterose.period :as period]
             [whiterose.time :as time]
             [whiterose.view-range :as vr]
             [whiterose.web.pages.card :as card]
@@ -88,7 +90,7 @@
   lookups only."
   [{:keys [from to q tags] :as v} {:keys [zone coverage silent pivot hidden]}]
   (let [{:keys [fetched-from fetched-until]} coverage
-        start-day (when fetched-from (vr/today zone fetched-from))
+        start-day (when fetched-from (period/today zone fetched-from))
         none      (if (seq silent) "No device with lookups" "No device")]
     [:div.empty
      (cond
@@ -98,7 +100,7 @@
        (seq tags)         [:p (str none " has these tags in this period.")]
        (and hidden (pos? (:lookups hidden)))
        [:p "Only PTR lookups in this period, hidden by Names only. "
-        (ui/nav-a :a (vr/qtype-query v nil) "Show all lookups")]
+        (ui/nav-a :a (vr/query v dissoc :qtype) "Show all lookups")]
        pivot              [:p (str "No device " (pivot/pivot-verb pivot) " in this period.")]
        (nil? fetched-from) [:p "No history fetched for this period: whiterose fetches from Pi-hole every 5 minutes, or now with Fetch now."]
        (<= to fetched-from)
@@ -123,7 +125,7 @@
                        pivot (when (and fetched-from (:log-from pivot)) (max fetched-from (:log-from pivot)))
                        since (some-> fetched-from (max since))
                        :else fetched-from)
-        ticks (json/write-value-as-string (vr/ticks zone from to))
+        ticks (json/write-value-as-string (axis/ticks zone from to))
         axis  {:data-from from :data-to to :data-bucket bucket :data-zone (str zone) :data-ticks ticks}]
     [:div#view (merge axis
                       {:data-base-from (first base)

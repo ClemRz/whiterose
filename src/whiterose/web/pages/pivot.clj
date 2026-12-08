@@ -20,7 +20,7 @@
       (list "Devices that looked up " [:span.target name])
       (list "Devices that reached " name))
     [:span.count (str " · " (ui/plural (count devices) "device"))]]
-   (ui/nav-a :a.btn.clear (vr/unpivot-query v) "All devices")
+   (ui/nav-a :a.btn.clear (vr/query v dissoc :domain :company) "All devices")
    (if known?
      [:p.note (str "Each trace counts only the lookups of "
                    (if (:domain target) "this domain" (str "the domains TrackerDB lists for " name))

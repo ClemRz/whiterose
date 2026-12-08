@@ -212,7 +212,7 @@
   "The domains `device` looked up (`whiterose.domain-summary/summarize`,
   lists cut to `limit`) in the windows `spans` ([[from to] ...]) from the
   raw log plus on `days` (ISO dates) from the daily counts, kept forever
-  (`whiterose.view-range/split-days`). Under filter `qt` (:names), PTR
+  (`whiterose.period/split-days`). Under filter `qt` (:names), PTR
   lookups are left out, and so are the days before its `:since-day`."
   ([ds device split limit] (domain-counts ds device split limit []))
   ([ds device split limit intervals] (domain-counts ds device split limit intervals nil))

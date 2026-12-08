@@ -4,6 +4,7 @@
   looked up or was looked up by."
   (:require [whiterose.domain-info :as domain-info]
             [whiterose.lan-lookups :as lan-lookups]
+            [whiterose.period :as period]
             [whiterose.time :as time]
             [whiterose.view-range :as vr]
             [whiterose.web.ui :as ui :refer [fmt-num hint plural]])
@@ -175,7 +176,7 @@
   when it is whole days, else its start and end and how long it lasts
   (\"Dec 2 10:00–11:00 (1 h)\")."
   [zone from to]
-  (let [{:keys [days spans]} (vr/split-days zone from to)
+  (let [{:keys [days spans]} (period/split-days zone from to)
         day   #(.format ^DateTimeFormatter time/short-day (LocalDate/parse %))
         span  (- to from)]
     (if (and (seq days) (empty? spans))

@@ -2,35 +2,10 @@
   "The time window a page shows, read from its query string, and the links
   that move it. Pure: the clock (`now`) and the time zone are arguments.
 
-  Query parameters:
-  - `range=week|month` the length of the view: a week (Monday to Sunday,
-                       hourly bars) or a calendar month (daily bars); absent =
-                       a day (minute bars)
-  - `day=YYYY-MM-DD`  a whole day in the configured zone, or the week or month
-                       holding it; absent = the last 24 h, or the current week
-                       or month
-  - `base=FROM-TO`    epoch seconds: a day-, week- or month-long window dragged
-                       off the calendar (it may cross midnight, never past now;
-                       whole hours in a week, whole days in a month); it
-                       replaces `day`, and the day it shows is that of its middle
-  - `from`, `to`      epoch seconds: a zoomed window inside the day, the
-                       24 h, or the `base`
-  - `open=KEY`        the device (MAC or `ip:<address>`) whose domains are listed
-  - `sel=FROM-TO`     epoch seconds: the bar the open device's domains are
-                       listed for (a click on a chart), inside the window
-  - `tag=KIND:VALUE`   repeated: show only devices with these tags (see
-                       `whiterose.device-tags`)
-  - `q=TEXT`           show only devices whose nickname, MAC, vendor or IP
-                       contains TEXT (case-insensitive)
-  - `domain=NAME`      pivot: only the devices that looked NAME up, their
-                       traces counting its lookups only (`whiterose.domain-devices`)
-  - `company=ORG`      the same across every domain of TrackerDB organization
-                       ORG (its id); `domain` wins when both are given
-  - `qtype=-PTR`       count names only: PTR lookups (address to name, service
-                       discovery) hidden everywhere (`whiterose.query-types`);
-                       absent = every lookup
-  - `sort=name|address` the order of the device cards (`whiterose.card-order`);
-                       absent = busiest first
+  Each query parameter is described once, in `url-params`: what it means,
+  how it is read and written, and which links keep it. The calendar
+  arithmetic is in `whiterose.period`, the axis and the heading in
+  `whiterose.axis`.
 
   The URL is the whole state, so every view can be bookmarked, reloaded and
   reached with the browser's Back and Forward."
@@ -38,13 +13,14 @@
             [clojure.string :as str]
             [whiterose.card-order :as card-order]
             [whiterose.domain-info :as domain-info]
+            [whiterose.period :as period]
             [whiterose.query-types :as query-types]
             [whiterose.time :as time])
   (:import (java.net URLEncoder)
            (java.nio.charset StandardCharsets)
-           (java.time DayOfWeek LocalDate ZoneId ZonedDateTime)
-           (java.time.format DateTimeFormatter DateTimeParseException)
-           (java.time.temporal ChronoUnit TemporalAdjusters)))
+           (java.time LocalDate ZoneId)
+           (java.time.format DateTimeParseException)
+           (java.time.temporal ChronoUnit)))
 
 (def minute 60)
 (def max-bars 1440)
@@ -53,89 +29,15 @@
 (def max-base-seconds (* 25 3600))
 (def hour 3600)
 
-(defn- epoch [^ZonedDateTime zdt] (.toEpochSecond zdt))
+;; ---------------------------------------------------------------------------
+;; Parameters
+;; ---------------------------------------------------------------------------
 
 (defn parse-range
   "The range of a `range` parameter: :week, :month, or :day (absent or
   anything else)."
   [s]
   (case s "week" :week "month" :month :day))
-
-(defn period-start
-  "The first day of the `range` (:day, :week from Monday, :month) holding
-  local date `day`."
-  ^LocalDate [range ^LocalDate day]
-  (case range
-    :day   day
-    :week  (.with day (TemporalAdjusters/previousOrSame DayOfWeek/MONDAY))
-    :month (.withDayOfMonth day 1)))
-
-(defn- plus-periods ^LocalDate [range ^LocalDate day n]
-  (case range
-    :day   (.plusDays day n)
-    :week  (.plusWeeks day n)
-    :month (.plusMonths day n)))
-
-(defn previous-period
-  "The first day of the `range` before the one holding `day`."
-  [range day]
-  (plus-periods range (period-start range day) -1))
-
-(defn next-period
-  "The first day of the `range` after the one holding `day`."
-  [range day]
-  (plus-periods range (period-start range day) 1))
-
-(defn period-bounds
-  "[start end) of the `range` holding local date `day` in `zone`, as epoch
-  seconds (DST-aware)."
-  [range ^LocalDate day ^ZoneId zone]
-  (let [start (period-start range day)]
-    [(epoch (.atStartOfDay start zone)) (epoch (.atStartOfDay (plus-periods range start 1) zone))]))
-
-(defn day-bounds
-  "[start end) of local date `day` in `zone`, as epoch seconds (DST-aware)."
-  [^LocalDate day ^ZoneId zone]
-  (period-bounds :day day zone))
-
-(defn before-history?
-  "Whether local date `day` in `zone` (or the `range` holding it) ends at or
-  before epoch second `history-from`, when whiterose's history starts (nil:
-  nothing fetched)."
-  ([day zone history-from] (before-history? :day day zone history-from))
-  ([range ^LocalDate day ^ZoneId zone history-from]
-   (or (nil? history-from) (<= (second (period-bounds range day zone)) history-from))))
-
-(defn day-edges
-  "The local midnights in `zone` from epoch second `from` (a midnight) up to
-  `to`, as epoch seconds: the edges of a month's daily bars, 23 or 25 hours
-  apart where daylight saving time changes."
-  [^ZoneId zone from to]
-  (->> (iterate #(.plusDays ^LocalDate % 1) (time/local-date zone from))
-       (map #(time/day-start zone %))
-       (take-while #(<= % to))
-       vec))
-
-(defn split-days
-  "[from, to) as {:days [ISO date ...] :spans [[from to] ...]}: the local
-  days in `zone` lying wholly inside it, and the parts before and after
-  them (none when empty). A domain list reads its days from the daily
-  counts and only its spans from the raw log. Pure."
-  [^ZoneId zone from to]
-  (let [start (time/local-date zone from)
-        days  (->> (iterate #(.plusDays ^LocalDate % 1) start)
-                   (map (fn [d] [d (day-bounds d zone)]))
-                   (take-while (fn [[_ [ds _]]] (< ds to)))
-                   (filter (fn [[_ [ds de]]] (and (<= from ds) (<= de to)))))]
-    (if (empty? days)
-      {:days [] :spans [[from to]]}
-      (let [a (first (second (first days)))
-            b (second (second (last days)))]
-        {:days  (mapv (comp str first) days)
-         :spans (filterv (fn [[f t]] (< f t)) [[from a] [b to]])}))))
-
-(defn today [^ZoneId zone now]
-  (time/local-date zone now))
 
 (defn parse-day [s]
   (when (and (string? s) (re-matches #"\d{4}-\d{2}-\d{2}" s))
@@ -188,14 +90,108 @@
 (defn- parse-epoch [s]
   (some-> (when (string? s) (re-matches #"\d{1,11}" s)) parse-long))
 
-(defn parse-sel
-  "[from to] from a `sel` value \"FROM-TO\" when it is a span of at least a
-  minute inside [wf, wt), else nil."
-  [s wf wt]
+(defn- parse-span
+  "[from to] from a value \"FROM-TO\" of epoch seconds, else nil."
+  [s]
   (when-let [[_ a b] (when (string? s) (re-matches #"(\d{1,11})-(\d{1,11})" s))]
-    (let [f (parse-long a) t (parse-long b)]
-      (when (and (<= wf f) (<= t wt) (>= (- t f) minute))
-        [f t]))))
+    [(parse-long a) (parse-long b)]))
+
+(defn- span-param [[f t]] (str f "-" t))
+
+(def url-params
+  "Every query parameter of a view, in URL order:
+  - `:name`    its name in the URL
+  - `:key`     its key in the view, and in the maps `query-pairs` takes
+  - `:doc`     what it means
+  - `:parse`   its raw value (a string, or several) read, nil when bad;
+               `view` then checks it against the others
+  - `:write`   a value as URL text, nil to leave it out; once per value
+               when `:many?`
+  - `:encode?` whether that text is URL-encoded
+  - `:value`   what view `v` holds of it (default: its `:key`), nil when
+               its URL leaves it out
+  - `:link?`   whether every link of a view keeps it (`base-params`)
+  - `:move?`   whether a move to another day or period keeps it"
+  [{:name "range" :key :range :link? true :move? true
+    :doc "`week` or `month`: the length of the view, a week (Monday to
+          Sunday, hourly bars) or a calendar month (daily bars); absent = a
+          day (minute bars)"
+    :parse parse-range :write #(when (#{:week :month} %) (name %))}
+   {:name "day" :key :day :link? true
+    :doc "`YYYY-MM-DD`: a whole day in the configured zone, or the week or
+          month holding it; absent = the last 24 h, or the current week or
+          month"
+    :parse parse-day :write str
+    :value #(when (and (= :day (:mode %)) (not (:moved? %))) (:day %))}
+   {:name "base" :key :base :link? true
+    :doc "`FROM-TO`, epoch seconds: a day-, week- or month-long window
+          dragged off the calendar (it may cross midnight, never past now;
+          whole hours in a week, whole days in a month); it replaces `day`,
+          and the day it shows is that of its middle"
+    :parse parse-span :write span-param
+    :value #(when (:moved? %) (:base %))}
+   {:name "from" :key :from
+    :doc "epoch seconds, with `to`: a zoomed window inside the day, the
+          24 h, or the `base`"
+    :parse parse-epoch :write str
+    :value #(when (:zoomed? %) (:from %))}
+   {:name "to" :key :to
+    :doc "epoch seconds: the end of the zoom (see `from`)"
+    :parse parse-epoch :write str
+    :value #(when (:zoomed? %) (:to %))}
+   {:name "open" :key :open :link? true :move? true
+    :doc "the device (MAC or `ip:<address>`) whose domains are listed"
+    :parse parse-device-key :write identity}
+   {:name "sel" :key :sel
+    :doc "`FROM-TO`, epoch seconds: the bar the open device's domains are
+          listed for (a click on a chart), inside the window"
+    :parse parse-span :write span-param}
+   {:name "domain" :key :domain :link? true :move? true :encode? true
+    :doc "pivot: only the devices that looked the name up, their traces
+          counting its lookups only (`whiterose.domain-devices`)"
+    :parse parse-domain :write identity}
+   {:name "company" :key :company :link? true :move? true :encode? true
+    :doc "the same across every domain of a TrackerDB organization (its
+          id); `domain` wins when both are given"
+    :parse parse-company :write identity}
+   {:name "tag" :key :tags :link? true :move? true :encode? true :many? true
+    :doc "`KIND:VALUE`, repeated: show only devices with these tags (see
+          `whiterose.device-tags`)"
+    :parse parse-tags :write identity
+    :value #(not-empty (:tags %))}
+   {:name "q" :key :q :link? true :move? true :encode? true
+    :doc "show only devices whose nickname, MAC, vendor or IP contains the
+          text (case-insensitive)"
+    :parse parse-query :write identity}
+   {:name "qtype" :key :qtype :link? true :move? true
+    :doc "`-PTR`: count names only, PTR lookups (address to name, service
+          discovery) hidden everywhere (`whiterose.query-types`); absent =
+          every lookup"
+    :parse query-types/parse :write query-types/param}
+   {:name "sort" :key :sort :link? true :move? true
+    :doc "`name` or `address`: the order of the device cards
+          (`whiterose.card-order`); absent = busiest first"
+    :parse card-order/parse :write card-order/param}])
+
+(defn- read-params
+  "Each parameter of `params` (string keys or keywords) read by its
+  `:parse`, by `:key`."
+  [params]
+  (into {}
+        (map (fn [{:keys [key parse] pname :name}]
+               [key (parse (or (get params pname) (get params (keyword pname))))]))
+        url-params))
+
+;; ---------------------------------------------------------------------------
+;; The view
+;; ---------------------------------------------------------------------------
+
+(defn- sel-inside
+  "`sel` [from to] when it is a span of at least a minute inside [wf, wt),
+  else nil."
+  [[f t :as sel] wf wt]
+  (when (and sel (<= wf f) (<= t wt) (>= (- t f) minute))
+    sel))
 
 (defn bucket-seconds
   "Bar width for a window of `span` seconds: whole minutes, at most
@@ -203,38 +199,36 @@
   [span]
   (* minute (max 1 (long (Math/ceil (/ span (* minute max-bars)))))))
 
-(defn- parse-base
-  "[from to] from a `base` value \"FROM-TO\" of `range`, else nil: a day
-  (whole minutes, `min-base-seconds` to `max-base-seconds` long), a week
-  (whole hours, 167 to 169 hours long) or a month (local midnights, 28 to 31
-  days apart, each end snapped to the nearest), slid back to end with the
-  current minute, hour or day (`latest` being the end of the current minute,
-  `today` the local date) at the latest."
-  [s range ^ZoneId zone latest ^LocalDate today]
-  (when-let [[_ a b] (when (string? s) (re-matches #"(\d{1,11})-(\d{1,11})" s))]
-    (let [a (parse-long a)
-          b (parse-long b)]
-      (if (= :month range)
-        (let [fd   (time/local-date zone (+ a 43200))
-              td   (time/local-date zone (+ b 43200))
-              late (max 0 (.between ChronoUnit/DAYS (.plusDays today 1) td))
-              at   #(epoch (.atStartOfDay (.minusDays ^LocalDate % late) zone))]
-          (when (<= 28 (.between ChronoUnit/DAYS fd td) 31)
-            [(at fd) (at td)]))
-        (let [step    (if (= :week range) hour minute)
-              [lo hi] (if (= :week range) [(* 167 hour) (* 169 hour)] [min-base-seconds max-base-seconds])
-              f       (* step (quot a step))
-              t       (* step (quot b step))
-              late    (max 0 (- t (* step (long (Math/ceil (/ latest (double step)))))))]
-          (when (<= lo (- t f) hi)
-            [(- f late) (- t late)]))))))
+(defn- fit-base
+  "[from to] from a `base` span [a b] of `range`, else nil: a day (whole
+  minutes, `min-base-seconds` to `max-base-seconds` long), a week (whole
+  hours, 167 to 169 hours long) or a month (local midnights, 28 to 31 days
+  apart, each end snapped to the nearest), slid back to end with the
+  current minute, hour or day (`latest` being the end of the current
+  minute, `today` the local date) at the latest."
+  [[a b :as span] range ^ZoneId zone latest ^LocalDate today]
+  (when span
+    (if (= :month range)
+      (let [fd   (time/local-date zone (+ a 43200))
+            td   (time/local-date zone (+ b 43200))
+            late (max 0 (.between ChronoUnit/DAYS (.plusDays today 1) td))
+            at   #(time/day-start zone (.minusDays ^LocalDate % late))]
+        (when (<= 28 (.between ChronoUnit/DAYS fd td) 31)
+          [(at fd) (at td)]))
+      (let [step    (if (= :week range) hour minute)
+            [lo hi] (if (= :week range) [(* 167 hour) (* 169 hour)] [min-base-seconds max-base-seconds])
+            f       (* step (quot a step))
+            t       (* step (quot b step))
+            late    (max 0 (- t (* step (long (Math/ceil (/ latest (double step)))))))]
+        (when (<= lo (- t f) hi)
+          [(- f late) (- t late)])))))
 
 (defn- day-of-middle [[f t] ^ZoneId zone]
   (time/local-date zone (quot (+ f t) 2)))
 
 (defn view
-  "The view for query params `params` (string keys or keywords), in `zone`
-  at epoch second `now`:
+  "The view for query params `params` (string keys or keywords, see
+  `url-params`), in `zone` at epoch second `now`:
   {:range :day|:week|:month :mode :day|:last24|:current :day LocalDate :today
    :anchor :base [from to] :moved? :latest :from :to :zoomed? :bucket :edges
    :bars :open :sel :tags :q :domain :company :qtype :sort}.
@@ -257,45 +251,43 @@
   pivot, nil without one. `:qtype` is :names when PTR lookups are hidden,
   nil for every lookup. `:sort` is the cards' order, nil for busiest first."
   [params ^ZoneId zone now]
-  (let [p        #(or (get params %) (get params (keyword %)))
-        range    (parse-range (p "range"))
-        today    (today zone now)
+  (let [{:keys [range open tags q domain company qtype sort] :as p} (read-params params)
+        today    (period/today zone now)
         latest   (* minute (inc (quot (long now) minute)))
         last24   [(- latest 86400) latest]
-        asked    (some-> (parse-day (p "day")) (#(when-not (.isAfter ^LocalDate % today) %)))
-        dragged  (parse-base (p "base") range zone latest today)
+        asked    (some-> (:day p) (#(when-not (.isAfter ^LocalDate % today) %)))
+        dragged  (fit-base (:base p) range zone latest today)
         [day moved] (cond
-                      (nil? dragged) [(some->> asked (period-start range)) nil]
+                      (nil? dragged) [(some->> asked (period/period-start range)) nil]
                       (and (= :day range) (= dragged last24)) [nil nil]
-                      :else (let [d (period-start range (day-of-middle dragged zone))]
-                              (if (= dragged (period-bounds range d zone)) [d nil] [d dragged])))
+                      :else (let [d (period/period-start range (day-of-middle dragged zone))]
+                              (if (= dragged (period/period-bounds range d zone)) [d nil] [d dragged])))
         mode     (cond day :day (= :day range) :last24 :else :current)
         [bf bt]  (cond moved moved
-                       day   (period-bounds range day zone)
+                       day   (period/period-bounds range day zone)
                        (= :last24 mode) last24
-                       :else (period-bounds range today zone))
-        zf       (parse-epoch (p "from"))
-        zt       (parse-epoch (p "to"))
+                       :else (period/period-bounds range today zone))
+        zf       (:from p)
+        zt       (:to p)
         zoom     (when (and zf zt)
                    (let [f (max bf (* minute (quot zf minute)))
                          t (min bt (* minute (long (Math/ceil (/ zt (double minute))))))]
                      (when (and (>= (- t f) min-zoom-seconds) (< (- t f) (- bt bf)))
                        [f t])))
         [f t]    (or zoom [bf bt])
-        edges    (when (and (nil? zoom) (= :month range)) (day-edges zone bf bt))
+        edges    (when (and (nil? zoom) (= :month range)) (period/day-edges zone bf bt))
         bucket   (cond zoom              (bucket-seconds (- t f))
                        (= :week range)   hour
                        (= :month range)  86400
-                       :else             (bucket-seconds (- t f)))
-        domain   (parse-domain (p "domain"))]
+                       :else             (bucket-seconds (- t f)))]
     {:range   range
      :mode    mode
-     :day     (or day (period-start range today))
+     :day     (or day (period/period-start range today))
      :today   today
-     :anchor  (cond (or zoom moved)                     (day-of-middle [f t] zone)
-                    (not= :day mode)                    today
-                    (= day (period-start range today))  today
-                    :else                               day)
+     :anchor  (cond (or zoom moved)                            (day-of-middle [f t] zone)
+                    (not= :day mode)                           today
+                    (= day (period/period-start range today))  today
+                    :else                                      day)
      :base    [bf bt]
      :moved?  (some? moved)
      :latest  latest
@@ -305,14 +297,14 @@
      :bucket  bucket
      :edges   edges
      :bars    (if edges (dec (count edges)) (long (Math/ceil (/ (- t f) (double bucket)))))
-     :open    (parse-device-key (p "open"))
-     :sel     (when (parse-device-key (p "open")) (parse-sel (p "sel") f t))
-     :tags    (parse-tags (p "tag"))
-     :q       (parse-query (p "q"))
+     :open    open
+     :sel     (when open (sel-inside (:sel p) f t))
+     :tags    tags
+     :q       q
      :domain  domain
-     :company (when-not domain (parse-company (p "company")))
-     :qtype   (query-types/parse (p "qtype"))
-     :sort    (card-order/parse (p "sort"))}))
+     :company (when-not domain company)
+     :qtype   qtype
+     :sort    sort}))
 
 (defn pan-step
   "The step, in seconds, a drag moves view `v`'s base by: a minute in a
@@ -326,55 +318,56 @@
 ;; ---------------------------------------------------------------------------
 
 (defn query-pairs
-  "The [name value] pairs, in URL order, for {:range :day :base :from :to
-  :open :sel :domain :company :tags :q :qtype :sort}: what a link's query
-  string or a GET form's hidden inputs carry. A :day range is the default,
-  left out."
-  [{:keys [range day base from to open sel domain company tags q qtype sort]}]
-  (cond-> []
-    (#{:week :month} range) (conj ["range" (name range)])
-    day  (conj ["day" (str day)])
-    base (conj ["base" (str (first base) "-" (second base))])
-    from (conj ["from" (str from)])
-    to   (conj ["to" (str to)])
-    open (conj ["open" open])
-    sel  (conj ["sel" (str (first sel) "-" (second sel))])
-    domain  (conj ["domain" domain])
-    company (conj ["company" company])
-    true (into (map (fn [t] ["tag" t])) tags)
-    q    (conj ["q" q])
-    qtype (conj ["qtype" (query-types/param qtype)])
-    sort  (conj ["sort" (card-order/param sort)])))
+  "The [name value] pairs, in URL order, for parameters by `:key` of
+  `url-params` ({:range :day :base :from :to :open :sel :domain :company
+  :tags :q :qtype :sort}): what a link's query string or a GET form's
+  hidden inputs carry. A :day range is the default, left out."
+  [params]
+  (into []
+        (mapcat (fn [{:keys [key write many?] pname :name}]
+                  (when-some [x (get params key)]
+                    (keep #(some->> (write %) (vector pname)) (if many? x [x])))))
+        url-params))
+
+(def ^:private encoded
+  "The names of the parameters whose text is URL-encoded."
+  (into #{} (comp (filter :encode?) (map :name)) url-params))
 
 (defn- encode [^String s] (URLEncoder/encode s StandardCharsets/UTF_8))
 
 (defn query-string
-  "The query string (with `?`, or \"\" when empty) for {:range :day :base
-  :from :to :open :sel :domain :company :tags :q :qtype :sort}."
+  "The query string (with `?`, or \"\" when empty) for parameters by `:key`
+  of `url-params`."
   [params]
-  (let [parts (map (fn [[k v]] (str k "=" (if (#{"tag" "q" "domain" "company"} k) (encode v) v))) (query-pairs params))]
+  (let [parts (map (fn [[k v]] (str k "=" (if (encoded k) (encode v) v))) (query-pairs params))]
     (if (seq parts) (str "?" (str/join "&" parts)) "")))
 
+(defn- url-values
+  "The parameters of `url-params` matching `pred` that view `v` holds, by
+  `:key`."
+  [v pred]
+  (into {}
+        (keep (fn [{:keys [key value] :as param}]
+                (when (pred param)
+                  (when-some [x ((or value key) v)]
+                    [key x]))))
+        url-params))
+
 (defn- base-params
-  "The parameters every link of view `v` keeps: the range, the day (or the
-  moved base), the open device, the pivot, the tag filter, the text filter,
-  the query types, the cards' order."
-  [{:keys [range mode day moved? base open domain company tags q qtype sort]}]
-  (cond-> {}
-    range         (assoc :range range)
-    moved?        (assoc :base base)
-    (and (= :day mode) (not moved?)) (assoc :day day)
-    open          (assoc :open open)
-    domain        (assoc :domain domain)
-    company       (assoc :company company)
-    (seq tags)    (assoc :tags tags)
-    q             (assoc :q q)
-    qtype         (assoc :qtype qtype)
-    sort          (assoc :sort sort)))
+  "The parameters every link of view `v` keeps (`:link?`): the range, the
+  day (or the moved base), the open device, the pivot, the tag filter, the
+  text filter, the query types, the cards' order."
+  [v]
+  (url-values v :link?))
+
+(defn- here
+  "The parameters of view `v` as it is: base, zoom and bar selection."
+  [v]
+  (url-values v any?))
 
 (def ^:private kept
-  "What a move to another day or period keeps."
-  [:range :open :domain :company :tags :q :qtype :sort])
+  "What a move to another day or period keeps (`:move?`)."
+  (into [] (comp (filter :move?) (map :key)) url-params))
 
 (def ranges
   "The ranges a view can show, in the order of their controls."
@@ -390,19 +383,19 @@
   [{:keys [mode ^LocalDate day ^LocalDate today anchor zoomed? from to base] :as v}]
   (let [range   (or (:range v) :day)
         [bf bt] base
-        prev    (previous-period range day)
-        nxt     (next-period range day)
+        prev    (period/previous-period range day)
+        nxt     (period/next-period range day)
         keep    (select-keys (base-params v) kept)
         at      (fn [r ^LocalDate d]
                   (query-string (cond-> (dissoc keep :range)
                                   (not= :day r) (assoc :range r)
-                                  (or (= :day r) (not= d (period-start r today))) (assoc :day d))))
+                                  (or (= :day r) (not= d (period/period-start r today))) (assoc :day d))))
         switch  (fn [r]
-                  (let [start (period-start r (or anchor day))]
-                    (cond (= r range)                     (query-string (base-params v))
-                          (= start (period-start r today)) (query-string (cond-> (dissoc keep :range)
-                                                                           (not= :day r) (assoc :range r)))
-                          :else                           (at r start))))
+                  (let [start (period/period-start r (or anchor day))]
+                    (cond (= r range)                             (query-string (base-params v))
+                          (= start (period/period-start r today)) (query-string (cond-> (dissoc keep :range)
+                                                                                  (not= :day r) (assoc :range r)))
+                          :else                                   (at r start))))
         span    (- to from)
         mid     (quot (+ from to) 2)
         out-f   (max bf (- mid span))
@@ -412,9 +405,8 @@
         out     (if (>= (- out-t out-f) (- bt bf))
                   (base-params v)
                   (assoc (base-params v) :from out-f :to out-t))
-        here    (cond-> (base-params v) zoomed? (assoc :from from :to to))
-        self    (cond-> here (:sel v) (assoc :sel (:sel v)))
-        here-closed (dissoc here :open)]
+        self    (here v)
+        unsel   (dissoc self :sel)]
     {:prev-day (at range prev)
      :next-day (when (and (not= :last24 mode) (not (.isAfter nxt today)))
                  (at range nxt))
@@ -423,21 +415,17 @@
      :reset    (when zoomed? (query-string (base-params v)))
      :zoom-out (when zoomed? (query-string out))
      :self     (query-string self)
-     :close    (query-string here-closed)
-     :unsel    (query-string here)}))
+     :close    (query-string (dissoc unsel :open))
+     :unsel    (query-string unsel)}))
 
-(defn- here
-  "The parameters of view `v` as it is: base, zoom and bar selection."
-  [v]
-  (cond-> (base-params v)
-    (:zoomed? v) (assoc :from (:from v) :to (:to v))
-    (:sel v)     (assoc :sel (:sel v))))
-
-(defn open-query
-  "The query string of view `v` with device `key`'s domains open (for the
-  selected bar, if any)."
-  [v key]
-  (query-string (assoc (here v) :open key)))
+(defn query
+  "The query string of view `v` as it is (window, zoom, bar, device and
+  filters), or changed by `f` and `args` the way `swap!` changes an atom:
+  `(query v assoc :sort :name)`, `(query v dissoc :q)`. The map `f`
+  changes holds parameters by `:key` of `url-params`; a nil value is left
+  out."
+  ([v] (query-string (here v)))
+  ([v f & args] (query-string (apply f (here v) args))))
 
 (def min-focus-seconds
   "A focus zoom (`focus-query`) is at least this long (30 minutes), so a
@@ -461,19 +449,24 @@
     (query-string (cond-> (assoc (base-params v) :open key :sel [(max f bf) (min t bt)])
                     (< (- zt zf) (- bt bf)) (assoc :from zf :to zt)))))
 
+(defn- prefix
+  "The query string of `params` for the client to append to: ending with
+  `&`, or \"?\" when empty."
+  [params]
+  (let [base (query-string params)]
+    (if (str/blank? base) "?" (str base "&"))))
+
 (defn pick-prefix
   "The start of the query string for a click on a chart bar in view `v`, to
   which the client appends `open=KEY&sel=FROM-TO`."
   [v]
-  (let [base (query-string (dissoc (here v) :open :sel))]
-    (if (str/blank? base) "?" (str base "&"))))
+  (prefix (dissoc (here v) :open :sel)))
 
 (defn tag-query
   "The query string of view `v` with `tag` added to the filter, or removed
   when it is in it."
   [{:keys [tags] :as v} tag]
-  (query-string (assoc (here v)
-                       :tags (if (contains? tags tag) (disj tags tag) (conj (or tags (sorted-set)) tag)))))
+  (query v assoc :tags (if (contains? tags tag) (disj tags tag) (conj (or tags (sorted-set)) tag))))
 
 (defn day-form-params
   "The parameters the day picker's form carries besides the day: those a
@@ -487,28 +480,6 @@
   [v]
   (dissoc (here v) :q))
 
-(defn unfiltered-query
-  "The query string of view `v` without its text filter."
-  [v]
-  (query-string (dissoc (here v) :q)))
-
-(defn qtype-query
-  "The query string of view `v` counting the lookups of `qtype`
-  (`whiterose.query-types/presets`: nil for all of them)."
-  [v qtype]
-  (query-string (assoc (here v) :qtype qtype)))
-
-(defn sort-query
-  "The query string of view `v` with its cards in order `sort`
-  (`whiterose.card-order/presets`: nil for busiest first)."
-  [v sort]
-  (query-string (assoc (here v) :sort sort)))
-
-(defn untagged-query
-  "The query string of view `v` without its tag filter."
-  [v]
-  (query-string (dissoc (here v) :tags)))
-
 (defn zoom-query
   "The query string zooming view `v` to [from to]."
   [v from to]
@@ -519,101 +490,27 @@
   to which the client appends `base=FROM-TO` (and the moved zoom's
   `&from=..&to=..`): what a move to another day keeps."
   [v]
-  (let [base (query-string (select-keys (base-params v) kept))]
-    (if (str/blank? base) "?" (str base "&"))))
+  (prefix (select-keys (base-params v) kept)))
 
 (defn zoom-prefix
   "The start of a zoom query string for view `v`, to which the client appends
   `from=..&to=..`: \"?day=2026-11-29&\", \"?open=..&\" or \"?\"."
   [v]
-  (let [base (query-string (base-params v))]
-    (if (str/blank? base) "?" (str base "&"))))
+  (prefix (base-params v)))
 
 (defn pivot-query
   "The query string of view `v` pivoted to `target`, {:domain name} or
   {:company id}: the same window and filters, no device open."
   [v target]
-  (query-string (merge (dissoc (here v) :open :sel :domain :company) target)))
-
-(defn unpivot-query
-  "The query string of view `v` without its pivot: every device again."
-  [v]
-  (query-string (dissoc (here v) :domain :company)))
+  (query v #(merge (dissoc % :open :sel :domain :company) target)))
 
 (defn pivot-prefix
   "The start of `pivot-query` for view `v`, to which the client appends
   `domain=..` or `company=..` (the domain card's links)."
   [v]
-  (let [base (query-string (dissoc (here v) :open :sel :domain :company))]
-    (if (str/blank? base) "?" (str base "&"))))
+  (prefix (dissoc (here v) :open :sel :domain :company)))
 
-;; ---------------------------------------------------------------------------
-;; Axis ticks
-;; ---------------------------------------------------------------------------
-
-(def tick-steps-minutes [1 2 5 10 15 30 60 120 180 360 720])
-(def tick-steps-days
-  "Longer windows tick on local midnights: every day, every other day, every
-  Monday, every other Monday."
-  [1 2 7 14])
-
-(def ^:private day-label (DateTimeFormatter/ofPattern "EEE, MMM d"))
-(def ^:private month-label (DateTimeFormatter/ofPattern "MMMM yyyy"))
-
-(defn- tick-times
-  "The local times of ticks every `minutes` from the midnight before `from`,
-  or, for windows too long for that, every `days` from the midnight (a
-  Monday, for weekly ticks) before it."
-  [^ZoneId zone from span max-ticks]
-  (let [start   (.truncatedTo (time/zoned zone from) ChronoUnit/DAYS)
-        minutes (first (filter #(<= (/ span (* 60 %)) max-ticks) tick-steps-minutes))]
-    (if minutes
-      (iterate #(.plusMinutes ^ZonedDateTime % minutes) start)
-      (let [days  (or (first (filter #(<= (/ span (* 86400 %)) max-ticks) tick-steps-days)) (peek tick-steps-days))
-            d0    (cond-> (.toLocalDate start)
-                    (>= days 7) (.with (TemporalAdjusters/previousOrSame DayOfWeek/MONDAY)))]
-        (map #(.atStartOfDay (.plusDays ^LocalDate d0 (* days %)) zone) (clojure.core/range))))))
-
-(defn ticks
-  "Axis ticks for [from to) in `zone`: [{:at epoch :label s}], aligned to the
-  local wall clock, at most `max-ticks` of them (default 12). Midnight is
-  labeled with the date."
-  ([zone from to] (ticks zone from to 12))
-  ([^ZoneId zone from to max-ticks]
-   (->> (tick-times zone from (- to from) max-ticks)
-        (map (fn [^ZonedDateTime z] [z (epoch z)]))
-        (drop-while (fn [[_ at]] (< at from)))
-        (take-while (fn [[_ at]] (< at to)))
-        (mapv (fn [[^ZonedDateTime z at]]
-                {:at    at
-                 :label (if (and (zero? (.getHour z)) (zero? (.getMinute z)))
-                          (.format day-label z)
-                          (.format ^DateTimeFormatter time/hm z))})))))
-
-(defn range-label
-  "A heading for [from to) in `zone`: \"Sun, Nov 29 · 00:00–24:00\" within a
-  day, \"Mon, Nov 30 – Sun, Dec 6\" for whole days, \"November 2026\" for
-  a calendar month."
-  [^ZoneId zone from to]
-  (let [zf       (time/zoned zone from)
-        zt       (time/zoned zone to)
-        zt-      (.minusSeconds zt 1)
-        midnight #(= % (.truncatedTo ^ZonedDateTime % ChronoUnit/DAYS))]
-    (cond
-      (= (.toLocalDate zf) (.toLocalDate zt-))
-      (str (.format day-label zf) " · " (.format ^DateTimeFormatter time/hm zf) "–"
-           (if (and (zero? (.getHour zt)) (zero? (.getMinute zt))) "24:00" (.format ^DateTimeFormatter time/hm zt)))
-
-      (and (midnight zf) (midnight zt) (= [from to] (period-bounds :month (.toLocalDate zf) zone)))
-      (.format month-label zf)
-
-      (and (midnight zf) (midnight zt))
-      (str (.format day-label zf) " – " (.format day-label zt-))
-
-      :else
-      (str (.format day-label zf) " " (.format ^DateTimeFormatter time/hm zf) " – " (.format day-label zt) " " (.format ^DateTimeFormatter time/hm zt)))))
-
-(s/def ::range #{:day :week :month})
+(s/def ::range ::period/range)
 (s/def ::mode #{:day :last24 :current})
 (s/def ::edges (s/nilable (s/coll-of int? :kind vector? :min-count 2)))
 (s/def ::from int?)
@@ -631,32 +528,9 @@
   :args (s/cat :params (s/nilable map?) :zone #(instance? ZoneId %) :now nat-int?)
   :ret  ::view)
 
-(s/fdef before-history?
-  :args (s/cat :range (s/? ::range) :day #(instance? LocalDate %) :zone #(instance? ZoneId %)
-               :history-from (s/nilable number?))
-  :ret  boolean?)
-
 (s/fdef parse-range
   :args (s/cat :s any?)
   :ret  ::range)
-
-(s/fdef period-bounds
-  :args (s/cat :range ::range :day #(instance? LocalDate %) :zone #(instance? ZoneId %))
-  :ret  (s/and (s/tuple int? int?) #(< (first %) (second %))))
-
-(s/fdef day-edges
-  :args (s/cat :zone #(instance? ZoneId %) :from int? :to int?)
-  :ret  (s/coll-of int? :kind vector?))
-
-(s/fdef split-days
-  :args (s/cat :zone #(instance? ZoneId %) :from number? :to number?)
-  :ret  (s/keys :req-un [::days ::spans]))
-(s/def ::days (s/coll-of string? :kind vector?))
-(s/def ::spans (s/coll-of (s/tuple number? number?) :kind vector?))
-
-(s/fdef range-label
-  :args (s/cat :zone #(instance? ZoneId %) :from int? :to int?)
-  :ret  string?)
 
 (s/fdef parse-query
   :args (s/cat :s any?)
@@ -676,20 +550,10 @@
 (s/def ::domain string?)
 (s/def ::company string?)
 
-(s/fdef qtype-query
-  :args (s/cat :v map? :qtype :whiterose.query-types/qtype)
-  :ret  string?)
-
-(s/fdef sort-query
-  :args (s/cat :v map? :sort :whiterose.card-order/sort)
+(s/fdef query
+  :args (s/cat :v map? :change (s/? (s/cat :f ifn? :args (s/* any?))))
   :ret  string?)
 
 (s/fdef query-string
   :args (s/cat :params map?)
   :ret  string?)
-
-(s/fdef ticks
-  :args (s/cat :zone #(instance? ZoneId %) :from int? :to int? :max-ticks (s/? pos-int?))
-  :ret  (s/coll-of (s/keys :req-un [::at ::label]) :kind vector?))
-(s/def ::at int?)
-(s/def ::label string?)
