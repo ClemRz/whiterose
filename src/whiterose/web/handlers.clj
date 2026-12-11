@@ -8,6 +8,7 @@
             [whiterose.device.tags :as device-tags]
             [whiterose.domain.info :as domain-info]
             [whiterose.domain.pivot :as domain-devices]
+            [whiterose.domain.summary :as domain-summary]
             [whiterose.ingest.schedule :as schedule]
             [whiterose.signal.first-seen :as first-seen]
             [whiterose.signal.lan-lookups :as lan-lookups]
@@ -15,6 +16,7 @@
             [whiterose.signal.silent-devices :as silent-devices]
             [whiterose.source.status :as source-status]
             [whiterose.store.counts :as counts]
+            [whiterose.store.domain-companies :as domain-companies]
             [whiterose.store.ingest-state :as ingest-state]
             [whiterose.store.lookups :as lookups]
             [whiterose.time :as time]
@@ -63,26 +65,34 @@
   its query-type filter, the domains and first sightings leave out PTR
   lookups, and `:untyped?` when the window has days before they are told
   apart (left out); home-network lookups are PTR lookups and are listed
-  whatever the filter."
+  whatever the filter. Each first sighting has its `:count` of lookups in
+  the window, and `:company-names` names the TrackerDB companies of the
+  domains listed, for ordering and filtering the lists in the page."
   [{:keys [ds zone qt] :as rc} {:keys [open from to sel]} view-keys]
   (when open
     (let [[f t]    (or sel [from to])
           es       (lan-lookups/labeled-edges rc f t view-keys)
           split    (period/split-days zone f t)
           log-from (lookups/oldest-at ds)
-          since    (:since-day qt)]
-      {:key          open
-       :from         f
-       :to           t
-       :domains      (counts/domain-counts rc open split domain-list-limit)
-       :firsts       (first-seen/for-device rc open f t)
-       :looked-up    (filterv #(= open (:from %)) es)
-       :looked-up-by (filterv #(= open (:to %)) es)
-       :log-from     log-from
-       :daily?       (boolean (seq (:days split)))
-       :lost?        (boolean (and log-from (some (fn [[a _]] (< a log-from)) (:spans split))))
-       :untyped?     (boolean (and since (some #(neg? (compare % since)) (:days split))))
-       :since        (:since qt)})))
+          since    (:since-day qt)
+          rows     (counts/domain-rows rc open split)
+          domains  (domain-summary/summarize rows domain-list-limit)
+          firsts   (domain-summary/count-firsts (first-seen/for-device rc open f t) (domain-summary/totals rows))]
+      {:key           open
+       :from          f
+       :to            t
+       :domains       domains
+       :firsts        firsts
+       :company-names (domain-companies/names ds (keep :company (concat (:domains (:blocked domains))
+                                                                        (:domains (:allowed domains))
+                                                                        (:domains firsts))))
+       :looked-up     (filterv #(= open (:from %)) es)
+       :looked-up-by  (filterv #(= open (:to %)) es)
+       :log-from      log-from
+       :daily?        (boolean (seq (:days split)))
+       :lost?         (boolean (and log-from (some (fn [[a _]] (< a log-from)) (:spans split))))
+       :untyped?      (boolean (and since (some #(neg? (compare % since)) (:days split))))
+       :since         (:since qt)})))
 
 (defn- render-view
   "{:view hiccup :status hiccup}: the `#view` region and the freshness line

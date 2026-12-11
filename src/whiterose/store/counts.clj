@@ -202,21 +202,23 @@
 ;; Domains: the open device's lists and first sightings
 ;; ---------------------------------------------------------------------------
 
-(defn domain-counts
-  "The domains `device` looked up (`whiterose.domain.summary/summarize`,
-  lists cut to `limit`) in the windows `spans` ([[from to] ...]) from the
-  raw log plus on `days` (ISO dates) from the daily counts, kept forever
-  (`whiterose.time.period/split-days`). Under filter `qt` (:names), PTR
-  lookups are left out, and so are the days before its `:since-day`."
-  [{:keys [ds intervals qt]} device {:keys [spans days]} limit]
+(defn domain-rows
+  "The lookups of `device` per domain and verdict, allowed or blocked, in the
+  windows `spans` ([[from to] ...]) from the raw log plus on `days` (ISO
+  dates) from the daily counts, kept forever
+  (`whiterose.time.period/split-days`): [{:domain :verdict :n :company}], a
+  domain repeating once per source, `:company` its TrackerDB company (nil
+  when TrackerDB lists none). Under filter `qt` (:names), PTR lookups are
+  left out, and so are the days before its `:since-day`."
+  [{:keys [ds intervals qt]} device {:keys [spans days]}]
   (let [days        (qtype-sql/since-days days qt)
         [join kept] (qtype-sql/daily-join qt "c" "p")]
-   (domain-summary/summarize
     (concat
      (mapcat (fn [[from to]]
                (let [[m mps] (merges/match-sql intervals "l.device" {:t "l.at" :len 0} {:value device})]
-                 (jdbc/execute! ds (into [(str "SELECT d.name AS domain, l.verdict, COUNT(*) AS n
+                 (jdbc/execute! ds (into [(str "SELECT d.name AS domain, l.verdict, COUNT(*) AS n, dc.company
                                                 FROM lookup l JOIN domain d ON d.id = l.domain_id
+                                                LEFT JOIN domain_company dc ON dc.domain_id = l.domain_id
                                                 WHERE " m " AND l.at >= ? AND l.at < ?
                                                   AND l.verdict IN ('allowed', 'blocked')" (qtype-sql/raw-cond qt "l.qtype") "
                                                 GROUP BY l.domain_id, l.verdict")]
@@ -226,16 +228,22 @@
      (when (seq days)
        (->> (let [[m mps] (merges/match-sql intervals "c.device" {:day "c.day"} {:value device})]
               (jdbc/execute! ds (into [(str "SELECT d.name AS domain, SUM(" (qtype-sql/daily-col qt "c" "p" "allowed") ") AS allowed,
-                                                    SUM(" (qtype-sql/daily-col qt "c" "p" "blocked") ") AS blocked
-                                             FROM daily_domain_count c JOIN domain d ON d.id = c.domain_id" join "
+                                                    SUM(" (qtype-sql/daily-col qt "c" "p" "blocked") ") AS blocked, dc.company
+                                             FROM daily_domain_count c JOIN domain d ON d.id = c.domain_id
+                                             LEFT JOIN domain_company dc ON dc.domain_id = c.domain_id" join "
                                              WHERE c.day IN (" (sql/placeholders (count days)) ") AND " m kept "
                                              GROUP BY c.domain_id")]
                                       (concat days mps))
                              sql/as-maps))
-            (mapcat (fn [{:keys [domain allowed blocked]}]
-                      [{:domain domain :verdict "allowed" :n allowed}
-                       {:domain domain :verdict "blocked" :n blocked}])))))
-    limit)))
+            (mapcat (fn [{:keys [domain allowed blocked company]}]
+                      [{:domain domain :verdict "allowed" :n allowed :company company}
+                       {:domain domain :verdict "blocked" :n blocked :company company}])))))))
+
+(defn domain-counts
+  "The domains `device` looked up (`domain-rows`), as
+  `whiterose.domain.summary/summarize` lists them, cut to `limit`."
+  [rc device split limit]
+  (domain-summary/summarize (domain-rows rc device split) limit))
 
 (defn first-domains
   "The domains each device looked up for the first time on a day in

@@ -768,7 +768,17 @@
       (is (str/includes? b (str "<span class=\"who\"><span class=\"hint\"><a aria-describedby=\"hint-company-google\" data-nav=\"\" href=\"/?company=google\">Google</a>"
                                 "<span class=\"hint-tip\" id=\"hint-company-google\" role=\"tooltip\">Devices that reached Google</span></span>"
                                 "<span class=\"ip\"> via doubleclick.net</span></span>")))
-      (hints-resolve b))))
+      (hints-resolve b)
+      (testing "the rows carry what the page orders and filters them by"
+        (is (str/includes? b "<div class=\"list-tools needs-js\">") "the control, hidden without JavaScript")
+        (is (str/includes? b (str "<li data-company=\"Google\" data-i=\"0\" data-n=\"1\" data-name=\"doubleclick.net\" data-site=\"doubleclick.net\">"
+                                  "<a class=\"domain\" data-nav=\"\" href=\"/?domain=doubleclick.net\">doubleclick.net</a>"))
+            "a blocked domain: its place, lookups, site and company's name")
+        (is (str/includes? b "<li data-company=\"Google\" data-i=\"0\" data-n=\"1\" data-name=\"Google\" data-via=\"doubleclick.net\">")
+            "a company first reached: its lookups in the window, and the domain it was reached via")
+        (is (re-find #"<span class=\"n\">[A-Z][a-z]{2} \d+ \d\d:\d\d · 1×<span class=\"vh\"> lookup</span></span>" b)
+            "a first sighting shows its lookups in the window")
+        (is (not (str/includes? b "Only the rows listed")) "no list is cut")))))
 
 (deftest a-pivot-before-the-raw-log-hatches-its-minutes
   (seed!)

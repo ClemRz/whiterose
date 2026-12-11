@@ -62,7 +62,10 @@ Guidance for coding agents working in this repository.
 - **Schema changes** are new files in `resources/migrations/` listed in
   `whiterose.db.migrations/migrations`.
 - **The page works without JavaScript.** Controls are links or GET forms;
-  `navigate.js` enhances them. The URL holds the whole view state.
+  `navigate.js` enhances them. The URL holds the whole view state. One
+  exception: ordering and filtering the open device's domain lists
+  (`js/domain-lists.js`) lives in the page only; without JavaScript its
+  control is hidden and the lists stay as listed.
 - **CSP**: no inline scripts or styles. Scripts carry the request nonce;
   styles live in `app.css` (or a constructable stylesheet in a shadow root).
 - **Memory budget**: the service runs in ~270 MB on a 1 GB Pi beside Pi-hole.

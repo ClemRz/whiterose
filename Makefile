@@ -1,4 +1,4 @@
-.PHONY: run ingest repl test lint uberjar deploy check-config clean
+.PHONY: run ingest repl test test-js lint uberjar deploy check-config clean
 
 # Targets that talk to Pi-hole or the Deco load .env (gitignored) first.
 LOAD_ENV := set -a; [ -f .env ] && . ./.env; set +a;
@@ -18,6 +18,9 @@ repl:           ## nREPL with dev + test paths (port in .nrepl-port)
 
 test:           ## All tests (offline: no Pi-hole or Deco needed)
 	clojure -M:native:test
+
+test-js:        ## The page's pure JavaScript (Node's built-in runner, no dependencies)
+	node --test test/js/
 
 lint:
 	clojure -M:lint

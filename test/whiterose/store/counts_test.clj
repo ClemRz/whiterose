@@ -1,7 +1,9 @@
 (ns whiterose.store.counts-test
   (:require [clojure.test :refer [deftest is testing use-fixtures]]
             [whiterose.store.counts :as counts]
+            [whiterose.store.domain-companies :as domain-companies]
             [whiterose.store.lookups :as lookups]
+            [whiterose.store.trackerdb :as trackerdb]
             [whiterose.test-db :refer [*ds* rc with-db]])
   (:import (java.time ZoneId)))
 
@@ -30,6 +32,25 @@
   (is (= {:allowed {:domains [] :count 0 :requests 0} :blocked {:domains [] :count 0 :requests 0}}
          (counts/domain-counts (rc) "ip:10.0.0.9" {:spans [[0 500]] :days []} 2)))
   (is (= 100.0 (lookups/oldest-at *ds*))))
+
+(deftest domain-rows-carry-each-domain-s-trackerdb-company
+  (with-redefs [trackerdb/min-domains 1]
+    (trackerdb/import! *ds* {"organizations" {"google" {"name" "Google"}}
+                             "patterns"      {"ads" {"name" "Google Ads" "organization" "google"}}
+                             "domains"       {"doubleclick.net" "ads"}}
+                       "file:test" 1000))
+  (lookups/insert! *ds* zone [(lookup 1 100.0 "g.doubleclick.net" :blocked)
+                              (lookup 2 110.0 "a.example" :allowed)
+                              (lookup 3 86500.0 "g.doubleclick.net" :allowed)])
+  (domain-companies/refresh! *ds*)
+  (lookups/prune! *ds* 86400)
+  (is (= #{{:domain "g.doubleclick.net" :verdict "blocked" :n 1 :company "google"}
+           {:domain "g.doubleclick.net" :verdict "allowed" :n 0 :company "google"}
+           {:domain "a.example" :verdict "allowed" :n 1 :company nil}
+           {:domain "a.example" :verdict "blocked" :n 0 :company nil}
+           {:domain "g.doubleclick.net" :verdict "allowed" :n 1 :company "google"}}
+         (set (counts/domain-rows (rc) dev {:days ["1970-01-01"] :spans [[86400 180000]]})))
+      "from the daily counts and the raw log alike, nil when TrackerDB lists none"))
 
 (deftest last-lookup-at-reads-the-latest-minute-of-each-device
   (lookups/insert! *ds* zone [(lookup 1 61.0 "a.example" :allowed)

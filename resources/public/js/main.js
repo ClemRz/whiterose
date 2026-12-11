@@ -1,11 +1,12 @@
 // Client entry: charts, navigation, the filter, the scale toggle, Fetch now,
-// the domain cards, the hints, copying addresses.
+// the domain cards, the hints, copying addresses, ordering the domain lists.
 
 import {install as installCharts, redrawAll, setSharedScale} from './chart.js';
 import {install as installNavigation, navigate, currentQuery} from './navigate.js';
 import {install as installDomainTip} from './domain-tip.js';
 import {install as installHints} from './hint.js';
 import {install as installCopy} from './copy.js';
+import {install as installDomainLists} from './domain-lists.js';
 
 const SCALE_KEY = 'whiterose.scale';
 const THEME_KEY = 'whiterose.theme';   // also read by theme.js
@@ -99,6 +100,7 @@ installNavigation();
 installDomainTip();
 installHints();
 installCopy();
+installDomainLists();
 
 document.addEventListener('input', onFilterInput);
 document.querySelectorAll('[data-scale]').forEach(b => b.addEventListener('click', () => {
@@ -119,8 +121,10 @@ document.addEventListener('toggle', e => {
 }, true);
 
 // #view is morphed by navigation patches: re-apply the filter to new rows and
-// redraw when the time axis changes.
-new MutationObserver(applyFilter).observe(document.querySelector('main'), {
+// redraw when the time axis changes. Ordering a domain list (domain-lists.js)
+// only moves the panel's rows: nothing to filter or redraw.
+const inDomainLists = r => r.target instanceof Element && !!r.target.closest('.panel .domains');
+new MutationObserver(records => { if (!records.every(inDomainLists)) applyFilter(); }).observe(document.querySelector('main'), {
   childList: true, subtree: true,
   attributes: true, attributeFilter: ['data-from', 'data-to', 'data-ticks', 'data-bucket', 'data-edges', 'data-sel-from', 'data-sel-to'],
 });
