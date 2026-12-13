@@ -18,15 +18,30 @@
 (def ^:private day-label (DateTimeFormatter/ofPattern "EEE, MMM d"))
 (def ^:private month-label (DateTimeFormatter/ofPattern "MMMM yyyy"))
 
+(defn- wall-seconds
+  "Seconds the local wall clock shows between epoch seconds `from` and `to`:
+  an hour more or less than `to` - `from` across a daylight-saving change."
+  [^ZoneId zone from to]
+  (.between ChronoUnit/SECONDS (.toLocalDateTime (time/zoned zone from)) (.toLocalDateTime (time/zoned zone to))))
+
 (defn- tick-times
   "The local times of ticks every `minutes` from the midnight before `from`,
   or, for windows too long for that, every `days` from the midnight (a
-  Monday, for weekly ticks) before it."
-  [^ZoneId zone from span max-ticks]
+  Monday, for weekly ticks) before it. Ticks hours apart fall on wall-clock
+  hours that are multiples of the step, also after a daylight-saving change
+  (an hour the clock skips has no tick; one it repeats, one)."
+  [^ZoneId zone from to max-ticks]
   (let [start   (.truncatedTo (time/zoned zone from) ChronoUnit/DAYS)
+        span    (max (- to from) (wall-seconds zone from to))
         minutes (first (filter #(<= (/ span (* 60 %)) max-ticks) tick-steps-minutes))]
     (if minutes
-      (iterate #(.plusMinutes ^ZonedDateTime % minutes) start)
+      (if (<= minutes 60)
+        (iterate #(.plusMinutes ^ZonedDateTime % minutes) start)
+        (let [hours (quot minutes 60)]
+          (->> (iterate #(.plusHours ^ZonedDateTime % 1) start)
+               (filter (fn [^ZonedDateTime z]
+                         (and (zero? (mod (.getHour z) hours))
+                              (= z (.withEarlierOffsetAtOverlap z))))))))
       (let [days  (or (first (filter #(<= (/ span (* 86400 %)) max-ticks) tick-steps-days)) (peek tick-steps-days))
             d0    (cond-> (.toLocalDate start)
                     (>= days 7) (.with (TemporalAdjusters/previousOrSame DayOfWeek/MONDAY)))]
@@ -38,7 +53,7 @@
   labeled with the date."
   ([zone from to] (ticks zone from to 12))
   ([^ZoneId zone from to max-ticks]
-   (->> (tick-times zone from (- to from) max-ticks)
+   (->> (tick-times zone from to max-ticks)
         (map (fn [^ZonedDateTime z] [z (.toEpochSecond z)]))
         (drop-while (fn [[_ at]] (< at from)))
         (take-while (fn [[_ at]] (< at to)))
