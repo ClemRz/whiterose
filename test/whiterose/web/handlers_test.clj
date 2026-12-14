@@ -778,7 +778,28 @@
             "a company first reached: its lookups in the window, and the domain it was reached via")
         (is (re-find #"<span class=\"n\">[A-Z][a-z]{2} \d+ \d\d:\d\d · 1×<span class=\"vh\"> lookup</span></span>" b)
             "a first sighting shows its lookups in the window")
-        (is (not (str/includes? b "Only the rows listed")) "no list is cut")))))
+        (is (not (str/includes? b "data-cut")) "no list is cut")))))
+
+(deftest a-cut-list-has-its-every-row-a-fetch-away
+  (seed!)
+  (let [now (quot (System/currentTimeMillis) 1000)]
+    (lookups/insert! *ds* zone (mapv (fn [i] {:id (+ 100 i) :at (- now 60.0) :client-ip "192.168.68.102" :device mac
+                                              :domain (format "d%03d.example" i) :qtype "A" :status "GRAVITY" :verdict :blocked})
+                                     (range 105)))
+    (let [page (:body ((handlers/page (deps)) {:query-params {"open" mac} :csp-nonce "n"}))
+          res  ((handlers/domain-lists-rows (deps)) {:query-params {"open" mac}})
+          rows (:body res)]
+      (is (re-find #"<div class=\"list-tools needs-js\" data-cut=\"true\" data-lists-key=\"\d+-\d+-\d+\">" page)
+          "the control knows a list is cut, and for which window and data")
+      (is (= 100 (count (re-seq #"href=\"/\?domain=d\d{3}\.example\"" page))) "the page lists the busiest 100")
+      (is (str/includes? page "and 5 more domains"))
+      (testing "GET /domain-lists: every row of the open device's lists"
+        (is (= 200 (:status res)))
+        (is (= "text/html; charset=utf-8" (get-in res [:headers "Content-Type"])))
+        (is (= 105 (count (re-seq #"href=\"/\?domain=d\d{3}\.example\"" rows))))
+        (is (str/includes? rows "<a class=\"domain\" data-nav=\"\" href=\"/?domain=a.example\">a.example</a>") "the allowed list too")
+        (is (not (str/includes? rows "more domain")) "nothing left out"))
+      (is (= 404 (:status ((handlers/domain-lists-rows (deps)) {:query-params {}}))) "no device open"))))
 
 (deftest a-pivot-before-the-raw-log-hatches-its-minutes
   (seed!)

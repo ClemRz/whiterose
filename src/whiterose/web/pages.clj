@@ -23,6 +23,7 @@
             [whiterose.view.axis :as axis]
             [whiterose.view.card-groups :as card-groups]
             [whiterose.view.range :as vr]
+            [whiterose.web.pages.breakdown :as breakdown]
             [whiterose.web.pages.card :as card]
             [whiterose.web.pages.layout :as layout]
             [whiterose.web.pages.pivot :as pivot]
@@ -40,6 +41,11 @@
 (def ^{:arglists '([{:keys [coverage ingest sources]} zone])} status-line
   "The header's freshness line (`whiterose.web.pages.status/status-line`)."
   status/status-line)
+
+(def ^{:arglists '([{:keys [domains firsts company-names]} v zone])} domain-lists
+  "The open device's four lists, every row of them
+  (`whiterose.web.pages.breakdown/domain-lists`)."
+  breakdown/domain-lists)
 
 (def ^{:arglists '([view-hiccup {:keys [nonce status sign-out?]}])} page
   "The full HTML document around the `#view` region

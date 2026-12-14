@@ -13,6 +13,14 @@
                                    1))
       "a domain's rows add up; zero counts and other verdicts are left out; ties by name"))
 
+(deftest no-limit-lists-every-domain
+  (is (= {:allowed {:domains [{:domain "b" :count 5} {:domain "a" :count 3}] :count 2 :requests 8}
+          :blocked {:domains [{:domain "c" :count 1}] :count 1 :requests 1}}
+         (domain-summary/summarize [{:domain "a" :verdict "allowed" :n 3}
+                                    {:domain "b" :verdict "allowed" :n 5}
+                                    {:domain "c" :verdict "blocked" :n 1}]
+                                   nil))))
+
 (deftest a-listed-domain-keeps-its-company
   (is (= {:allowed {:domains [{:domain "g.doubleclick.net" :count 3 :company "google"} {:domain "a.example" :count 1}]
                     :count 2 :requests 4}

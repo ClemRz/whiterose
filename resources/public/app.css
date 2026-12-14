@@ -425,9 +425,7 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
 .tools-pop legend { padding: 0; margin-bottom: 4px; color: var(--ink-2); }
 .tools-pop label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .tools-pop .list-filter { height: 26px; padding: 0 8px; width: 100%; box-sizing: border-box; }
-.tools-pop .cut { color: var(--ink-2); max-width: 36ch; }
-.tools-pop .cut p, .tools-pop .cut ul { margin: 0; }
-.tools-pop .cut ul { padding-left: 16px; }
+.tools-pop .cut { margin: 0; color: var(--ink-2); max-width: 36ch; }
 .breakdown { display: grid; gap: 14px; }
 .breakdown .note { color: var(--ink-2); font-size: 12px; max-width: 75ch; }
 .breakdown .selection { display: flex; align-items: center; gap: 10px; font-weight: 600; }

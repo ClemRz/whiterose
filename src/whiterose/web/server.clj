@@ -17,6 +17,7 @@
             ["/ingest"  :post (handlers/ingest-now deps)             :route-name :ingest-now]
             ["/ingest"  :get  (handlers/ingest-status deps)          :route-name :ingest-status]
             ["/domain-info" :get (handlers/domain-info deps)          :route-name :domain-info]
+            ["/domain-lists" :get (handlers/domain-lists-rows deps)  :route-name :domain-lists]
             ["/healthz" :get  (handlers/healthz deps)                :route-name :healthz]]
      ui-password
      (into [["/login"  :get  [csp/interceptor (auth/login-page ui-password)] :route-name :login-page]

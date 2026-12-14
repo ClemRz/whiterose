@@ -10,6 +10,12 @@
 //
 // Each row carries its place, name, lookups, site and company (`list-row`);
 // domain-lists/order.js decides the order, the groups and the matches.
+//
+// The server lists the first 100 rows of a list. When one is cut (the
+// control is `data-cut`), choosing an order or typing a filter fetches every
+// row of the four lists (GET /domain-lists, the same view query), once per
+// view and data (`data-lists-key`), and orders and filters those in place of
+// the cut ones; back to As listed and unfiltered, the server's lists return.
 
 import {flatOrder, groupRows, grouped, matches, normalize, sortRows} from './domain-lists/order.js';
 import {fmtNum, plural} from './chart/format.js';
@@ -17,6 +23,70 @@ import {fmtNum, plural} from './chart/format.js';
 const fresh = key => ({key, order: 'listed', q: '', open: false, groups: new Set()});
 let state = fresh(null);
 let observer = null;
+
+// Every row of the open device's lists, fetched when a list is cut:
+// {key, status: 'loading' | 'ready' | 'failed', lists: Map(heading -> <ol> or null)}.
+let whole = {key: null, status: null, lists: new Map()};
+// The server's cut <ol> of each list while the whole one stands in for it.
+const served = new WeakMap();
+
+const active = () => state.order !== 'listed' || !!normalize(state.q);
+
+/** Fetch every row of the lists for `key` (the view query and its data), then draw again. */
+async function load(key, url) {
+  whole = {key, status: 'loading', lists: new Map()};
+  try {
+    const res = await fetch(url, {headers: {Accept: 'text/html'}});
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+    const lists = new Map();
+    doc.querySelectorAll('.domains[data-list]').forEach(box => {
+      lists.set(box.dataset.heading, box.querySelector(':scope > ol'));
+    });
+    if (whole.key === key) whole = {key, status: 'ready', lists};
+  } catch (err) {
+    console.warn('domain lists: every row could not be loaded', err);
+    if (whole.key === key) whole = {key, status: 'failed', lists: new Map()};
+  }
+  if (whole.key === key) drawSoon();
+}
+
+const rowCount = ol => ol.querySelectorAll('li[data-i]').length;
+
+/** Put in `box` every row of its list (when `wanted` and loaded), or the server's cut rows back.
+ *  A navigation patch may morph the whole list back to the cut one in place: a list holding
+ *  fewer rows than the whole one is the server's again. */
+function swapRows(box, wanted) {
+  const ol = box.querySelector(':scope > ol');
+  const more = box.querySelector(':scope > p.more');
+  const src = whole.status === 'ready' ? whole.lists.get(box.dataset.heading) : undefined;
+  if (wanted && ol && src) {
+    if (ol.dataset.whole !== whole.key || rowCount(ol) !== rowCount(src)) {
+      served.set(box, ol);
+      const full = document.importNode(src, true);
+      full.dataset.whole = whole.key;
+      ol.replaceWith(full);
+    }
+    if (more) more.hidden = true;
+  } else if (ol?.dataset.whole) {
+    const back = served.get(box);
+    if (back) ol.replaceWith(back); else ol.removeAttribute('data-whole');
+    served.delete(box);
+    if (more) more.hidden = false;
+  }
+}
+
+/** The control's status line: while every row loads, or when it could not. */
+function showStatus(tools, wanted) {
+  const p = tools.querySelector('.cut');
+  if (!p) return;
+  const text = !wanted ? ''
+    : whole.status === 'loading' ? 'Loading every row…'
+    : whole.status === 'failed' ? 'Could not load every row: only the rows listed are ordered and filtered.'
+    : '';
+  p.textContent = text;
+  p.hidden = !text;
+}
 
 function el(tag, cls, ...children) {
   const e = document.createElement(tag);
@@ -111,8 +181,16 @@ function draw() {
     pop.hidden = !state.open;
     tools.querySelectorAll('input[name="list-order"]').forEach(r => { r.checked = r.value === state.order; });
     if (document.activeElement !== input && input.value !== state.q) input.value = state.q;
+    const wanted = active() && tools.dataset.cut === 'true';
+    const query = window.location.search;
+    const key = `${query}|${tools.dataset.listsKey || ''}`;
+    if (wanted && whole.key !== key) load(key, `/domain-lists${query}`);
+    showStatus(tools, wanted);
     const caret = tools.querySelector('template.caret').content.firstElementChild;
-    panel.querySelectorAll('.domains[data-list]').forEach(box => drawList(box, caret));
+    panel.querySelectorAll('.domains[data-list]').forEach(box => {
+      swapRows(box, wanted && whole.key === key);
+      drawList(box, caret);
+    });
   } finally {
     observe();
   }

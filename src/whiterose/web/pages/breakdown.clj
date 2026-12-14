@@ -160,8 +160,8 @@
   "One kind of first sighting in a breakdown: [:li]s of `items` by `label`,
   each after its verdict, whose hint ids start with `id`; `row` is what
   `list-row` takes of an item, `kind` what the list holds (\"domains\" or
-  \"companies\")."
-  [title kind items label row zone id]
+  \"companies\"), `limit` how many it lists (nil: all)."
+  [title kind items label row limit zone id]
   [:div.domains {:data-list kind :data-heading title}
    [:h3 title [:span.count (str " · " (fmt-num (count items)))]]
    [:ol (map-indexed (fn [i {n :count :as item}]
@@ -169,14 +169,15 @@
                         [:span.first (verdict-mark item (ui/hint-id id i)) (label item)]
                         [:span.n (str (first-time zone item) " · " (fmt-num n) "×")
                          [:span.vh (if (= 1 n) " lookup" " lookups")]]])
-                     (take firsts-limit items))]
-   (when (> (count items) firsts-limit)
-     [:p.more (str "and " (fmt-num (- (count items) firsts-limit)) " more")])])
+                     (cond->> items limit (take limit)))]
+   (when (and limit (> (count items) limit))
+     [:p.more (str "and " (fmt-num (- (count items) limit)) " more")])])
 
 (defn- firsts-section
   "What the device did for the first time in the window: joined the network,
-  looked up domains, reached TrackerDB companies."
-  [{:keys [domains companies device records-began?]} names v zone]
+  looked up domains, reached TrackerDB companies, each list cut to `limit`
+  (nil: all)."
+  [{:keys [domains companies device records-began?]} names v zone limit]
   (list
    (when records-began?
      [:p.note "whiterose's records begin in this window: what a device did in their first 24 hours
@@ -189,7 +190,7 @@
        (first-list "First looked up" "domains" domains
                    (fn [{:keys [domain]}] (domain-name v domain))
                    (fn [{:keys [domain company] n :count}] {:name domain :n n :domain domain :company (get names company)})
-                   zone "first-domain")
+                   limit zone "first-domain")
        (first-list "Companies first reached" "companies" companies
                    (fn [{:keys [name domain company]}]
                      [:span.who
@@ -198,7 +199,7 @@
                             (str "Devices that reached " name))
                       [:span.ip (str " via " domain)]])
                    (fn [{:keys [name domain] n :count}] {:name name :n n :company name :via domain})
-                   zone "first-company")]])))
+                   limit zone "first-company")]])))
 
 (def ^:private order-icon
   "Lines shortening downwards, a funnel's shape: order and filter."
@@ -208,27 +209,26 @@
   "The orders of the lists, the first as the server lists them."
   [["listed" "As listed"] ["busiest" "Busiest"] ["az" "A–Z"] ["site" "Site"] ["company" "Company"]])
 
-(defn- cut-notes
-  "What a filter cannot reach: the lists of `domains` and `firsts` cut to
-  their first rows."
+(defn- cut?
+  "Whether one of the lists of `domains` and `firsts` is cut to its first
+  rows."
   [domains firsts]
-  (let [cut (fn [title listed total how]
-              (when (> total listed)
-                [:li (str title ": the " how " " (fmt-num listed) " of " (fmt-num total))]))]
-    (seq (keep identity
-               [(cut "Blocked" (count (:domains (:blocked domains))) (:count (:blocked domains)) "busiest")
-                (cut "Allowed" (count (:domains (:allowed domains))) (:count (:allowed domains)) "busiest")
-                (cut "First looked up" (min firsts-limit (count (:domains firsts))) (count (:domains firsts)) "first")
-                (cut "Companies first reached" (min firsts-limit (count (:companies firsts))) (count (:companies firsts)) "first")]))))
+  (or (> (:count (:blocked domains) 0) (count (:domains (:blocked domains))))
+      (> (:count (:allowed domains) 0) (count (:domains (:allowed domains))))
+      (> (count (:domains firsts)) firsts-limit)
+      (> (count (:companies firsts)) firsts-limit)))
 
 (defn- list-tools
   "The control that orders and filters the four lists at once, in the
   page only (`js/domain-lists.js`): without JavaScript it is hidden
-  (`needs-js`) and the lists stay as listed. The `<template>` holds the caret
-  of the groups it draws."
-  [domains firsts]
+  (`needs-js`) and the lists stay as listed. When a list is cut, it is
+  `data-cut` and the page fetches every row (`GET /domain-lists`) to order
+  and filter, again when `lists-key` changes; its status line says while it
+  does, or when it could not. The `<template>` holds the caret of the groups
+  it draws."
+  [domains firsts lists-key]
   (let [pop "list-tools-pop"]
-    [:div.list-tools.needs-js
+    [:div.list-tools.needs-js (when (cut? domains firsts) {:data-cut "true" :data-lists-key lists-key})
      (hint "hint-list-tools"
            [:button.btn.tools-toggle {:type "button" :aria-expanded "false" :aria-controls pop
                                       :aria-label "Order and filter the lists"}
@@ -241,9 +241,17 @@
          [:label [:input {:type "radio" :name "list-order" :value value :checked (= "listed" value)}] label])]
       [:input.list-filter {:type "search" :placeholder "Domain or company" :aria-label "Filter the lists by domain or company"
                            :autocomplete "off" :spellcheck "false"}]
-      (when-let [notes (cut-notes domains firsts)]
-        [:div.cut [:p "Only the rows listed are ordered and filtered:"] [:ul notes]])
+      [:p.cut {:role "status" :hidden true}]
       [:template.caret (ui/caret false)]]]))
+
+(defn- verdict-lists
+  "The blocked and allowed lists side by side, the domains first looked up
+  in `firsts` marked new."
+  [domains firsts names v zone]
+  (let [by-domain (into {} (map (juxt :domain identity)) (:domains firsts))]
+    [:div.lists
+     (domain-list v "blocked" "Blocked" (:blocked domains) by-domain names zone)
+     (domain-list v "allowed" "Allowed" (:allowed domains) by-domain names zone)]))
 
 (defn- bar-text
   "A selected bar or range of bars: its days (\"Dec 2\", \"Dec 2–Dec 4\")
@@ -264,9 +272,9 @@
 (defn breakdown-panel
   "The open device's domains panel (`whiterose.web.handlers` loads its
   `breakdown`) for view `v`."
-  [{:keys [domains firsts company-names log-from from to looked-up looked-up-by daily? lost? untyped? since]} v zone]
+  [{:keys [domains firsts company-names lists-key log-from from to looked-up looked-up-by daily? lost? untyped? since]} v zone]
   [:div.breakdown
-   (list-tools domains firsts)
+   (list-tools domains firsts lists-key)
    (when (:sel v)
      [:p.selection
       [:span (str "Bar " (bar-text zone from to) " only")]
@@ -280,9 +288,16 @@
    (when untyped?
      [:p.note (str "PTR lookups are told apart from " (time/fmt-time zone since)
                    " on: domains of the days before it are not listed under Names only.")])
-   (firsts-section firsts company-names v zone)
-   (let [by-domain (into {} (map (juxt :domain identity)) (:domains firsts))]
-     [:div.lists
-      (domain-list v "blocked" "Blocked" (:blocked domains) by-domain company-names zone)
-      (domain-list v "allowed" "Allowed" (:allowed domains) by-domain company-names zone)])
+   (firsts-section firsts company-names v zone firsts-limit)
+   (verdict-lists domains firsts company-names v zone)
    (lan-section looked-up looked-up-by zone)])
+
+(defn domain-lists
+  "The open device's four lists (`whiterose.web.handlers` loads them uncut)
+  for view `v`, every row listed: what `js/domain-lists.js` orders and
+  filters in place of the panel's cut lists, taking each list's `<ol>` by
+  its heading."
+  [{:keys [domains firsts company-names]} v zone]
+  [:div.breakdown
+   (firsts-section firsts company-names v zone nil)
+   (verdict-lists domains firsts company-names v zone)])

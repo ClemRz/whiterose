@@ -54,6 +54,23 @@
   "Domains listed per verdict in a device's breakdown."
   100)
 
+(defn- domain-lists
+  "The four lists of the open device `open` in window [f t] (`split` by
+  `whiterose.time.period/split-days`), read in read context `rc`: its
+  blocked and allowed `:domains` (each cut to `limit`, nil for every
+  domain) and its first sightings `:firsts`, each with its `:count` of
+  lookups in the window; `:company-names` names the TrackerDB companies of
+  the domains listed, for ordering and filtering the lists in the page."
+  [{:keys [ds] :as rc} open f t split limit]
+  (let [rows    (counts/domain-rows rc open split)
+        domains (domain-summary/summarize rows limit)
+        firsts  (domain-summary/count-firsts (first-seen/for-device rc open f t) (domain-summary/totals rows))]
+    {:domains       domains
+     :firsts        firsts
+     :company-names (domain-companies/names ds (keep :company (concat (:domains (:blocked domains))
+                                                                      (:domains (:allowed domains))
+                                                                      (:domains firsts))))}))
+
 (defn- breakdown
   "The open device of view `v`: its domains and home-network lookups in the
   selected bar (or the whole window), what it did there for the first time,
@@ -65,34 +82,29 @@
   its query-type filter, the domains and first sightings leave out PTR
   lookups, and `:untyped?` when the window has days before they are told
   apart (left out); home-network lookups are PTR lookups and are listed
-  whatever the filter. Each first sighting has its `:count` of lookups in
-  the window, and `:company-names` names the TrackerDB companies of the
-  domains listed, for ordering and filtering the lists in the page."
+  whatever the filter. The lists are those of `domain-lists`, cut to
+  `domain-list-limit`; `:lists-key` changes when their whole rows
+  (`GET /domain-lists`) may have, so the page knows when to fetch them
+  again."
   [{:keys [ds zone qt] :as rc} {:keys [open from to sel]} view-keys]
   (when open
     (let [[f t]    (or sel [from to])
           es       (lan-lookups/labeled-edges rc f t view-keys)
           split    (period/split-days zone f t)
           log-from (lookups/oldest-at ds)
-          since    (:since-day qt)
-          rows     (counts/domain-rows rc open split)
-          domains  (domain-summary/summarize rows domain-list-limit)
-          firsts   (domain-summary/count-firsts (first-seen/for-device rc open f t) (domain-summary/totals rows))]
-      {:key           open
-       :from          f
-       :to            t
-       :domains       domains
-       :firsts        firsts
-       :company-names (domain-companies/names ds (keep :company (concat (:domains (:blocked domains))
-                                                                        (:domains (:allowed domains))
-                                                                        (:domains firsts))))
-       :looked-up     (filterv #(= open (:from %)) es)
-       :looked-up-by  (filterv #(= open (:to %)) es)
-       :log-from      log-from
-       :daily?        (boolean (seq (:days split)))
-       :lost?         (boolean (and log-from (some (fn [[a _]] (< a log-from)) (:spans split))))
-       :untyped?      (boolean (and since (some #(neg? (compare % since)) (:days split))))
-       :since         (:since qt)})))
+          since    (:since-day qt)]
+      (merge (domain-lists rc open f t split domain-list-limit)
+             {:key          open
+              :from         f
+              :to           t
+              :lists-key    (str f "-" t "-" (some-> (ingest-state/get-number ds :fetched-until) long))
+              :looked-up    (filterv #(= open (:from %)) es)
+              :looked-up-by (filterv #(= open (:to %)) es)
+              :log-from     log-from
+              :daily?       (boolean (seq (:days split)))
+              :lost?        (boolean (and log-from (some (fn [[a _]] (< a log-from)) (:spans split))))
+              :untyped?     (boolean (and since (some #(neg? (compare % since)) (:days split))))
+              :since        (:since qt)}))))
 
 (defn- render-view
   "{:view hiccup :status hiccup}: the `#view` region and the freshness line
@@ -168,6 +180,22 @@
        (let [{:keys [view status]} (render-view deps (:query-params request) (:remote-addr request))]
          (d*/patch-elements! gen (pages/fragment view))
          (d*/patch-elements! gen (pages/fragment status)))))))
+
+(defn domain-lists-rows
+  "GET /domain-lists : the open device's four lists in the view in the query
+  string, every row of them (the page lists the first 100), as HTML for
+  `js/domain-lists.js` to order and filter. 404 when no device is open."
+  [{:keys [ds zone]}]
+  (fn [{:keys [query-params]}]
+    (let [now (time/now-whole-seconds)
+          v   (vr/view query-params zone now)]
+      (if-let [open (:open v)]
+        (let [rc    (read-context/build ds zone now (:qtype v))
+              [f t] (or (:sel v) [(:from v) (:to v)])]
+          (response/html 200 (pages/fragment (pages/domain-lists
+                                              (domain-lists rc open f t (period/split-days zone f t) nil)
+                                              v zone))))
+        (response/html 404 "")))))
 
 (defn ingest-now
   "POST /ingest : queue an ingest run. 202 when queued, 409 when one runs."

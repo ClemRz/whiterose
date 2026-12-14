@@ -10,9 +10,9 @@
   "Rows {:domain :verdict :n :company} (a domain may repeat; `:company`
   optional) as {:blocked {:domains [{:domain :count :company}] :count n
   :requests n} :allowed {...}}: each list busiest first (ties by name) and
-  cut to `limit`, a domain's `:company` only when it has one; `:count` and
-  `:requests` cover every domain, listed or not. Other verdicts are left
-  out."
+  cut to `limit` (nil: every domain), a domain's `:company` only when it has
+  one; `:count` and `:requests` cover every domain, listed or not. Other
+  verdicts are left out."
   [rows limit]
   (let [companies (into {} (keep (fn [{:keys [domain company]}] (when company [domain company]))) rows)
         by        (->> rows
@@ -26,7 +26,7 @@
                                          (cond-> {:domain domain :count n}
                                            (companies domain) (assoc :company (companies domain))))))
                                (sort-by (juxt (comp - :count) :domain)))]
-                   [k {:domains  (into [] (take limit) rs)
+                   [k {:domains  (if limit (into [] (take limit) rs) (vec rs))
                        :count    (count rs)
                        :requests (reduce + 0 (map :count rs))}])))
           [:blocked :allowed])))
@@ -67,7 +67,7 @@
 (s/def ::row (s/keys :req-un [::domain ::verdict ::n]))
 
 (s/fdef summarize
-  :args (s/cat :rows (s/coll-of ::row) :limit nat-int?)
+  :args (s/cat :rows (s/coll-of ::row) :limit (s/nilable nat-int?))
   :ret  (s/keys :req-un [::blocked ::allowed]))
 
 (s/fdef totals
