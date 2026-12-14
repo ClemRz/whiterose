@@ -43,8 +43,12 @@
   --nodata: #c9ccc6;       /* opaque, pale: the not-fetched hatch stroke */
   --pen: #c0262d;          /* the red pen: picks, unusual hours, retry bursts and their flags only, plus the logo's midnight tick */
   --quiet: rgba(22, 26, 31, .05); /* the wash behind a device's usually quiet hours */
-  --new: #346a78;          /* teal: the NEW marks (domains, companies, devices first seen) */
-  --new-inverse: #88c0d0;  /* the NEW mark on the open, inverted Domains button */
+  --new: #00737f;          /* saturated teal, 5:1 on the ground: the NEW marks (domains, companies, devices first seen) */
+  /* Light theme: NEW is a filled teal chip (5.4:1 text); teal text alone reads muted on paper. */
+  --new-chip: var(--new);
+  --new-chip-pad: 1px 3px;
+  --new-text: var(--surface);
+  --new-inverse: var(--surface); /* the chip's text on the open, inverted Domains button too */
   --focus: #2b5fa8;
   --select: rgba(43, 95, 168, .14);
   --lead: 320px;           /* the fixed left column shared by the axis and every row */
@@ -64,7 +68,7 @@
     --rule: #262b32; --rule-strong: #6b7179; --countdown: var(--ink-2); /* mid-grey vanishes beside a light rule */
     --allowed: #6c9be0; --blocked: #e0923c; --other: #7d8288; --nodata: #353b42;
     --pen: #f05a5f; --focus: #8fb4ec; --select: rgba(108, 155, 224, .22); --quiet: rgba(232, 234, 236, .06);
-    --new: #88c0d0; --new-inverse: #346a78;
+    --new: #2fd4dc; --new-inverse: #00737f; --new-chip: transparent; --new-chip-pad: 0; --new-text: var(--new);
   }
 }
 :root[data-theme="dark"] {
@@ -73,7 +77,7 @@
   --rule: #262b32; --rule-strong: #6b7179; --countdown: var(--ink-2); /* mid-grey vanishes beside a light rule */
   --allowed: #6c9be0; --blocked: #e0923c; --other: #7d8288; --nodata: #353b42;
   --pen: #f05a5f; --focus: #8fb4ec; --select: rgba(108, 155, 224, .22); --quiet: rgba(232, 234, 236, .06);
-  --new: #88c0d0; --new-inverse: #346a78;
+  --new: #2fd4dc; --new-inverse: #00737f; --new-chip: transparent; --new-chip-pad: 0; --new-text: var(--new);
 }
 
 /* -------------------------------------------------------------------- base */
@@ -345,9 +349,9 @@ h2.name, h3.name {
 .title > .presence-hint { order: -1; flex: none; margin-right: -2px; }
 .title > .name-hint { flex: 0 1 auto; min-width: 0; }
 .title > .new-device-hint { flex: none; display: inline-flex; }
-/* The device viewing the page: the same bold teal as its neighbor NEW. */
+/* The device viewing the page: the same mark as its neighbor NEW (see .new). */
 .title > .you-hint { flex: none; display: inline-flex; }
-.you { flex: none; align-self: center; font: 600 10px/1.2 var(--font); color: var(--new); }
+.you { flex: none; align-self: center; }
 .presence {
   flex: none; width: 6px; height: 6px;
   border-radius: 50%; border: 1px solid var(--ink-2); background: var(--ink-2);
@@ -461,9 +465,13 @@ wr-chart { display: block; height: 80px; min-width: 0; align-self: end; }
 .domains .none, .domains .more { color: var(--ink-2); font-size: 12px; margin: 6px 0 0; }
 .domains .who { overflow-wrap: anywhere; }
 .domains .n { white-space: nowrap; }
-/* First seen: a bold, borderless NEW in teal. Archivo, which has a real 600;
-   the mono face ships at 400 only, and a synthesized bold smears at 10px. */
-.new, .toggle-new { font: 600 10px/1.2 var(--font); color: var(--new); }
+/* First seen: a bold NEW, a filled teal chip in the light theme, plain cyan
+   text in the dark one. Archivo, which has a real 600; the mono face ships at
+   400 only, and a synthesized bold smears at 10px. */
+.new, .toggle-new, .you {
+  font: 600 10px/1.2 var(--font); color: var(--new-text);
+  padding: var(--new-chip-pad); border-radius: 2px; background: var(--new-chip);
+}
 .new { flex: none; margin-right: auto; align-self: center; }
 .domains li > .new-hint { flex: none; margin-right: auto; align-self: center; }
 .first-device { margin: 0; font-size: 12px; }
